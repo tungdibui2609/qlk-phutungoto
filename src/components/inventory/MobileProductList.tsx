@@ -57,7 +57,7 @@ export default function MobileProductList({
                                     onChange={() => onToggleSelect(item.id)}
                                     className="w-4 h-4 rounded text-orange-500 focus:ring-orange-400 cursor-pointer accent-orange-500"
                                 />
-                                <span>Chọn xóa</span>
+                                <span>Chọn</span>
                             </label>
                             <span className="text-[10px] font-mono text-stone-400">{item.sku}</span>
                         </div>

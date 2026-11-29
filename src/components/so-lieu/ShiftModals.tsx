@@ -25,14 +25,18 @@ interface ShiftModalsProps {
     formatDateTime: (dateStr: string) => string
     formatDateTimeLocal: (d: Date) => string
 
-    // 6. Open Shift Modal
+    // 6. Open / Edit Shift Modal
     openShiftModal: boolean
     setOpenShiftModal: (v: boolean) => void
+    isEditingShift?: boolean
     jobNameInput: string
     setJobNameInput: (v: string) => void
     jobTemplatesList: any[]
     selectedJobTemplate: any
     setSelectedJobTemplate: (v: any) => void
+    simplePlansList?: Array<{ id: string; code: string; name: string; items?: any[] }>
+    selectedSimplePlanId?: string
+    setSelectedSimplePlanId?: (v: string) => void
     jobNotesInput: string
     setJobNotesInput: (v: string) => void
     jobOrderTypeId: string
@@ -77,11 +81,15 @@ export default function ShiftModals({
     formatDateTimeLocal,
     openShiftModal,
     setOpenShiftModal,
+    isEditingShift = false,
     jobNameInput,
     setJobNameInput,
     jobTemplatesList,
     selectedJobTemplate,
     setSelectedJobTemplate,
+    simplePlansList = [],
+    selectedSimplePlanId = '',
+    setSelectedSimplePlanId,
     jobNotesInput,
     setJobNotesInput,
     jobOrderTypeId,
@@ -124,9 +132,17 @@ export default function ShiftModals({
                                 </div>
                                 <div className="min-w-0">
                                     <h3 className="font-bold text-base sm:text-xl text-stone-900 dark:text-white truncate">
-                                        {openShifts.length > 0 ? 'Mở Thêm Công Việc Mới' : 'Mở Ca Công Việc Đầu Tiên'}
+                                        {isEditingShift
+                                            ? 'Chỉnh sửa Công Việc'
+                                            : openShifts.length > 0
+                                              ? 'Mở Thêm Công Việc Mới'
+                                              : 'Mở Ca Công Việc Đầu Tiên'}
                                     </h3>
-                                    <p className="text-xs sm:text-sm text-stone-500 dark:text-zinc-400">Mỗi công việc có bàn ghim và số liệu thống kê riêng</p>
+                                    <p className="text-xs sm:text-sm text-stone-500 dark:text-zinc-400">
+                                        {isEditingShift
+                                            ? 'Cập nhật tên, kế hoạch sản xuất, loại phiếu hoặc giờ bắt đầu'
+                                            : 'Mỗi công việc có bàn ghim và số liệu thống kê riêng'}
+                                    </p>
                                 </div>
                             </div>
                             <button
@@ -203,10 +219,15 @@ export default function ShiftModals({
                                                             if (isSelected && jobNameInput.trim() === tpl.name.trim()) {
                                                                 setJobNameInput('')
                                                                 setSelectedJobTemplate(null)
+                                                                if (setSelectedSimplePlanId) setSelectedSimplePlanId('')
                                                             } else {
                                                                 setJobNameInput(tpl.name)
                                                                 if (tpl.notes) setJobNotesInput(tpl.notes)
                                                                 setSelectedJobTemplate(tpl)
+                                                                if (setSelectedSimplePlanId) {
+                                                                    const validPlan = tpl.simple_plan_id && simplePlansList.some(p => p.id === tpl.simple_plan_id)
+                                                                    setSelectedSimplePlanId(validPlan ? tpl.simple_plan_id : '')
+                                                                }
                                                             }
                                                         }}
                                                         className={`text-xs px-3 py-1.5 rounded-lg transition active:scale-95 flex items-center gap-2 border shadow-2xs ${
@@ -228,6 +249,43 @@ export default function ShiftModals({
                                         </div>
                                     )}
                                 </div>
+
+                                {/* Liên kết Kế hoạch Sản xuất (chỉ hiển thị khi kho bật module simple_production_plan) */}
+                                {setSelectedSimplePlanId && (
+                                    <div className="mt-3 bg-orange-50/50 dark:bg-orange-950/20 p-3 rounded-xl border border-orange-200/70 dark:border-orange-900/50">
+                                        <div className="flex items-center justify-between mb-1.5">
+                                            <span className="text-xs font-bold text-orange-800 dark:text-orange-300 flex items-center gap-1.5">
+                                                <span>Liên kết Kế hoạch Sản xuất (tùy chọn)</span>
+                                            </span>
+                                            <Link
+                                                href="/work/simple-production-plans"
+                                                target="_blank"
+                                                className="text-[11px] font-bold text-orange-600 dark:text-orange-400 hover:underline"
+                                            >
+                                                Xem DS KHSX
+                                            </Link>
+                                        </div>
+                                        <select
+                                            value={selectedSimplePlanId}
+                                            onChange={e => {
+                                                const pid = e.target.value
+                                                setSelectedSimplePlanId(pid)
+                                                if (pid && !jobNameInput.trim()) {
+                                                    const found = simplePlansList.find(p => p.id === pid)
+                                                    if (found) setJobNameInput(found.name)
+                                                }
+                                            }}
+                                            className="w-full text-xs sm:text-sm px-3 py-2 bg-white dark:bg-zinc-900 border border-orange-200 dark:border-orange-900/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 font-medium text-stone-800 dark:text-stone-100"
+                                        >
+                                            <option value="">-- Không liên kết --</option>
+                                            {simplePlansList.map(p => (
+                                                <option key={p.id} value={p.id}>
+                                                    {p.code} — {p.name} ({p.items?.length || 0} SP)
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                )}
                             </div>
 
                             {/* Loại phiếu kế toán */}
@@ -330,7 +388,7 @@ export default function ShiftModals({
                                 disabled={!jobNameInput.trim()}
                                 className="h-11 px-5 text-sm font-bold bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white rounded-xl shadow-md transition disabled:opacity-50 flex items-center justify-center"
                             >
-                                Bắt Đầu CV
+                                {isEditingShift ? 'Lưu thay đổi' : 'Bắt Đầu CV'}
                             </button>
                         </div>
                     </div>

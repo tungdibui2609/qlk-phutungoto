@@ -13,6 +13,7 @@ import { supabase } from '@/lib/supabaseClient'
 import { useToast } from '@/components/ui/ToastProvider'
 import { useSystem } from '@/contexts/SystemContext'
 import { logActivity } from '@/lib/audit'
+import { fetchSimplePlans, SimpleProductionPlan } from '@/lib/simpleProductionPlanService'
 
 interface EditExportTaskModalProps {
     isOpen: boolean
@@ -22,6 +23,7 @@ interface EditExportTaskModalProps {
         code: string
         created_at: string
         notes?: string | null
+        simple_plan_id?: string | null
     }
     onSuccess: () => void
 }
@@ -33,18 +35,22 @@ export function EditExportTaskModal({
     onSuccess
 }: EditExportTaskModalProps) {
     const { showToast } = useToast()
-    const { currentSystem } = useSystem()
+    const { currentSystem, hasModule } = useSystem()
+    const hasSimplePlanModule = hasModule('simple_production_plan')
 
     const [loading, setLoading] = useState(false)
     const [code, setCode] = useState('')
     const [createdAt, setCreatedAt] = useState('')
     const [notes, setNotes] = useState('')
+    const [simplePlanId, setSimplePlanId] = useState('')
+    const [simplePlans, setSimplePlans] = useState<SimpleProductionPlan[]>([])
 
     // Initialize inputs when task or modal changes
     useEffect(() => {
         if (isOpen && task) {
             setCode(task.code || '')
             setNotes(task.notes || '')
+            setSimplePlanId(task.simple_plan_id || '')
             if (task.created_at) {
                 const date = new Date(task.created_at)
                 const offset = date.getTimezoneOffset() * 60000
@@ -52,8 +58,21 @@ export function EditExportTaskModal({
             } else {
                 setCreatedAt('')
             }
+            if (hasSimplePlanModule && currentSystem?.code) {
+                fetchSimplePlans(currentSystem.code)
+                    .then(list =>
+                        setSimplePlans(
+                            list.filter(
+                                p =>
+                                    (p.status !== 'COMPLETED' && p.status !== 'CANCELLED') ||
+                                    p.id === task.simple_plan_id
+                            )
+                        )
+                    )
+                    .catch(() => setSimplePlans([]))
+            }
         }
-    }, [isOpen, task])
+    }, [isOpen, task, hasSimplePlanModule, currentSystem?.code])
 
     async function handleSave() {
         if (!code.trim()) {
@@ -65,14 +84,19 @@ export function EditExportTaskModal({
             setLoading(true)
 
             // Update Task
+            const updatePayload: Record<string, any> = {
+                code: code.trim(),
+                notes: notes.trim(),
+                created_at: createdAt ? new Date(createdAt).toISOString() : new Date().toISOString(),
+                updated_at: new Date().toISOString()
+            }
+            if (hasSimplePlanModule) {
+                updatePayload.simple_plan_id = simplePlanId || null
+            }
+
             const { error: updateError } = await (supabase
                 .from('export_tasks') as any)
-                .update({
-                    code: code.trim(),
-                    notes: notes.trim(),
-                    created_at: createdAt ? new Date(createdAt).toISOString() : new Date().toISOString(),
-                    updated_at: new Date().toISOString()
-                })
+                .update(updatePayload)
                 .eq('id', task.id)
 
             if (updateError) throw updateError
@@ -138,6 +162,25 @@ export function EditExportTaskModal({
                             onChange={e => setCreatedAt(e.target.value)}
                         />
                     </div>
+                    {hasSimplePlanModule && (
+                        <div className="space-y-2">
+                            <label className="text-sm font-medium leading-none text-orange-700 dark:text-orange-300">
+                                Liên kết Kế hoạch Sản xuất (tùy chọn)
+                            </label>
+                            <select
+                                className="flex h-10 w-full rounded-md border border-orange-200 bg-orange-50/40 px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-400 dark:border-orange-900/60 dark:bg-stone-950 dark:text-stone-100"
+                                value={simplePlanId}
+                                onChange={e => setSimplePlanId(e.target.value)}
+                            >
+                                <option value="">-- Không liên kết --</option>
+                                {simplePlans.map(p => (
+                                    <option key={p.id} value={p.id}>
+                                        {p.name} ({p.items?.length || 0} SP)
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
                     <div className="space-y-2">
                         <label className="text-sm font-medium leading-none dark:text-stone-300">
                             Ghi chú

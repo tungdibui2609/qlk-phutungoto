@@ -1,7 +1,7 @@
 'use client'
 import React, { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabaseClient'
-import { Package, Search, Edit, Trash2, Eye, Filter, FileSpreadsheet, Box } from 'lucide-react'
+import { Package, Search, Edit, Trash2, Eye, Filter, FileSpreadsheet, Box, Tags } from 'lucide-react'
 import { formatQuantity } from '@/lib/numberUtils'
 import { useToast } from '@/components/ui/ToastProvider'
 import { useSystem } from '@/contexts/SystemContext'
@@ -11,6 +11,7 @@ import Protected from '@/components/auth/Protected'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import ProductDetailModal from '@/components/inventory/ProductDetailModal'
 import ProductImportModal from '@/components/inventory/ProductImportModal'
+import BulkSecondaryCategoryModal from '@/components/inventory/BulkSecondaryCategoryModal'
 import { Database } from '@/lib/database.types'
 import MobileProductList from '@/components/inventory/MobileProductList'
 import { ProductWithCategory } from '@/components/inventory/types'
@@ -39,10 +40,11 @@ export default function InventoryPage() {
     const isSanxuat = pathname.startsWith('/sanxuat')
     const [exporting, setExporting] = useState(false)
 
-    // Multi-select & Bulk Delete State
+    // Multi-select & Bulk Actions State
     const [selectedProductIds, setSelectedProductIds] = useState<Set<string>>(new Set())
     const [isBulkDeleteConfirmOpen, setIsBulkDeleteConfirmOpen] = useState(false)
     const [isBulkDeleting, setIsBulkDeleting] = useState(false)
+    const [isBulkCategoryModalOpen, setIsBulkCategoryModalOpen] = useState(false)
 
     // Excel Import State
     const [isImportModalOpen, setIsImportModalOpen] = useState(false)
@@ -166,6 +168,11 @@ export default function InventoryPage() {
             return next
         })
     }
+
+    const selectedProductsList = React.useMemo(() => {
+        if (selectedProductIds.size === 0) return []
+        return allRawProducts.filter(p => selectedProductIds.has(p.id))
+    }, [allRawProducts, selectedProductIds])
 
     const clearSelection = () => {
         setSelectedProductIds(new Set())
@@ -515,7 +522,7 @@ export default function InventoryPage() {
 
             {/* Floating Bulk Action Bar */}
             {selectedProductIds.size > 0 && (
-                <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-stone-900/95 backdrop-blur text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-4 animate-in fade-in slide-in-from-bottom-4 duration-200 border border-stone-700/60 max-w-[92vw]">
+                <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-stone-900/95 backdrop-blur text-white px-5 py-3 rounded-2xl shadow-2xl flex flex-wrap items-center justify-center gap-3 sm:gap-4 animate-in fade-in slide-in-from-bottom-4 duration-200 border border-stone-700/60 max-w-[94vw]">
                     <div className="flex items-center gap-2 font-bold text-sm">
                         <span className="w-6 h-6 rounded-full bg-orange-500 text-white text-xs flex items-center justify-center font-black">
                             {selectedProductIds.size}
@@ -531,14 +538,24 @@ export default function InventoryPage() {
                     </button>
                     <Protected permission="product.manage">
                         {!isSanxuat && (
-                            <button
-                                onClick={() => setIsBulkDeleteConfirmOpen(true)}
-                                disabled={isBulkDeleting}
-                                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-lg shadow-red-600/30 active:scale-95 disabled:opacity-50 whitespace-nowrap"
-                            >
-                                <Trash2 size={15} />
-                                {isBulkDeleting ? 'Đang xóa...' : `Xóa (${selectedProductIds.size})`}
-                            </button>
+                            <>
+                                <button
+                                    onClick={() => setIsBulkCategoryModalOpen(true)}
+                                    disabled={isBulkDeleting}
+                                    className="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-lg shadow-orange-500/30 active:scale-95 disabled:opacity-50 whitespace-nowrap"
+                                >
+                                    <Tags size={15} />
+                                    Gắn danh mục phụ
+                                </button>
+                                <button
+                                    onClick={() => setIsBulkDeleteConfirmOpen(true)}
+                                    disabled={isBulkDeleting}
+                                    className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-lg shadow-red-600/30 active:scale-95 disabled:opacity-50 whitespace-nowrap"
+                                >
+                                    <Trash2 size={15} />
+                                    {isBulkDeleting ? 'Đang xóa...' : `Xóa (${selectedProductIds.size})`}
+                                </button>
+                            </>
                         )}
                     </Protected>
                 </div>
@@ -565,6 +582,18 @@ export default function InventoryPage() {
                 onConfirm={executeBulkDelete}
                 onCancel={() => {
                     if (!isBulkDeleting) setIsBulkDeleteConfirmOpen(false);
+                }}
+            />
+
+            <BulkSecondaryCategoryModal
+                isOpen={isBulkCategoryModalOpen}
+                onClose={() => setIsBulkCategoryModalOpen(false)}
+                selectedProducts={selectedProductsList}
+                categories={categories}
+                systemType={systemType || ''}
+                onSuccess={() => {
+                    refresh();
+                    clearSelection();
                 }}
             />
 

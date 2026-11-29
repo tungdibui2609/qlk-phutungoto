@@ -21,6 +21,9 @@ import {
     Zap,
     Camera,
     Images,
+    BookmarkPlus,
+    Link2,
+    Pencil,
 } from 'lucide-react'
 import { ProductItem } from './types'
 import { formatTimeOnly } from './utils'
@@ -73,11 +76,16 @@ interface SoLieuHeaderProps {
     onClearAllPins: () => void
     onOpenCreateShiftModal: () => void
     onSelectActiveShift: (shiftId: string) => void
+    onEditOpenShift?: (shift: any) => void
     onDeleteOpenShift: (shiftId: string, title?: string) => void
     onShowSubShiftsPanel: () => void
     onOpenImagesModal: () => void
     onOpenInterimCloseModal: () => void
     onOpenCloseShiftModal: () => void
+    onOpenSaveAsTemplateModal?: (shift?: any) => void
+    linkedSimplePlan?: { id: string; code: string; name: string } | null
+    simplePlansById?: Record<string, { id: string; code: string; name: string }>
+    onOpenLinkSimplePlanModal?: (shift?: any) => void
     onReloadJournalData: () => void
     isSyncingShift?: boolean
     onSyncCurrentShift?: () => void
@@ -131,11 +139,16 @@ export default function SoLieuHeader({
     onClearAllPins,
     onOpenCreateShiftModal,
     onSelectActiveShift,
+    onEditOpenShift,
     onDeleteOpenShift,
     onShowSubShiftsPanel,
     onOpenImagesModal,
     onOpenInterimCloseModal,
     onOpenCloseShiftModal,
+    onOpenSaveAsTemplateModal,
+    linkedSimplePlan,
+    simplePlansById = {},
+    onOpenLinkSimplePlanModal,
     onReloadJournalData,
     isSyncingShift = false,
     onSyncCurrentShift,
@@ -183,11 +196,10 @@ export default function SoLieuHeader({
                     <button
                         type="button"
                         onClick={() => setPageView('active')}
-                        className={`h-7 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 transition ${
-                            pageView === 'active'
+                        className={`h-7 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 transition ${pageView === 'active'
                                 ? 'bg-white dark:bg-zinc-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
                                 : 'text-stone-500 dark:text-stone-400'
-                        }`}
+                            }`}
                     >
                         <span className={`w-1.5 h-1.5 rounded-full ${openShifts.length > 0 ? 'bg-emerald-500 animate-pulse' : 'bg-stone-300'}`} />
                         Đang làm ({openShifts.length})
@@ -195,11 +207,10 @@ export default function SoLieuHeader({
                     <button
                         type="button"
                         onClick={openDoneView}
-                        className={`h-7 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 transition ${
-                            pageView === 'done'
+                        className={`h-7 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 transition ${pageView === 'done'
                                 ? 'bg-white dark:bg-zinc-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
                                 : 'text-stone-500 dark:text-stone-400'
-                        }`}
+                            }`}
                     >
                         <CheckCircle2 className="w-3 h-3" />
                         Đã hoàn thành ({pastShiftsCount})
@@ -265,11 +276,10 @@ export default function SoLieuHeader({
                                         setSearchQuery('')
                                     }}
                                     title="Bấm chuyển đổi chế độ tìm kiếm"
-                                    className={`absolute left-1.5 top-1/2 -translate-y-1/2 h-7 px-2 rounded-lg flex items-center gap-1 transition-all z-10 cursor-pointer shadow-2xs ${
-                                        searchMode === 'filter'
+                                    className={`absolute left-1.5 top-1/2 -translate-y-1/2 h-7 px-2 rounded-lg flex items-center gap-1 transition-all z-10 cursor-pointer shadow-2xs ${searchMode === 'filter'
                                             ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/80 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800'
                                             : 'bg-amber-50 hover:bg-amber-100 text-amber-700 dark:bg-amber-950/80 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
-                                    }`}
+                                        }`}
                                 >
                                     <Search className="w-3.5 h-3.5 shrink-0" />
                                     <span className="text-[10px] font-black tracking-tight select-none">
@@ -297,11 +307,10 @@ export default function SoLieuHeader({
                                             ? 'Tìm SP đã ghim (Bấm 🔍 đổi chế độ)'
                                             : 'Tìm SP từ kho (Bấm 🔍 đổi chế độ)'
                                     }
-                                    className={`w-full h-9 pl-[76px] pr-8 text-xs placeholder:text-[10.5px] placeholder:text-stone-400 dark:placeholder:text-zinc-500 bg-stone-100 dark:bg-zinc-800 border rounded-xl focus:outline-none transition ${
-                                        searchMode === 'filter'
+                                    className={`w-full h-9 pl-[76px] pr-8 text-xs placeholder:text-[10.5px] placeholder:text-stone-400 dark:placeholder:text-zinc-500 bg-stone-100 dark:bg-zinc-800 border rounded-xl focus:outline-none transition ${searchMode === 'filter'
                                             ? 'border-indigo-300 dark:border-indigo-700/60 focus:border-indigo-500'
                                             : 'border-amber-300 dark:border-amber-700/60 focus:border-amber-500'
-                                    }`}
+                                        }`}
                                 />
 
                                 {searchQuery && (
@@ -334,9 +343,8 @@ export default function SoLieuHeader({
                                                                 {p.aliases && ` • Gõ tắt: ${p.aliases}`}
                                                             </span>
                                                         </span>
-                                                        <span className={`shrink-0 h-7 px-2.5 rounded-lg text-[11px] font-bold flex items-center gap-1 ${
-                                                            isPinned ? 'bg-stone-200 dark:bg-zinc-700 text-stone-600 dark:text-stone-300' : 'bg-indigo-600 text-white'
-                                                        }`}>
+                                                        <span className={`shrink-0 h-7 px-2.5 rounded-lg text-[11px] font-bold flex items-center gap-1 ${isPinned ? 'bg-stone-200 dark:bg-zinc-700 text-stone-600 dark:text-stone-300' : 'bg-indigo-600 text-white'
+                                                            }`}>
                                                             {isPinned ? <><Check className="w-3 h-3" /> Đã ghim</> : <><Pin className="w-3 h-3" /> Ghim</>}
                                                         </span>
                                                     </button>
@@ -433,11 +441,10 @@ export default function SoLieuHeader({
                         <button
                             type="button"
                             onClick={() => setPageView('active')}
-                            className={`h-7 px-2.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition ${
-                                pageView === 'active'
+                            className={`h-7 px-2.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition ${pageView === 'active'
                                     ? 'bg-white dark:bg-zinc-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
                                     : 'text-stone-600 dark:text-stone-400 hover:text-stone-900'
-                            }`}
+                                }`}
                         >
                             <span className={`w-2 h-2 rounded-full ${openShifts.length > 0 ? 'bg-emerald-500 animate-pulse' : 'bg-stone-300'}`} />
                             Đang làm ({openShifts.length})
@@ -445,11 +452,10 @@ export default function SoLieuHeader({
                         <button
                             type="button"
                             onClick={openDoneView}
-                            className={`h-7 px-2.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition ${
-                                pageView === 'done'
+                            className={`h-7 px-2.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition ${pageView === 'done'
                                     ? 'bg-white dark:bg-zinc-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
                                     : 'text-stone-600 dark:text-stone-400 hover:text-stone-900'
-                            }`}
+                                }`}
                         >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             Đã hoàn thành ({pastShiftsCount})
@@ -556,11 +562,10 @@ export default function SoLieuHeader({
                                             key={r.id}
                                             type="button"
                                             onClick={() => { setDoneRange(r.id); loadPastShifts(r.id) }}
-                                            className={`h-7 px-2.5 transition ${i > 0 ? 'border-l border-stone-200 dark:border-zinc-700' : ''} ${
-                                                doneRange === r.id
+                                            className={`h-7 px-2.5 transition ${i > 0 ? 'border-l border-stone-200 dark:border-zinc-700' : ''} ${doneRange === r.id
                                                     ? 'bg-indigo-600 text-white'
                                                     : 'bg-white dark:bg-zinc-800 text-stone-600 dark:text-stone-300 hover:bg-stone-50'
-                                            }`}
+                                                }`}
                                         >
                                             {r.label}
                                         </button>
@@ -636,6 +641,12 @@ export default function SoLieuHeader({
                                         <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold shrink-0">
                                             ({allJobJournalsCount} đợt)
                                         </span>
+                                        {linkedSimplePlan && (
+                                            <span className="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-orange-50 dark:bg-orange-950/40 border border-orange-200 dark:border-orange-800 text-[10px] font-semibold text-orange-700 dark:text-orange-300 shrink-0 max-w-[130px]">
+                                                <Link2 className="w-2.5 h-2.5 shrink-0" />
+                                                <span className="truncate">{linkedSimplePlan.name}</span>
+                                            </span>
+                                        )}
                                     </div>
                                     <div className="flex items-center gap-1.5 shrink-0 pl-1">
                                         {openShifts.length > 1 && (
@@ -669,6 +680,7 @@ export default function SoLieuHeader({
                                                 {openShifts.map((shift, idx) => {
                                                     const isSelected = activeShift?.id === shift.id
                                                     const jobTitle = shift.summary_data?.job_name || shift.notes || `Công việc ${idx + 1}`
+                                                    const shiftLinkedPlan = shift.simple_plan_id ? simplePlansById[shift.simple_plan_id] || null : null
                                                     return (
                                                         <div
                                                             key={shift.id}
@@ -676,44 +688,92 @@ export default function SoLieuHeader({
                                                                 onSelectActiveShift(shift.id)
                                                                 setDesktopJobDropdown(false)
                                                             }}
-                                                            className={`p-3 flex items-center justify-between gap-3 cursor-pointer transition ${
-                                                                isSelected
+                                                            className={`px-3.5 py-2.5 flex flex-col gap-1.5 cursor-pointer transition ${isSelected
                                                                     ? 'bg-indigo-50/70 dark:bg-indigo-950/40'
                                                                     : 'hover:bg-stone-50 dark:hover:bg-zinc-800/60'
-                                                            }`}
+                                                                }`}
                                                         >
-                                                            <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                                                                <span className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${isSelected ? 'bg-indigo-600 ring-2 ring-indigo-300' : 'bg-emerald-500'}`} />
-                                                                <div className="min-w-0 flex-1">
-                                                                    <div className={`text-xs font-bold leading-snug break-words ${isSelected ? 'text-indigo-700 dark:text-indigo-300' : 'text-stone-800 dark:text-stone-100'}`}>
-                                                                        {jobTitle}
-                                                                    </div>
-                                                                    <div className="text-[11px] text-stone-400 flex items-center gap-1 mt-0.5">
-                                                                        <Clock className="w-3 h-3 shrink-0" />
-                                                                        <span>Mở {formatTimeOnly(shift.opened_at)}</span>
-                                                                        <span>•</span>
-                                                                        <span>{isSelected ? `${allJobJournalsCount} đợt` : 'Đang mở'}</span>
+                                                            {/* Dòng 1: Tên công việc + Tên kế hoạch (không hiện mã) + Đang làm */}
+                                                            <div className="flex items-start justify-between gap-2">
+                                                                <div className="flex items-start gap-2 min-w-0 flex-1">
+                                                                    <span className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${isSelected ? 'bg-indigo-600 ring-2 ring-indigo-300' : 'bg-emerald-500'}`} />
+                                                                    <div className="min-w-0 flex-1 flex flex-wrap items-center gap-1.5">
+                                                                        <span className={`text-xs font-bold leading-snug break-words ${isSelected ? 'text-indigo-700 dark:text-indigo-300' : 'text-stone-800 dark:text-stone-100'}`}>
+                                                                            {jobTitle}
+                                                                        </span>
+                                                                        {shiftLinkedPlan && (
+                                                                            <span
+                                                                                onClick={(e) => {
+                                                                                    e.stopPropagation()
+                                                                                    setDesktopJobDropdown(false)
+                                                                                    if (onEditOpenShift) onEditOpenShift(shift)
+                                                                                }}
+                                                                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border border-orange-200 dark:border-orange-800/80 bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 hover:bg-orange-100 transition max-w-[180px]"
+                                                                                title={`Kế hoạch: ${shiftLinkedPlan.name} (bấm để sửa)`}
+                                                                            >
+                                                                                <Link2 className="w-2.5 h-2.5 shrink-0" />
+                                                                                <span className="truncate">{shiftLinkedPlan.name}</span>
+                                                                            </span>
+                                                                        )}
                                                                     </div>
                                                                 </div>
-                                                            </div>
-
-                                                            <div className="flex items-center gap-1.5 shrink-0">
                                                                 {isSelected && (
-                                                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300">
+                                                                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300 shrink-0">
                                                                         Đang làm
                                                                     </span>
                                                                 )}
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation()
-                                                                        onDeleteOpenShift(shift.id, jobTitle)
-                                                                    }}
-                                                                    title={`Xóa công việc "${jobTitle}"`}
-                                                                    className="w-7 h-7 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 flex items-center justify-center transition"
-                                                                >
-                                                                    <Trash2 className="w-3.5 h-3.5" />
-                                                                </button>
+                                                            </div>
+
+                                                            {/* Dòng 2: Thông tin giờ mở / đợt (trái) + Các nút thao tác (phải) */}
+                                                            <div className="flex items-center justify-between gap-2 pl-4">
+                                                                <div className="text-[11px] text-stone-400 flex items-center gap-1 min-w-0">
+                                                                    <Clock className="w-3 h-3 shrink-0" />
+                                                                    <span className="truncate">
+                                                                        Mở {formatTimeOnly(shift.opened_at)} • {isSelected ? `${allJobJournalsCount} đợt` : 'Đang mở'}
+                                                                    </span>
+                                                                </div>
+
+                                                                <div className="flex items-center gap-0.5 shrink-0">
+                                                                    {onOpenSaveAsTemplateModal && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={(e) => {
+                                                                                e.stopPropagation()
+                                                                                setDesktopJobDropdown(false)
+                                                                                onOpenSaveAsTemplateModal(shift)
+                                                                            }}
+                                                                            title={`Lưu "${jobTitle}" thành Mẫu CV`}
+                                                                            className="w-7 h-7 rounded-lg text-stone-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 flex items-center justify-center transition"
+                                                                        >
+                                                                            <BookmarkPlus className="w-3.5 h-3.5" />
+                                                                        </button>
+                                                                    )}
+                                                                    {onEditOpenShift && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={(e) => {
+                                                                                e.stopPropagation()
+                                                                                setDesktopJobDropdown(false)
+                                                                                onEditOpenShift(shift)
+                                                                            }}
+                                                                            title={`Chỉnh sửa công việc "${jobTitle}"`}
+                                                                            className="w-7 h-7 rounded-lg text-stone-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 flex items-center justify-center transition"
+                                                                        >
+                                                                            <Pencil className="w-3.5 h-3.5" />
+                                                                        </button>
+                                                                    )}
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={(e) => {
+                                                                            e.stopPropagation()
+                                                                            onDeleteOpenShift(shift.id, jobTitle)
+                                                                        }}
+                                                                        title={`Xóa công việc "${jobTitle}"`}
+                                                                        className="w-7 h-7 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 flex items-center justify-center transition"
+                                                                    >
+                                                                        <Trash2 className="w-3.5 h-3.5" />
+                                                                    </button>
+                                                                </div>
                                                             </div>
                                                         </div>
                                                     )
@@ -757,11 +817,10 @@ export default function SoLieuHeader({
                                         setSearchQuery('')
                                     }}
                                     title="Bấm chuyển đổi chế độ tìm kiếm"
-                                    className={`absolute left-1.5 top-1/2 -translate-y-1/2 h-6 px-1.5 rounded-md flex items-center gap-1 transition-all z-10 cursor-pointer shadow-2xs ${
-                                        searchMode === 'filter'
+                                    className={`absolute left-1.5 top-1/2 -translate-y-1/2 h-6 px-1.5 rounded-md flex items-center gap-1 transition-all z-10 cursor-pointer shadow-2xs ${searchMode === 'filter'
                                             ? 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/80 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800'
                                             : 'bg-amber-50 hover:bg-amber-100 text-amber-700 dark:bg-amber-950/80 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
-                                    }`}
+                                        }`}
                                 >
                                     <Search className="w-3.5 h-3.5 shrink-0" />
                                     <span className="text-[10px] font-black tracking-tight select-none">
@@ -789,11 +848,10 @@ export default function SoLieuHeader({
                                             ? 'Tìm SP đã ghim để nhập số (Bấm 🔍 đổi chế độ)'
                                             : 'Tìm SP trong kho để ghim (Bấm 🔍 đổi chế độ)'
                                     }
-                                    className={`w-full h-8 pl-[78px] pr-8 text-xs placeholder:text-[10.5px] placeholder:text-stone-400 dark:placeholder:text-zinc-500 bg-white dark:bg-zinc-800 border rounded-lg focus:ring-2 focus:border-transparent focus:outline-none transition ${
-                                        searchMode === 'filter'
+                                    className={`w-full h-8 pl-[78px] pr-8 text-xs placeholder:text-[10.5px] placeholder:text-stone-400 dark:placeholder:text-zinc-500 bg-white dark:bg-zinc-800 border rounded-lg focus:ring-2 focus:border-transparent focus:outline-none transition ${searchMode === 'filter'
                                             ? 'border-indigo-200 dark:border-indigo-800/80 focus:ring-indigo-500'
                                             : 'border-amber-200 dark:border-amber-800/80 focus:ring-amber-500'
-                                    }`}
+                                        }`}
                                 />
 
                                 {searchQuery && (
@@ -827,9 +885,8 @@ export default function SoLieuHeader({
                                                                 {p.aliases && ` • Gõ tắt: ${p.aliases}`}
                                                             </span>
                                                         </span>
-                                                        <span className={`shrink-0 h-7 px-2.5 rounded-md text-xs font-bold flex items-center gap-1 ${
-                                                            isPinned ? 'bg-stone-200 dark:bg-zinc-700 text-stone-600 dark:text-stone-300' : 'bg-indigo-600 text-white'
-                                                        }`}>
+                                                        <span className={`shrink-0 h-7 px-2.5 rounded-md text-xs font-bold flex items-center gap-1 ${isPinned ? 'bg-stone-200 dark:bg-zinc-700 text-stone-600 dark:text-stone-300' : 'bg-indigo-600 text-white'
+                                                            }`}>
                                                             {isPinned ? <><Check className="w-3 h-3" /> Đã ghim</> : <><Pin className="w-3 h-3" /> Ghim</>}
                                                         </span>
                                                     </button>
@@ -868,9 +925,8 @@ export default function SoLieuHeader({
                                                             onOpenPad(p)
                                                             setSearchQuery('')
                                                         }}
-                                                        className={`w-full flex items-center gap-3 px-3.5 py-2 text-left hover:bg-indigo-50/50 dark:hover:bg-zinc-700/50 transition ${
-                                                            sIdx === 0 ? 'bg-indigo-50/30 dark:bg-indigo-950/20' : ''
-                                                        }`}
+                                                        className={`w-full flex items-center gap-3 px-3.5 py-2 text-left hover:bg-indigo-50/50 dark:hover:bg-zinc-700/50 transition ${sIdx === 0 ? 'bg-indigo-50/30 dark:bg-indigo-950/20' : ''
+                                                            }`}
                                                     >
                                                         <span className="w-5 h-5 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold flex items-center justify-center shrink-0">
                                                             {origIdx >= 0 ? origIdx + 1 : sIdx + 1}

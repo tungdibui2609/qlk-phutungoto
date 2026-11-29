@@ -2,7 +2,7 @@
 
 import React from 'react'
 import Link from 'next/link'
-import { Briefcase, Check, CheckCircle2, History, Layers, Plus, RefreshCw, StopCircle, Trash2 } from 'lucide-react'
+import { BookmarkPlus, Briefcase, Check, CheckCircle2, History, Layers, Link2, Pencil, Plus, RefreshCw, StopCircle, Trash2 } from 'lucide-react'
 
 interface MobileJobSheetProps {
     isOpen: boolean
@@ -11,8 +11,11 @@ interface MobileJobSheetProps {
     formatTimeOnly: (dateStr: string | null | undefined) => string
     onClose: () => void
     onSelectShift: (shift: any) => void
+    onEditShift?: (shift: any) => void
     onDeleteShift: (shiftId: string, title: string) => void
     onOpenCreateShift: () => void
+    simplePlansById?: Record<string, { id: string; code: string; name: string }>
+    onSaveShiftAsTemplate?: (shift: any) => void
 }
 
 export function MobileJobSheet({
@@ -22,8 +25,11 @@ export function MobileJobSheet({
     formatTimeOnly,
     onClose,
     onSelectShift,
+    onEditShift,
     onDeleteShift,
     onOpenCreateShift,
+    simplePlansById = {},
+    onSaveShiftAsTemplate,
 }: MobileJobSheetProps) {
     if (!isOpen) return null
 
@@ -37,39 +43,86 @@ export function MobileJobSheet({
                     {openShifts.map((shift, idx) => {
                         const isSelected = activeShift?.id === shift.id
                         const title = shift.summary_data?.job_name || shift.notes || `Công việc ${idx + 1}`
+                        const shiftPlan = shift.simple_plan_id ? simplePlansById[shift.simple_plan_id] || null : null
                         return (
-                            <div key={shift.id} className="flex items-center gap-1.5">
+                            <div
+                                key={shift.id}
+                                className={`rounded-xl border p-2.5 space-y-1.5 transition ${
+                                    isSelected
+                                        ? 'bg-indigo-50/70 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-800'
+                                        : 'bg-white dark:bg-zinc-900 border-stone-200 dark:border-zinc-800'
+                                }`}
+                            >
+                                {/* Dòng 1: Tên công việc + Tên kế hoạch */}
                                 <button
                                     type="button"
                                     onClick={() => {
                                         onSelectShift(shift)
                                         onClose()
                                     }}
-                                    className={`flex-1 min-w-0 flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left border transition ${
-                                        isSelected
-                                            ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-800'
-                                            : 'bg-white dark:bg-zinc-900 border-stone-200 dark:border-zinc-800'
-                                    }`}
+                                    className="w-full flex items-start gap-2.5 text-left"
                                 >
-                                    <span className={`w-4 h-4 rounded-full border-2 shrink-0 flex items-center justify-center ${isSelected ? 'border-indigo-600 bg-indigo-600' : 'border-stone-300'}`}>
+                                    <span className={`mt-0.5 w-4 h-4 rounded-full border-2 shrink-0 flex items-center justify-center ${isSelected ? 'border-indigo-600 bg-indigo-600' : 'border-stone-300'}`}>
                                         {isSelected && <Check className="w-2.5 h-2.5 text-white stroke-[3]" />}
                                     </span>
-                                    <span className="flex-1 min-w-0">
-                                        <span className="block text-xs font-bold text-stone-900 dark:text-white leading-snug">{title}</span>
-                                        <span className="block text-[10px] text-stone-400">Mở lúc {formatTimeOnly(shift.opened_at)}</span>
+                                    <span className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5">
+                                        <span className="text-xs font-bold text-stone-900 dark:text-white leading-snug">{title}</span>
+                                        {shiftPlan && (
+                                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border border-orange-200 dark:border-orange-800 bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 max-w-[160px]">
+                                                <Link2 className="w-2.5 h-2.5 shrink-0" />
+                                                <span className="truncate">{shiftPlan.name}</span>
+                                            </span>
+                                        )}
                                     </span>
                                 </button>
-                                <button
-                                    type="button"
-                                    onClick={(e) => {
-                                        e.stopPropagation()
-                                        onDeleteShift(shift.id, title)
-                                    }}
-                                    title={`Xóa "${title}"`}
-                                    className="w-10 h-10 rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/40 text-stone-600 flex items-center justify-center shrink-0 active:scale-95 transition"
-                                >
-                                    <Trash2 className="w-4 h-4" />
-                                </button>
+
+                                {/* Dòng 2: Giờ mở (trái) + Các nút thao tác (phải) */}
+                                <div className="flex items-center justify-between gap-2 pl-6">
+                                    <span className="text-[10px] text-stone-400">
+                                        Mở lúc {formatTimeOnly(shift.opened_at)}
+                                    </span>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                        {onSaveShiftAsTemplate && (
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation()
+                                                    onClose()
+                                                    onSaveShiftAsTemplate(shift)
+                                                }}
+                                                title={`Lưu "${title}" thành Mẫu CV`}
+                                                className="w-7 h-7 rounded-lg border border-indigo-200 dark:border-indigo-900/50 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center active:scale-95 transition"
+                                            >
+                                                <BookmarkPlus className="w-3.5 h-3.5" />
+                                            </button>
+                                        )}
+                                        {onEditShift && (
+                                            <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                    e.stopPropagation()
+                                                    onClose()
+                                                    onEditShift(shift)
+                                                }}
+                                                title={`Chỉnh sửa "${title}"`}
+                                                className="w-7 h-7 rounded-lg border border-stone-200 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-800 text-stone-600 dark:text-stone-300 flex items-center justify-center active:scale-95 transition"
+                                            >
+                                                <Pencil className="w-3.5 h-3.5" />
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={(e) => {
+                                                e.stopPropagation()
+                                                onDeleteShift(shift.id, title)
+                                            }}
+                                            title={`Xóa "${title}"`}
+                                            className="w-7 h-7 rounded-lg border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/40 text-rose-600 flex items-center justify-center active:scale-95 transition"
+                                        >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                    </div>
+                                </div>
                             </div>
                         )
                     })}
@@ -98,6 +151,9 @@ interface MobileMenuSheetProps {
     onOpenInterimClose: () => void
     onShowSubShifts: () => void
     onOpenCloseShift: () => void
+    onOpenSaveAsTemplate?: () => void
+    linkedSimplePlanLabel?: string | null
+    onOpenLinkSimplePlan?: () => void
     onDeleteShift: () => void
     onOpenDoneView: () => void
     onReloadData: () => void
@@ -116,6 +172,9 @@ export function MobileMenuSheet({
     onOpenInterimClose,
     onShowSubShifts,
     onOpenCloseShift,
+    onOpenSaveAsTemplate,
+    linkedSimplePlanLabel,
+    onOpenLinkSimplePlan,
     onDeleteShift,
     onOpenDoneView,
     onReloadData,
@@ -151,6 +210,25 @@ export function MobileMenuSheet({
                                     className="w-full py-3 flex items-center gap-2.5 text-left text-xs font-semibold"
                                 >
                                     <Layers className="w-4 h-4 text-indigo-500" /> Xem các đợt chốt tạm
+                                </button>
+                            )}
+                            {onOpenLinkSimplePlan && (
+                                <button
+                                    type="button"
+                                    onClick={() => { onClose(); onOpenLinkSimplePlan() }}
+                                    className="w-full py-3 flex items-center gap-2.5 text-left text-xs font-semibold text-orange-600 dark:text-orange-400"
+                                >
+                                    <Layers className="w-4 h-4" />
+                                    {linkedSimplePlanLabel ? `KHSX: ${linkedSimplePlanLabel}` : 'Liên kết Kế hoạch Sản xuất'}
+                                </button>
+                            )}
+                            {onOpenSaveAsTemplate && (
+                                <button
+                                    type="button"
+                                    onClick={() => { onClose(); onOpenSaveAsTemplate() }}
+                                    className="w-full py-3 flex items-center gap-2.5 text-left text-xs font-semibold text-indigo-600 dark:text-indigo-400"
+                                >
+                                    <Briefcase className="w-4 h-4" /> Lưu công việc này thành Mẫu CV
                                 </button>
                             )}
                             <button

@@ -24,6 +24,8 @@ import DesktopNumpad from '@/components/so-lieu/DesktopNumpad'
 import MobileNumpadSheet from '@/components/so-lieu/MobileNumpadSheet'
 import PastShiftsHistoryModal from '@/components/so-lieu/PastShiftsHistoryModal'
 import DeleteShiftModal from '@/components/so-lieu/DeleteShiftModal'
+import SaveAsTemplateModal from '@/components/so-lieu/SaveAsTemplateModal'
+import LinkSimplePlanModal from '@/components/so-lieu/LinkSimplePlanModal'
 import { MobileJobSheet, MobileMenuSheet } from '@/components/so-lieu/MobileSheets'
 import AggregatedReportView from '@/components/so-lieu/AggregatedReportView'
 import PinnedProductsPanel from '@/components/so-lieu/PinnedProductsPanel'
@@ -65,11 +67,17 @@ import { useUser } from '@/contexts/UserContext'
 import { supabase } from '@/lib/supabaseClient'
 import { matchSearch, calculateSearchScore } from '@/lib/searchUtils'
 import { normalizeUnit, formatUnitWeight } from '@/lib/unitConversion'
-import { getJobTemplates, JobTemplate } from '@/lib/jobTemplates'
+import { getJobTemplates, saveJobTemplates, JobTemplate } from '@/lib/jobTemplates'
+import {
+    fetchSimplePlans,
+    linkShiftToSimplePlan,
+    SimpleProductionPlan,
+} from '@/lib/simpleProductionPlanService'
 
 export default function SoLieuPage() {
-    const { currentSystem } = useSystem()
+    const { currentSystem, hasModule } = useSystem()
     const { profile } = useUser()
+    const hasSimplePlanModule = hasModule('simple_production_plan')
 
     // Định danh phân hệ riêng cho ca và nhật ký số liệu để hoàn toàn độc lập với trang giao nhận
     const shiftSystemCode = useMemo(() => {
@@ -1003,6 +1011,204 @@ export default function SoLieuPage() {
     }, [shiftSystemCode, currentSystem, profile, activeShift, currentJobName, viewMode, subShifts])
 
     // Đồng bộ 2 chiều toàn bộ dữ liệu phiên làm việc hiện tại (Đẩy offline lên + Tải bản mới đầy đủ nhất từ Server về để khớp 3 nền tảng)
+    const [simplePlansList, setSimplePlansList] = useState<SimpleProductionPlan[]>([])
+    const [selectedSimplePlanId, setSelectedSimplePlanId] = useState<string>('')
+    const [editingShiftId, setEditingShiftId] = useState<string | null>(null)
+    const [linkSimplePlanModalOpen, setLinkSimplePlanModalOpen] = useState(false)
+    const [savingSimplePlanLink, setSavingSimplePlanLink] = useState(false)
+
+    const loadSimplePlansList = useCallback(async () => {
+        if (!hasSimplePlanModule || !currentSystem?.code) {
+            setSimplePlansList([])
+            return
+        }
+        try {
+            const list = await fetchSimplePlans(currentSystem.code)
+            setSimplePlansList(list)
+        } catch (err) {
+            console.warn('Không tải được danh sách Kế hoạch Sản xuất:', err)
+        }
+    }, [hasSimplePlanModule, currentSystem?.code])
+
+    useEffect(() => {
+        loadSimplePlansList()
+    }, [loadSimplePlansList])
+
+    const simplePlansById = useMemo(() => {
+        const map: Record<string, { id: string; code: string; name: string }> = {}
+        for (const p of simplePlansList) {
+            map[p.id] = { id: p.id, code: p.code, name: p.name }
+        }
+        return map
+    }, [simplePlansList])
+
+    const simplePlansForModal = useMemo(() => {
+        return simplePlansList.filter(
+            p =>
+                (p.status !== 'COMPLETED' && p.status !== 'CANCELLED') ||
+                p.id === selectedSimplePlanId
+        )
+    }, [simplePlansList, selectedSimplePlanId])
+
+    const activeLinkedSimplePlan = useMemo(() => {
+        const pid = activeShift?.simple_plan_id
+        if (!pid) return null
+        return simplePlansList.find(p => p.id === pid) || null
+    }, [activeShift?.simple_plan_id, simplePlansList])
+
+    // Hỗ trợ query param ?shift=<id> khi bấm mở từ trang Kế hoạch Sản xuất sang Số liệu
+    const handledShiftQueryRef = useRef<string | null>(null)
+    useEffect(() => {
+        if (typeof window === 'undefined' || !shiftSystemCode) return
+        const params = new URLSearchParams(window.location.search)
+        const targetShiftId = params.get('shift')
+        if (!targetShiftId || handledShiftQueryRef.current === targetShiftId) return
+
+        const foundOpen = openShifts.find(s => s.id === targetShiftId)
+        if (foundOpen) {
+            handledShiftQueryRef.current = targetShiftId
+            setSelectedShiftId(foundOpen.id)
+            setPageView('active')
+            window.history.replaceState({}, '', window.location.pathname)
+            return
+        }
+
+        // Nếu không nằm trong danh sách đang mở, kiểm tra các công việc đã hoàn thành
+        if (openShifts.length >= 0) {
+            const foundDone = pastShifts.find(s => s.id === targetShiftId)
+            if (foundDone) {
+                handledShiftQueryRef.current = targetShiftId
+                setPageView('done')
+                selectDoneShift(foundDone)
+                window.history.replaceState({}, '', window.location.pathname)
+            } else {
+                // Tải danh sách đã hoàn thành (all) 1 lần để tìm đúng shift
+                handledShiftQueryRef.current = targetShiftId
+                ;(async () => {
+                    try {
+                        const { data } = await (supabase as any)
+                            .from('delivery_shifts')
+                            .select('*')
+                            .eq('id', targetShiftId)
+                            .maybeSingle()
+                        if (data) {
+                            if (data.status === 'open') {
+                                setSelectedShiftId(data.id)
+                                setPageView('active')
+                            } else {
+                                setPageView('done')
+                                await loadPastShifts('all')
+                                selectDoneShift(data)
+                            }
+                            window.history.replaceState({}, '', window.location.pathname)
+                        }
+                    } catch {}
+                })()
+            }
+        }
+    }, [openShifts, pastShifts, shiftSystemCode])
+
+    const handleLinkActiveShiftToSimplePlan = async (planId: string | null, alsoPinProducts: boolean) => {
+        if (!activeShift?.id) return
+        setSavingSimplePlanLink(true)
+        try {
+            await linkShiftToSimplePlan(activeShift.id, planId)
+            setOpenShifts(prev =>
+                prev.map(s => (s.id === activeShift.id ? { ...s, simple_plan_id: planId } : s))
+            )
+
+            if (planId && alsoPinProducts) {
+                const pickedPlan = simplePlansList.find(p => p.id === planId)
+                if (pickedPlan && pickedPlan.items.length > 0) {
+                    const existingIds = new Set(pinnedProducts.map(p => p.id))
+                    const toAdd: ProductItem[] = []
+                    for (const it of pickedPlan.items) {
+                        if (!it.product_id || existingIds.has(it.product_id)) continue
+                        const prod = allProducts.find(p => p.id === it.product_id)
+                        if (!prod) continue
+                        existingIds.add(prod.id)
+                        const units = getProductUnits(prod)
+                        const prefUnit = getPreferredUnit(units, it.unit || prod.unit)
+                        toAdd.push({ ...prod, unit: prefUnit, available_units: units })
+                    }
+                    if (toAdd.length > 0) {
+                        updatePinnedProducts([...pinnedProducts, ...toAdd])
+                    }
+                }
+            }
+
+            setLinkSimplePlanModalOpen(false)
+            if (planId) {
+                const picked = simplePlansList.find(p => p.id === planId)
+                showToast(`Đã liên kết với KHSX ${picked?.code || ''}`, 'in')
+            } else {
+                showToast('Đã gỡ liên kết Kế hoạch Sản xuất', 'in')
+            }
+        } finally {
+            setSavingSimplePlanLink(false)
+        }
+    }
+
+    const [saveTemplateModalOpen, setSaveTemplateModalOpen] = useState(false)
+    const [savingTemplate, setSavingTemplate] = useState(false)
+
+    const handleSaveCurrentJobAsTemplate = async (payload: { name: string; notes: string; overwriteId?: string }) => {
+        if (!shiftSystemCode) return
+        setSavingTemplate(true)
+        try {
+            const companyId = currentSystem?.company_id || profile?.company_id || null
+            const pinnedIds = Array.from(
+                new Set(
+                    pinnedProducts
+                        .map(p => p.id)
+                        .filter(id => Boolean(id) && !String(id).startsWith('custom_'))
+                )
+            )
+
+            const linkedPlanId = hasSimplePlanModule ? activeShift?.simple_plan_id || null : null
+            const currentList = await getJobTemplates(shiftSystemCode, companyId)
+            let updatedList: JobTemplate[]
+            if (payload.overwriteId) {
+                updatedList = currentList.map(t =>
+                    t.id === payload.overwriteId
+                        ? {
+                              ...t,
+                              name: payload.name,
+                              notes: payload.notes || null,
+                              pinned_product_ids: pinnedIds,
+                              simple_plan_id: linkedPlanId,
+                          }
+                        : t
+                )
+            } else {
+                const newTpl: JobTemplate = {
+                    id: `tpl_${Date.now()}`,
+                    name: payload.name,
+                    notes: payload.notes || null,
+                    pinned_product_ids: pinnedIds,
+                    simple_plan_id: linkedPlanId,
+                    company_id: companyId,
+                }
+                updatedList = [...currentList, newTpl]
+            }
+
+            const ok = await saveJobTemplates(shiftSystemCode, updatedList, companyId)
+            if (!ok) {
+                throw new Error('Không thể lưu công việc mẫu. Vui lòng thử lại.')
+            }
+            await refreshJobTemplates()
+            setSaveTemplateModalOpen(false)
+            showToast(
+                payload.overwriteId
+                    ? `Đã cập nhật Mẫu CV "${payload.name}" (${pinnedIds.length} SP)`
+                    : `Đã lưu thành Mẫu CV "${payload.name}" (${pinnedIds.length} SP)`,
+                'in'
+            )
+        } finally {
+            setSavingTemplate(false)
+        }
+    }
+
     const [isSyncingShift, setIsSyncingShift] = useState(false)
     const handleSyncCurrentShift = useCallback(async () => {
         if (isSyncingShift) return
@@ -2446,23 +2652,109 @@ export default function SoLieuPage() {
         return productStats[key] || { inQty: 0, outQty: 0, inCount: 0, outCount: 0, unit: u }
     }
 
-    // 9. XỬ LÝ MỞ THÊM CÔNG VIỆC MỚI (CÓ THỂ MỞ NHIỀU CÔNG VIỆC CÙNG LÚC - HỖ TRỢ OFFLINE KHO ĐÔNG)
+    // 9. XỬ LÝ MỞ THÊM HOẶC CHỈNH SỬA CÔNG VIỆC (CÓ THỂ MỞ NHIỀU CÔNG VIỆC CÙNG LÚC - HỖ TRỢ OFFLINE KHO ĐÔNG)
+    const handleOpenEditShiftModal = (shift: any) => {
+        if (!shift?.id) return
+        setEditingShiftId(shift.id)
+        setJobNameInput(shift.summary_data?.job_name || shift.notes || '')
+        setJobNotesInput(shift.summary_data?.job_notes || '')
+        setJobOrderTypeId(shift.summary_data?.order_type_id || '')
+        setSelectedSimplePlanId(shift.simple_plan_id || '')
+        setSelectedJobTemplate(null)
+        setJobOpenedAtInput(
+            shift.opened_at ? formatDateTimeLocal(new Date(shift.opened_at)) : formatDateTimeLocal(new Date())
+        )
+        if (hasSimplePlanModule) loadSimplePlansList()
+        setOpenShiftModal(true)
+    }
+
     const handleOpenShift = async () => {
         if (!shiftSystemCode) return
         if (!jobNameInput.trim()) {
-            alert('Vui lòng nhập Tên công việc trước khi bắt đầu!')
+            alert('Vui lòng nhập Tên công việc trước khi tiếp tục!')
             return
         }
 
         const openedAtDate = jobOpenedAtInput ? new Date(jobOpenedAtInput) : new Date()
         const openedAtIso = isNaN(openedAtDate.getTime()) ? new Date().toISOString() : openedAtDate.toISOString()
 
+        // Nhánh CHỈNH SỬA công việc đang mở
+        if (editingShiftId) {
+            const targetShift = openShifts.find(s => s.id === editingShiftId)
+            const chosenType = orderTypes.find(t => t.id === jobOrderTypeId)
+            const nextSummaryData = {
+                ...(targetShift?.summary_data || {}),
+                job_name: jobNameInput.trim(),
+                job_notes: jobNotesInput.trim() || null,
+                order_type_id: jobOrderTypeId || null,
+                order_type_name: chosenType?.name || null,
+                order_type_code: chosenType?.code || null,
+            }
+            const updatePayload: Record<string, any> = {
+                notes: jobNameInput.trim(),
+                opened_at: openedAtIso,
+                summary_data: nextSummaryData,
+            }
+            if (hasSimplePlanModule) {
+                updatePayload.simple_plan_id = selectedSimplePlanId || null
+            }
+
+            try {
+                const { error } = await (supabase as any)
+                    .from('delivery_shifts')
+                    .update(updatePayload)
+                    .eq('id', editingShiftId)
+                if (error) throw error
+
+                setOpenShifts(prev =>
+                    prev.map(s => (s.id === editingShiftId ? { ...s, ...updatePayload } : s))
+                )
+
+                // Nếu vừa gắn Kế hoạch Sản xuất mới cho công việc đang mở và KHSX có sản phẩm, tự ghim thêm sản phẩm còn thiếu
+                if (
+                    hasSimplePlanModule &&
+                    selectedSimplePlanId &&
+                    selectedSimplePlanId !== targetShift?.simple_plan_id &&
+                    activeShift?.id === editingShiftId
+                ) {
+                    const pickedPlan = simplePlansList.find(p => p.id === selectedSimplePlanId)
+                    if (pickedPlan && pickedPlan.items.length > 0) {
+                        const existingIds = new Set(pinnedProducts.map(p => p.id))
+                        const toAdd: ProductItem[] = []
+                        for (const it of pickedPlan.items) {
+                            if (!it.product_id || existingIds.has(it.product_id)) continue
+                            const prod = allProducts.find(p => p.id === it.product_id)
+                            if (!prod) continue
+                            existingIds.add(prod.id)
+                            const units = getProductUnits(prod)
+                            const prefUnit = getPreferredUnit(units, it.unit || prod.unit)
+                            toAdd.push({ ...prod, unit: prefUnit, available_units: units })
+                        }
+                        if (toAdd.length > 0) {
+                            updatePinnedProducts([...pinnedProducts, ...toAdd])
+                        }
+                    }
+                }
+
+                setOpenShiftModal(false)
+                setEditingShiftId(null)
+                setJobNameInput('')
+                setJobNotesInput('')
+                setJobOrderTypeId('')
+                setSelectedSimplePlanId('')
+                showToast(`Đã cập nhật công việc "${jobNameInput.trim()}"`, 'in')
+            } catch (err: any) {
+                alert(err?.message || 'Không thể cập nhật công việc. Vui lòng thử lại.')
+            }
+            return
+        }
+
         // Tìm mẫu công việc tương ứng (ưu tiên mẫu đang chọn, hoặc tự khớp theo tên công việc)
         const matchedTemplate = selectedJobTemplate || jobTemplatesList.find(
             t => t.name.trim().toLowerCase() === jobNameInput.trim().toLowerCase()
         )
 
-        // Chuẩn bị danh sách sản phẩm ghim sẵn từ mẫu công việc trước khi lưu DB
+        // Chuẩn bị danh sách sản phẩm ghim sẵn từ mẫu công việc hoặc từ Kế hoạch Sản xuất liên kết
         let initialPinned: ProductItem[] = []
         if (matchedTemplate?.pinned_product_ids && matchedTemplate.pinned_product_ids.length > 0) {
             initialPinned = matchedTemplate.pinned_product_ids
@@ -2478,6 +2770,24 @@ export default function SoLieuPage() {
                         available_units: units,
                     }
                 })
+        } else if (hasSimplePlanModule && selectedSimplePlanId) {
+            const linkedPlan = simplePlansList.find(p => p.id === selectedSimplePlanId)
+            if (linkedPlan && linkedPlan.items.length > 0) {
+                const seenIds = new Set<string>()
+                for (const it of linkedPlan.items) {
+                    if (!it.product_id || seenIds.has(it.product_id)) continue
+                    const found = allProducts.find(p => p.id === it.product_id)
+                    if (!found) continue
+                    seenIds.add(found.id)
+                    const units = getProductUnits(found)
+                    const prefUnit = getPreferredUnit(units, it.unit || found.unit)
+                    initialPinned.push({
+                        ...found,
+                        unit: prefUnit,
+                        available_units: units,
+                    })
+                }
+            }
         }
 
         const chosenType = orderTypes.find(t => t.id === jobOrderTypeId)
@@ -2489,6 +2799,7 @@ export default function SoLieuPage() {
             opened_by_name: profile?.full_name || 'Nhân viên kho',
             opened_at: openedAtIso,
             notes: jobNameInput.trim(),
+            ...(hasSimplePlanModule && selectedSimplePlanId ? { simple_plan_id: selectedSimplePlanId } : {}),
             summary_data: {
                 job_name: jobNameInput.trim(),
                 job_notes: jobNotesInput.trim() || null,
@@ -2517,6 +2828,7 @@ export default function SoLieuPage() {
             setJobNameInput('')
             setJobNotesInput('')
             setJobOrderTypeId('')
+            setSelectedSimplePlanId('')
             setJobOpenedAtInput(formatDateTimeLocal(new Date()))
 
             if (data?.id) {
@@ -3027,7 +3339,13 @@ export default function SoLieuPage() {
                         updatePinnedProducts([], true)
                     }
                 }}
-                onOpenCreateShiftModal={handleOpenCreateShiftModal}
+                onOpenCreateShiftModal={() => {
+                    setEditingShiftId(null)
+                    setSelectedSimplePlanId('')
+                    if (hasSimplePlanModule) loadSimplePlansList()
+                    handleOpenCreateShiftModal()
+                }}
+                onEditOpenShift={handleOpenEditShiftModal}
                 onSelectActiveShift={(shiftId) => {
                     if (activeShift?.id !== shiftId) {
                         setPinnedProducts([])
@@ -3051,6 +3369,33 @@ export default function SoLieuPage() {
                     await calculateShiftSummary(activeShift.opened_at)
                     setCloseShiftModal(true)
                 }}
+                onOpenSaveAsTemplateModal={(targetShift) => {
+                    if (targetShift?.id && targetShift.id !== activeShift?.id) {
+                        setSelectedShiftId(targetShift.id)
+                    }
+                    setSaveTemplateModalOpen(true)
+                }}
+                linkedSimplePlan={
+                    hasSimplePlanModule && activeLinkedSimplePlan
+                        ? {
+                              id: activeLinkedSimplePlan.id,
+                              code: activeLinkedSimplePlan.code,
+                              name: activeLinkedSimplePlan.name,
+                          }
+                        : null
+                }
+                simplePlansById={hasSimplePlanModule ? simplePlansById : {}}
+                onOpenLinkSimplePlanModal={
+                    hasSimplePlanModule
+                        ? (targetShift) => {
+                              if (targetShift?.id && targetShift.id !== activeShift?.id) {
+                                  setSelectedShiftId(targetShift.id)
+                              }
+                              loadSimplePlansList()
+                              setLinkSimplePlanModalOpen(true)
+                          }
+                        : undefined
+                }
                 onReloadJournalData={() => loadJournalData()}
                 isSyncingShift={isSyncingShift}
                 onSyncCurrentShift={handleSyncCurrentShift}
@@ -3390,12 +3735,19 @@ export default function SoLieuPage() {
                 formatDateTime={formatDateTime}
                 formatDateTimeLocal={formatDateTimeLocal}
                 openShiftModal={openShiftModal}
-                setOpenShiftModal={setOpenShiftModal}
+                setOpenShiftModal={(v) => {
+                    if (!v) setEditingShiftId(null)
+                    setOpenShiftModal(v)
+                }}
+                isEditingShift={Boolean(editingShiftId)}
                 jobNameInput={jobNameInput}
                 setJobNameInput={setJobNameInput}
                 jobTemplatesList={jobTemplatesList}
                 selectedJobTemplate={selectedJobTemplate}
                 setSelectedJobTemplate={setSelectedJobTemplate}
+                simplePlansList={hasSimplePlanModule ? simplePlansForModal : []}
+                selectedSimplePlanId={selectedSimplePlanId}
+                setSelectedSimplePlanId={hasSimplePlanModule ? setSelectedSimplePlanId : undefined}
                 jobNotesInput={jobNotesInput}
                 setJobNotesInput={setJobNotesInput}
                 jobOrderTypeId={jobOrderTypeId}
@@ -3485,8 +3837,21 @@ export default function SoLieuPage() {
                     }
                     setSelectedShiftId(shift.id)
                 }}
+                onEditShift={handleOpenEditShiftModal}
                 onDeleteShift={(shiftId, title) => handleDeleteOpenShift(shiftId, title)}
-                onOpenCreateShift={handleOpenCreateShiftModal}
+                onOpenCreateShift={() => {
+                    setEditingShiftId(null)
+                    setSelectedSimplePlanId('')
+                    if (hasSimplePlanModule) loadSimplePlansList()
+                    handleOpenCreateShiftModal()
+                }}
+                simplePlansById={hasSimplePlanModule ? simplePlansById : {}}
+                onSaveShiftAsTemplate={(targetShift) => {
+                    if (targetShift?.id && targetShift.id !== activeShift?.id) {
+                        setSelectedShiftId(targetShift.id)
+                    }
+                    setSaveTemplateModalOpen(true)
+                }}
             />
 
             {/* ===== MOBILE: MENU THAO TÁC ===== */}
@@ -3509,10 +3874,50 @@ export default function SoLieuPage() {
                     await calculateShiftSummary(activeShift.opened_at)
                     setCloseShiftModal(true)
                 }}
+                onOpenSaveAsTemplate={() => setSaveTemplateModalOpen(true)}
+                linkedSimplePlanLabel={
+                    hasSimplePlanModule && activeLinkedSimplePlan
+                        ? `${activeLinkedSimplePlan.code} — ${activeLinkedSimplePlan.name}`
+                        : null
+                }
+                onOpenLinkSimplePlan={
+                    hasSimplePlanModule
+                        ? () => {
+                              loadSimplePlansList()
+                              setLinkSimplePlanModalOpen(true)
+                          }
+                        : undefined
+                }
                 onDeleteShift={() => handleDeleteOpenShift(activeShift.id, currentJobName)}
                 onOpenDoneView={openDoneView}
                 onReloadData={loadJournalData}
                 onClearAllPins={() => updatePinnedProducts([])}
+            />
+
+            {/* ===== MODAL LIÊN KẾT KẾ HOẠCH SẢN XUẤT ===== */}
+            {hasSimplePlanModule && (
+                <LinkSimplePlanModal
+                    isOpen={linkSimplePlanModalOpen}
+                    jobName={currentJobName}
+                    currentPlanId={activeShift?.simple_plan_id || null}
+                    plans={simplePlansList}
+                    saving={savingSimplePlanLink}
+                    onClose={() => setLinkSimplePlanModalOpen(false)}
+                    onConfirm={handleLinkActiveShiftToSimplePlan}
+                />
+            )}
+
+            {/* ===== MODAL LƯU CÔNG VIỆC HIỆN TẠI THÀNH MẪU CV ===== */}
+            <SaveAsTemplateModal
+                isOpen={saveTemplateModalOpen}
+                defaultName={currentJobName}
+                defaultNotes={activeShift?.summary_data?.job_notes || ''}
+                linkedPlanName={hasSimplePlanModule && activeLinkedSimplePlan ? activeLinkedSimplePlan.name : null}
+                pinnedProducts={pinnedProducts}
+                existingTemplates={jobTemplatesList}
+                saving={savingTemplate}
+                onClose={() => setSaveTemplateModalOpen(false)}
+                onConfirm={handleSaveCurrentJobAsTemplate}
             />
 
             {/* ===== THÔNG BÁO XÁC NHẬN ĐÃ LƯU ===== */}

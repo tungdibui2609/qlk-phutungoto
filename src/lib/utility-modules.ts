@@ -208,6 +208,15 @@ export const UTILITY_MODULES: UtilityModule[] = [
         default_enabled: false
     },
     {
+        id: 'simple_production_plan',
+        name: 'Kế hoạch Sản xuất',
+        description: 'Quản lý kế hoạch sản xuất tối giản: tạo kế hoạch Đầu vào, Đầu ra hoặc Hỗn hợp và danh sách sản phẩm đi kèm (CSDL độc lập).',
+        icon: ClipboardList,
+        category: 'specialized',
+        is_basic: true,
+        default_enabled: false
+    },
+    {
         id: 'consignment_manager',
         name: 'Quản lý Hàng hóa Ký gửi',
         description: 'Quản lý hàng hóa của kho mang đi gửi ở kho bên ngoài: nhập, xuất, tồn kho ký gửi theo từng kho gửi và chuyển phiếu 2 chiều với Kế toán gốc.',

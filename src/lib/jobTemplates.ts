@@ -6,6 +6,7 @@ export interface JobTemplate {
     name: string
     notes?: string | null
     pinned_product_ids?: string[]
+    simple_plan_id?: string | null
     company_id?: string | null
     system_code?: string
     order_index?: number
@@ -54,6 +55,7 @@ export async function getJobTemplates(systemCode?: string | null, companyId?: st
                 name: row.name,
                 notes: row.notes,
                 pinned_product_ids: Array.isArray(row.pinned_product_ids) ? row.pinned_product_ids : [],
+                simple_plan_id: row.simple_plan_id || null,
                 company_id: row.company_id,
                 system_code: row.system_code,
                 order_index: row.order_index,
@@ -129,6 +131,7 @@ export async function saveJobTemplates(systemCode: string, templates: JobTemplat
                         name: t.name,
                         notes: t.notes || null,
                         pinned_product_ids: t.pinned_product_ids || [],
+                        simple_plan_id: t.simple_plan_id || null,
                         system_code: cleanCode,
                         company_id: companyId || t.company_id || null,
                         order_index: idx + 1,
@@ -141,6 +144,7 @@ export async function saveJobTemplates(systemCode: string, templates: JobTemplat
                         name: t.name,
                         notes: t.notes || null,
                         pinned_product_ids: t.pinned_product_ids || [],
+                        simple_plan_id: t.simple_plan_id || null,
                         system_code: cleanCode,
                         company_id: companyId || t.company_id || null,
                         order_index: idx + 1,

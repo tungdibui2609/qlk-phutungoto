@@ -1,5 +1,5 @@
 import { supabase } from '@/lib/supabaseClient'
-import { extractWeightFromName, isKg, normalizeUnit } from '@/lib/unitConversion'
+import { extractWeightFromName, formatUnitWeight, isKg, normalizeUnit } from '@/lib/unitConversion'
 import {
     AvailableLotStockItem,
     MassBalanceSummary,
@@ -10,6 +10,105 @@ import {
     ProductionPlanLog,
     ProductionPlanOutput
 } from '@/components/production-plans/types'
+
+export interface ProductUnitOption {
+    value: string
+    label: string
+    weightKg: number
+    isBase: boolean
+    conversionRate: number
+}
+
+/**
+ * Tạo danh sách Đơn vị tính quy đổi riêng của một sản phẩm — đồng bộ 100% logic với ItemUnitSelect (Nhập/Xuất Kế toán).
+ * VD: Sản phẩm có đvt gốc "Kg" và product_units Thùng (rate 10) -> [{ value: 'Kg', weightKg: 1 }, { value: 'Thùng (10kg)', weightKg: 10 }]
+ */
+export function getProductUnitOptions(
+    product: ProductLite | null | undefined,
+    units: Array<{ id: string; name: string }> = [],
+    includeKgFallback = true
+): ProductUnitOption[] {
+    if (!product) {
+        return [{ value: 'Kg', label: 'Kg', weightKg: 1, isBase: true, conversionRate: 1 }]
+    }
+
+    const unitsMap = new Map<string, string>()
+    for (const u of units) unitsMap.set(u.id, u.name)
+
+    const options: ProductUnitOption[] = []
+    const baseUnitName = (product.unit || 'Kg').trim()
+    const normBase = normalizeUnit(baseUnitName)
+    let baseWeight = Number(product.weight_kg) || 0
+    if (baseWeight <= 0) {
+        const extractedBase = extractWeightFromName(baseUnitName)
+        if (extractedBase && extractedBase > 0) baseWeight = extractedBase
+        else if (isKg(normBase)) baseWeight = 1
+    }
+
+    // 1. Đơn vị gốc của sản phẩm
+    options.push({
+        value: baseUnitName,
+        label: baseWeight > 0 && !isKg(normBase) ? formatUnitWeight(baseUnitName, baseWeight) : baseUnitName,
+        weightKg: baseWeight > 0 ? baseWeight : 1,
+        isBase: true,
+        conversionRate: 1
+    })
+
+    // 2. Các đơn vị quy đổi cấu hình trong product_units (giống hệt ItemUnitSelect của Nhập/Xuất Kế toán)
+    if (product.product_units && product.product_units.length > 0) {
+        for (const pu of product.product_units) {
+            const uName = pu.unit_name || unitsMap.get(pu.unit_id)
+            if (!uName) continue
+            const normU = normalizeUnit(uName)
+            if (normU === normBase) continue
+
+            const rate = Number(pu.conversion_rate) || 1
+            const weight = baseWeight > 0 ? rate * baseWeight : rate
+            const labelStr = formatUnitWeight(uName, weight)
+            options.push({
+                value: labelStr,
+                label: labelStr,
+                weightKg: weight > 0 ? weight : 1,
+                isBase: false,
+                conversionRate: rate
+            })
+        }
+    }
+
+    // 3. Luôn bổ sung tùy chọn Kg (để lập kế hoạch theo Kg ngay cả khi ĐVT gốc của SP là Thùng/Bao)
+    if (includeKgFallback && !options.some(o => isKg(o.value))) {
+        options.unshift({
+            value: 'Kg',
+            label: 'Kg',
+            weightKg: 1,
+            isBase: false,
+            conversionRate: baseWeight > 0 ? 1 / baseWeight : 1
+        })
+    }
+
+    // Loại bỏ trùng lặp theo value
+    const dedup = new Map<string, ProductUnitOption>()
+    for (const opt of options) {
+        if (!dedup.has(opt.value)) dedup.set(opt.value, opt)
+    }
+    return Array.from(dedup.values())
+}
+
+/**
+ * Quy đổi số lượng giữa hai đơn vị dựa trên hệ số trọng lượng chuẩn (Kg/ĐVT).
+ * VD: 50 Thùng (10kg/thùng) -> 500 Kg (1kg/kg); hoặc 5000 Kg -> 500 Thùng (10kg/thùng).
+ */
+export function convertQuantityViaKg(
+    quantity: number,
+    fromWeightPerUnitKg: number,
+    toWeightPerUnitKg: number
+): number {
+    const qty = Number(quantity) || 0
+    const fromW = Number(fromWeightPerUnitKg) > 0 ? Number(fromWeightPerUnitKg) : 1
+    const toW = Number(toWeightPerUnitKg) > 0 ? Number(toWeightPerUnitKg) : 1
+    if (qty === 0) return 0
+    return Math.round(((qty * fromW) / toW) * 1000) / 1000
+}
 
 /**
  * Ước tính trọng lượng (Kg) trên 1 đơn vị tính của sản phẩm:
@@ -319,14 +418,27 @@ export async function fetchAvailableLotsForStaging(
         }
     }
 
-    // Lấy các khoản đang giữ chỗ ở các kế hoạch đang chạy trong cùng phân hệ
-    const { data: activeAllocs } = await (supabase.from('production_plan_allocations' as any) as any)
-        .select('lot_id, product_id, allocated_quantity, issued_quantity, status')
-        .eq('system_code', systemCode)
-        .in('status', ['RESERVED', 'STAGED', 'PARTIAL_ISSUED'])
+    // Lấy danh mục đơn vị tính để tra cứu chính xác quy đổi product_units (VD: Thùng -> 10kg)
+    const [activeAllocsRes, unitsRes] = await Promise.all([
+        (supabase.from('production_plan_allocations' as any) as any)
+            .select('lot_id, product_id, allocated_quantity, issued_quantity, status')
+            .eq('system_code', systemCode)
+            .in('status', ['RESERVED', 'STAGED', 'PARTIAL_ISSUED']),
+        supabase
+            .from('units')
+            .select('id, name')
+            .eq('is_active', true)
+            .or(`system_code.eq.${systemCode},system_code.is.null`)
+    ])
+
+    const activeAllocs = activeAllocsRes.data || []
+    const unitsMap = new Map<string, string>()
+    for (const u of (unitsRes.data || []) as Array<{ id: string; name: string }>) {
+        unitsMap.set(u.id, u.name)
+    }
 
     const reservedMap = new Map<string, number>()
-    for (const a of activeAllocs || []) {
+    for (const a of activeAllocs) {
         const key = `${a.lot_id}_${a.product_id}`
         const remainingHold = Math.max(0, (Number(a.allocated_quantity) || 0) - (Number(a.issued_quantity) || 0))
         reservedMap.set(key, (reservedMap.get(key) || 0) + remainingHold)
@@ -346,7 +458,7 @@ export async function fetchAvailableLotsForStaging(
             const key = `${lot.id}_${li.product_id}`
             const reserved = reservedMap.get(key) || 0
             const available = Math.max(0, qtyOnHand - reserved)
-            const weightPerUnitKg = resolveUnitWeightKg(li.unit || prod?.unit, prod)
+            const weightPerUnitKg = resolveUnitWeightKg(li.unit || prod?.unit, prod, unitsMap)
 
             items.push({
                 lotItemId: li.id,
@@ -756,43 +868,64 @@ export async function recalculatePlanAggregates(planId: string): Promise<void> {
     const logs: ProductionPlanLog[] = logsRes.data || []
 
     for (const inp of inputs) {
-        const allocSum = allocs
-            .filter(a => a.plan_input_id === inp.id || (!a.plan_input_id && a.product_id === inp.product_id))
-            .reduce((s, a) => s + (Number(a.allocated_quantity) || 0), 0)
+        const inpWeight = Number(inp.weight_per_unit_kg) > 0 ? Number(inp.weight_per_unit_kg) : 1
 
-        const issuedSum = logs
+        // QUY ĐỔI CHUẨN QUA KG: Kho thường giữ/xuất theo Thùng (VD: 50 Thùng x 10kg = 500kg),
+        // trong khi kế hoạch thường tính theo Kg (500 / 1 = 500 Kg) hoặc Tấn (500 / 1000 = 0.5 Tấn).
+        const allocKgSum = allocs
+            .filter(a => a.plan_input_id === inp.id || (!a.plan_input_id && a.product_id === inp.product_id))
+            .reduce((s, a) => {
+                const aQty = Number(a.allocated_quantity) || 0
+                const aW = Number(a.weight_per_unit_kg) > 0 ? Number(a.weight_per_unit_kg) : 1
+                return s + aQty * aW
+            }, 0)
+
+        const issuedKgSum = logs
             .filter(
                 l =>
                     l.log_type === 'ISSUE_INPUT' &&
                     (l.plan_input_id === inp.id || (!l.plan_input_id && l.product_id === inp.product_id))
             )
-            .reduce((s, l) => s + (Number(l.quantity) || 0), 0)
+            .reduce((s, l) => {
+                const wKg = Number(l.weight_kg)
+                if (wKg > 0) return s + wKg
+                return s + (Number(l.quantity) || 0) * inpWeight
+            }, 0)
 
-        const returnedSum = logs
+        const returnedKgSum = logs
             .filter(
                 l =>
                     l.log_type === 'RETURN_INPUT' &&
                     (l.plan_input_id === inp.id || (!l.plan_input_id && l.product_id === inp.product_id))
             )
-            .reduce((s, l) => s + (Number(l.quantity) || 0), 0)
+            .reduce((s, l) => {
+                const wKg = Number(l.weight_kg)
+                if (wKg > 0) return s + wKg
+                return s + (Number(l.quantity) || 0) * inpWeight
+            }, 0)
 
         await (supabase.from('production_plan_inputs' as any) as any)
             .update({
-                allocated_quantity: Math.round(allocSum * 1000) / 1000,
-                issued_quantity: Math.round(issuedSum * 1000) / 1000,
-                returned_quantity: Math.round(returnedSum * 1000) / 1000
+                allocated_quantity: Math.round((allocKgSum / inpWeight) * 1000) / 1000,
+                issued_quantity: Math.round((issuedKgSum / inpWeight) * 1000) / 1000,
+                returned_quantity: Math.round((returnedKgSum / inpWeight) * 1000) / 1000
             })
             .eq('id', inp.id)
     }
 
     for (const out of outputs) {
-        const producedSum = logs
+        const outWeight = Number(out.weight_per_unit_kg) > 0 ? Number(out.weight_per_unit_kg) : 1
+        const producedKgSum = logs
             .filter(l => l.plan_output_id === out.id)
-            .reduce((s, l) => s + (Number(l.quantity) || 0), 0)
+            .reduce((s, l) => {
+                const wKg = Number(l.weight_kg)
+                if (wKg > 0) return s + wKg
+                return s + (Number(l.quantity) || 0) * outWeight
+            }, 0)
 
         await (supabase.from('production_plan_outputs' as any) as any)
             .update({
-                produced_quantity: Math.round(producedSum * 1000) / 1000
+                produced_quantity: Math.round((producedKgSum / outWeight) * 1000) / 1000
             })
             .eq('id', out.id)
     }

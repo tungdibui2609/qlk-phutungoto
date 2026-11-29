@@ -24,7 +24,13 @@ import {
     ProductLite,
     ProductionPlan
 } from './types'
-import { generateProductionPlanCode, resolveUnitWeightKg } from '@/lib/productionPlanService'
+import {
+    convertQuantityViaKg,
+    generateProductionPlanCode,
+    getProductUnitOptions,
+    resolveUnitWeightKg
+} from '@/lib/productionPlanService'
+import { isKg } from '@/lib/unitConversion'
 import { PlanProductAutocomplete } from './PlanProductAutocomplete'
 
 export interface CreateProductionPlanModalProps {
@@ -678,123 +684,185 @@ export function CreateProductionPlanModal({
                         </div>
 
                         <div className="space-y-2">
-                            {inputs.map((row, idx) => (
-                                <div
-                                    key={row.key}
-                                    className="grid grid-cols-12 gap-2 items-start p-2 rounded-lg bg-stone-50/70 dark:bg-zinc-800/40 border border-stone-200/70 dark:border-zinc-800"
-                                >
-                                    <div className="col-span-12 md:col-span-5">
-                                        <PlanProductAutocomplete
-                                            products={products}
-                                            selectedProductId={row.product_id}
-                                            placeholder="Tìm hàng tồn (tên gõ tắt, SKU)..."
-                                            onSelect={p => {
-                                                setInputs(prev =>
-                                                    prev.map((item, i) => {
-                                                        if (i !== idx) return item
-                                                        if (!p) return { ...item, product_id: '', product: null }
-                                                        const u = p.unit || 'Kg'
-                                                        return {
-                                                            ...item,
-                                                            product_id: p.id,
-                                                            product: p,
-                                                            unit: u,
-                                                            weight_per_unit_kg: resolveUnitWeightKg(u, p, unitsMap),
-                                                            unit_cost: Number(p.cost_price || p.price || 0)
-                                                        }
-                                                    })
-                                                )
-                                            }}
-                                        />
-                                    </div>
+                            {inputs.map((row, idx) => {
+                                const prodUnitOptions = getProductUnitOptions(row.product, units, true)
+                                const boxUnit = prodUnitOptions.find(o => !isKg(o.value) && o.weightKg > 1)
+                                const reqKg = (Number(row.required_quantity) || 0) * (Number(row.weight_per_unit_kg) || 1)
+                                const estBoxes = boxUnit && reqKg > 0 ? convertQuantityViaKg(reqKg, 1, boxUnit.weightKg) : null
 
-                                    <div className="col-span-4 md:col-span-2">
-                                        <input
-                                            type="number"
-                                            step="0.01"
-                                            disabled={row.is_open_quantity}
-                                            value={row.is_open_quantity ? '' : row.required_quantity || ''}
-                                            onChange={e =>
-                                                setInputs(prev =>
-                                                    prev.map((item, i) =>
-                                                        i === idx ? { ...item, required_quantity: parseFloat(e.target.value) || 0 } : item
-                                                    )
-                                                )
-                                            }
-                                            placeholder={row.is_open_quantity ? 'Xuất mở' : 'SL yêu cầu'}
-                                            className="w-full h-8 px-2 rounded-lg bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-700 text-xs font-semibold disabled:bg-stone-100 disabled:text-stone-400"
-                                        />
-                                    </div>
-
-                                    <div className="col-span-4 md:col-span-2">
-                                        <input
-                                            list="plan-unit-suggestions"
-                                            value={row.unit}
-                                            onChange={e => {
-                                                const newU = e.target.value
-                                                setInputs(prev =>
-                                                    prev.map((item, i) =>
-                                                        i === idx
-                                                            ? {
-                                                                  ...item,
-                                                                  unit: newU,
-                                                                  weight_per_unit_kg: resolveUnitWeightKg(newU, item.product, unitsMap)
-                                                              }
-                                                            : item
-                                                    )
-                                                )
-                                            }}
-                                            placeholder="ĐVT"
-                                            className="w-full h-8 px-2 rounded-lg bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-700 text-xs"
-                                        />
-                                    </div>
-
-                                    <div className="col-span-4 md:col-span-1">
-                                        <input
-                                            type="number"
-                                            step="0.01"
-                                            value={row.weight_per_unit_kg}
-                                            onChange={e =>
-                                                setInputs(prev =>
-                                                    prev.map((item, i) =>
-                                                        i === idx ? { ...item, weight_per_unit_kg: parseFloat(e.target.value) || 1 } : item
-                                                    )
-                                                )
-                                            }
-                                            title="Hệ số quy đổi Kg / 1 ĐVT"
-                                            className="w-full h-8 px-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-700 text-xs text-center"
-                                        />
-                                    </div>
-
-                                    <div className="col-span-10 md:col-span-1 flex items-center h-8">
-                                        <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-stone-600 dark:text-zinc-300 cursor-pointer select-none whitespace-nowrap">
-                                            <input
-                                                type="checkbox"
-                                                checked={row.is_open_quantity}
-                                                onChange={e =>
-                                                    setInputs(prev =>
-                                                        prev.map((item, i) =>
-                                                            i === idx ? { ...item, is_open_quantity: e.target.checked } : item
+                                return (
+                                    <div
+                                        key={row.key}
+                                        className="p-2 rounded-lg bg-stone-50/70 dark:bg-zinc-800/40 border border-stone-200/70 dark:border-zinc-800 space-y-1.5"
+                                    >
+                                        <div className="grid grid-cols-12 gap-2 items-start">
+                                            <div className="col-span-12 md:col-span-5">
+                                                <PlanProductAutocomplete
+                                                    products={products}
+                                                    selectedProductId={row.product_id}
+                                                    placeholder="Tìm hàng tồn (tên gõ tắt, SKU)..."
+                                                    onSelect={p => {
+                                                        setInputs(prev =>
+                                                            prev.map((item, i) => {
+                                                                if (i !== idx) return item
+                                                                if (!p) return { ...item, product_id: '', product: null }
+                                                                const opts = getProductUnitOptions(p, units, true)
+                                                                // Mặc định lập kế hoạch bằng Kg (đúng đặc thù kế hoạch kho), vẫn cho chọn sang Thùng (Xkg)
+                                                                const kgOpt = opts.find(o => isKg(o.value)) || opts[0]
+                                                                return {
+                                                                    ...item,
+                                                                    product_id: p.id,
+                                                                    product: p,
+                                                                    unit: kgOpt.value,
+                                                                    weight_per_unit_kg: kgOpt.weightKg,
+                                                                    unit_cost: Number(p.cost_price || p.price || 0)
+                                                                }
+                                                            })
                                                         )
-                                                    )
-                                                }
-                                                className="rounded border-stone-300 text-emerald-600"
-                                            />
-                                            Mở
-                                        </label>
-                                    </div>
+                                                    }}
+                                                />
+                                            </div>
 
-                                    <div className="col-span-2 md:col-span-1 flex items-center justify-end h-8">
-                                        <button
-                                            type="button"
-                                            onClick={() => setInputs(prev => prev.filter((_, i) => i !== idx))}
-                                            className="p-1 text-stone-400 hover:text-rose-600 cursor-pointer"
-                                        >
-                                            <Trash2 size={14} />
-                                        </button>
+                                            <div className="col-span-4 md:col-span-2">
+                                                <input
+                                                    type="number"
+                                                    step="0.01"
+                                                    disabled={row.is_open_quantity}
+                                                    value={row.is_open_quantity ? '' : row.required_quantity || ''}
+                                                    onChange={e =>
+                                                        setInputs(prev =>
+                                                            prev.map((item, i) =>
+                                                                i === idx ? { ...item, required_quantity: parseFloat(e.target.value) || 0 } : item
+                                                            )
+                                                        )
+                                                    }
+                                                    placeholder={row.is_open_quantity ? 'Xuất mở' : 'SL yêu cầu'}
+                                                    className="w-full h-8 px-2 rounded-lg bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-700 text-xs font-semibold disabled:bg-stone-100 disabled:text-stone-400"
+                                                />
+                                            </div>
+
+                                            <div className="col-span-5 md:col-span-2">
+                                                <select
+                                                    value={
+                                                        prodUnitOptions.some(o => o.value === row.unit)
+                                                            ? row.unit
+                                                            : prodUnitOptions[0]?.value || 'Kg'
+                                                    }
+                                                    onChange={e => {
+                                                        const selectedVal = e.target.value
+                                                        const matchedOpt = prodUnitOptions.find(o => o.value === selectedVal)
+                                                        setInputs(prev =>
+                                                            prev.map((item, i) =>
+                                                                i === idx
+                                                                    ? {
+                                                                          ...item,
+                                                                          unit: selectedVal,
+                                                                          weight_per_unit_kg:
+                                                                              matchedOpt?.weightKg ||
+                                                                              resolveUnitWeightKg(selectedVal, item.product, unitsMap)
+                                                                      }
+                                                                    : item
+                                                            )
+                                                        )
+                                                    }}
+                                                    className="w-full h-8 px-2 rounded-lg bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-700 text-xs font-medium"
+                                                >
+                                                    {prodUnitOptions.map(opt => (
+                                                        <option key={opt.value} value={opt.value}>
+                                                            {opt.label}
+                                                        </option>
+                                                    ))}
+                                                    {!prodUnitOptions.some(o => o.value === 'Tấn') && (
+                                                        <option value="Tấn">Tấn (1000kg)</option>
+                                                    )}
+                                                </select>
+                                            </div>
+
+                                            <div className="col-span-3 md:col-span-1">
+                                                <input
+                                                    type="number"
+                                                    step="0.01"
+                                                    value={row.weight_per_unit_kg}
+                                                    onChange={e =>
+                                                        setInputs(prev =>
+                                                            prev.map((item, i) =>
+                                                                i === idx ? { ...item, weight_per_unit_kg: parseFloat(e.target.value) || 1 } : item
+                                                            )
+                                                        )
+                                                    }
+                                                    title="Hệ số quy đổi Kg / 1 ĐVT"
+                                                    className="w-full h-8 px-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-700 text-xs text-center"
+                                                />
+                                            </div>
+
+                                            <div className="col-span-9 md:col-span-1 flex items-center h-8">
+                                                <label className="inline-flex items-center gap-1 text-[10px] font-semibold text-stone-600 dark:text-zinc-300 cursor-pointer select-none whitespace-nowrap">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={row.is_open_quantity}
+                                                        onChange={e =>
+                                                            setInputs(prev =>
+                                                                prev.map((item, i) =>
+                                                                    i === idx ? { ...item, is_open_quantity: e.target.checked } : item
+                                                                )
+                                                            )
+                                                        }
+                                                        className="rounded border-stone-300 text-emerald-600"
+                                                    />
+                                                    Mở
+                                                </label>
+                                            </div>
+
+                                            <div className="col-span-3 md:col-span-1 flex items-center justify-end h-8">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setInputs(prev => prev.filter((_, i) => i !== idx))}
+                                                    className="p-1 text-stone-400 hover:text-rose-600 cursor-pointer"
+                                                >
+                                                    <Trash2 size={14} />
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        {/* Hiển thị đơn vị quy đổi tồn kho đi kèm (giống Nhập/Xuất Kế toán) */}
+                                        {row.product && (
+                                            <div className="flex items-center justify-between gap-2 flex-wrap px-1 text-[10px] text-stone-500">
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                    <span>Quy đổi SP:</span>
+                                                    {prodUnitOptions.map(opt => (
+                                                        <button
+                                                            key={opt.value}
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setInputs(prev =>
+                                                                    prev.map((item, i) =>
+                                                                        i === idx
+                                                                            ? { ...item, unit: opt.value, weight_per_unit_kg: opt.weightKg }
+                                                                            : item
+                                                                    )
+                                                                )
+                                                            }
+                                                            className={`px-1.5 py-0.5 rounded border transition cursor-pointer ${
+                                                                row.unit === opt.value
+                                                                    ? 'bg-blue-50 border-blue-300 text-blue-700 font-bold'
+                                                                    : 'bg-white dark:bg-zinc-900 border-stone-200 dark:border-zinc-700 hover:border-blue-300'
+                                                            }`}
+                                                        >
+                                                            {opt.label}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                                {!row.is_open_quantity && reqKg > 0 && (
+                                                    <span className="font-semibold text-blue-700 dark:text-blue-400">
+                                                        = {reqKg.toLocaleString('vi-VN')} kg
+                                                        {estBoxes !== null && boxUnit ? ` (≈ ${estBoxes.toLocaleString('vi-VN')} ${boxUnit.label})` : ''}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        )}
                                     </div>
-                                </div>
-                            ))}
+                                )
+                            })}
                         </div>
                     </div>
 
@@ -840,129 +908,197 @@ export function CreateProductionPlanModal({
                             </div>
                         ) : (
                             <div className="space-y-2">
-                                {outputs.map((row, idx) => (
-                                    <div
-                                        key={row.key}
-                                        className="grid grid-cols-12 gap-2 items-start p-2 rounded-lg bg-emerald-50/30 dark:bg-emerald-950/10 border border-emerald-200/60 dark:border-emerald-900/40"
-                                    >
-                                        <div className="col-span-12 md:col-span-2">
-                                            <select
-                                                value={row.output_type}
-                                                onChange={e =>
-                                                    setOutputs(prev =>
-                                                        prev.map((item, i) =>
-                                                            i === idx ? { ...item, output_type: e.target.value as OutputType } : item
-                                                        )
-                                                    )
-                                                }
-                                                className="w-full h-8 px-2 rounded-lg bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-700 text-[11px] font-semibold"
-                                            >
-                                                <option value="PRIMARY">TP Chính</option>
-                                                <option value="BYPRODUCT">Phụ phẩm</option>
-                                                <option value="SCRAP">Phế phẩm</option>
-                                            </select>
-                                        </div>
+                                {outputs.map((row, idx) => {
+                                    const outUnitOptions = row.product
+                                        ? getProductUnitOptions(row.product, units, true)
+                                        : unitSuggestions.map(u => ({
+                                              value: u,
+                                              label: u,
+                                              weightKg: resolveUnitWeightKg(u, null, unitsMap),
+                                              isBase: false,
+                                              conversionRate: 1
+                                          }))
+                                    const targetKg = (Number(row.target_quantity) || 0) * (Number(row.weight_per_unit_kg) || 1)
 
-                                        <div className="col-span-12 md:col-span-4">
-                                            <PlanProductAutocomplete
-                                                products={products}
-                                                selectedProductId={row.product_id}
-                                                allowCustomFreeText={true}
-                                                customTextValue={row.item_name}
-                                                onCustomTextChange={text =>
-                                                    setOutputs(prev =>
-                                                        prev.map((item, i) => (i === idx ? { ...item, item_name: text } : item))
-                                                    )
-                                                }
-                                                placeholder="Tìm SP thành phẩm hoặc nhập tên..."
-                                                onSelect={p => {
-                                                    setOutputs(prev =>
-                                                        prev.map((item, i) => {
-                                                            if (i !== idx) return item
-                                                            if (!p) return { ...item, product_id: null, product: null }
-                                                            const u = p.unit || 'Kg'
-                                                            return {
-                                                                ...item,
-                                                                product_id: p.id,
-                                                                product: p,
-                                                                item_name: p.name,
-                                                                unit: u,
-                                                                weight_per_unit_kg: resolveUnitWeightKg(u, p, unitsMap)
-                                                            }
-                                                        })
-                                                    )
-                                                }}
-                                            />
-                                        </div>
+                                    return (
+                                        <div
+                                            key={row.key}
+                                            className="p-2 rounded-lg bg-emerald-50/30 dark:bg-emerald-950/10 border border-emerald-200/60 dark:border-emerald-900/40 space-y-1.5"
+                                        >
+                                            <div className="grid grid-cols-12 gap-2 items-start">
+                                                <div className="col-span-12 md:col-span-2">
+                                                    <select
+                                                        value={row.output_type}
+                                                        onChange={e =>
+                                                            setOutputs(prev =>
+                                                                prev.map((item, i) =>
+                                                                    i === idx ? { ...item, output_type: e.target.value as OutputType } : item
+                                                                )
+                                                            )
+                                                        }
+                                                        className="w-full h-8 px-2 rounded-lg bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-700 text-[11px] font-semibold"
+                                                    >
+                                                        <option value="PRIMARY">TP Chính</option>
+                                                        <option value="BYPRODUCT">Phụ phẩm</option>
+                                                        <option value="SCRAP">Phế phẩm</option>
+                                                    </select>
+                                                </div>
 
-                                        <div className="col-span-4 md:col-span-2">
-                                            <input
-                                                type="number"
-                                                step="0.01"
-                                                value={row.target_quantity || ''}
-                                                onChange={e =>
-                                                    setOutputs(prev =>
-                                                        prev.map((item, i) =>
-                                                            i === idx ? { ...item, target_quantity: parseFloat(e.target.value) || 0 } : item
-                                                        )
-                                                    )
-                                                }
-                                                placeholder="Mục tiêu"
-                                                className="w-full h-8 px-2 rounded-lg bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-700 text-xs font-semibold"
-                                            />
-                                        </div>
+                                                <div className="col-span-12 md:col-span-4">
+                                                    <PlanProductAutocomplete
+                                                        products={products}
+                                                        selectedProductId={row.product_id}
+                                                        allowCustomFreeText={true}
+                                                        customTextValue={row.item_name}
+                                                        onCustomTextChange={text =>
+                                                            setOutputs(prev =>
+                                                                prev.map((item, i) => (i === idx ? { ...item, item_name: text } : item))
+                                                            )
+                                                        }
+                                                        placeholder="Tìm SP thành phẩm hoặc nhập tên..."
+                                                        onSelect={p => {
+                                                            setOutputs(prev =>
+                                                                prev.map((item, i) => {
+                                                                    if (i !== idx) return item
+                                                                    if (!p) return { ...item, product_id: null, product: null }
+                                                                    const opts = getProductUnitOptions(p, units, true)
+                                                                    // Với thành phẩm đóng thùng/khay, ưu tiên chọn đơn vị thùng/khay đầu tiên nếu có, không thì ĐVT gốc
+                                                                    const preferred =
+                                                                        opts.find(o => !isKg(o.value)) || opts[0]
+                                                                    return {
+                                                                        ...item,
+                                                                        product_id: p.id,
+                                                                        product: p,
+                                                                        item_name: p.name,
+                                                                        unit: preferred.value,
+                                                                        weight_per_unit_kg: preferred.weightKg
+                                                                    }
+                                                                })
+                                                            )
+                                                        }}
+                                                    />
+                                                </div>
 
-                                        <div className="col-span-4 md:col-span-2">
-                                            <input
-                                                list="plan-unit-suggestions"
-                                                value={row.unit}
-                                                onChange={e => {
-                                                    const newU = e.target.value
-                                                    setOutputs(prev =>
-                                                        prev.map((item, i) =>
-                                                            i === idx
-                                                                ? {
-                                                                      ...item,
-                                                                      unit: newU,
-                                                                      weight_per_unit_kg: resolveUnitWeightKg(newU, item.product, unitsMap)
-                                                                  }
-                                                                : item
-                                                        )
-                                                    )
-                                                }}
-                                                placeholder="ĐVT"
-                                                className="w-full h-8 px-2 rounded-lg bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-700 text-xs"
-                                            />
-                                        </div>
+                                                <div className="col-span-4 md:col-span-2">
+                                                    <input
+                                                        type="number"
+                                                        step="0.01"
+                                                        value={row.target_quantity || ''}
+                                                        onChange={e =>
+                                                            setOutputs(prev =>
+                                                                prev.map((item, i) =>
+                                                                    i === idx ? { ...item, target_quantity: parseFloat(e.target.value) || 0 } : item
+                                                                )
+                                                            )
+                                                        }
+                                                        placeholder="Mục tiêu"
+                                                        className="w-full h-8 px-2 rounded-lg bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-700 text-xs font-semibold"
+                                                    />
+                                                </div>
 
-                                        <div className="col-span-3 md:col-span-1">
-                                            <input
-                                                type="number"
-                                                step="0.01"
-                                                value={row.weight_per_unit_kg}
-                                                onChange={e =>
-                                                    setOutputs(prev =>
-                                                        prev.map((item, i) =>
-                                                            i === idx ? { ...item, weight_per_unit_kg: parseFloat(e.target.value) || 1 } : item
-                                                        )
-                                                    )
-                                                }
-                                                title="Kg / 1 ĐVT thành phẩm"
-                                                className="w-full h-8 px-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-700 text-xs text-center"
-                                            />
-                                        </div>
+                                                <div className="col-span-5 md:col-span-2">
+                                                    <select
+                                                        value={
+                                                            outUnitOptions.some(o => o.value === row.unit)
+                                                                ? row.unit
+                                                                : outUnitOptions[0]?.value || 'Kg'
+                                                        }
+                                                        onChange={e => {
+                                                            const selectedVal = e.target.value
+                                                            const matched = outUnitOptions.find(o => o.value === selectedVal)
+                                                            setOutputs(prev =>
+                                                                prev.map((item, i) =>
+                                                                    i === idx
+                                                                        ? {
+                                                                              ...item,
+                                                                              unit: selectedVal,
+                                                                              weight_per_unit_kg:
+                                                                                  matched?.weightKg ||
+                                                                                  resolveUnitWeightKg(selectedVal, item.product, unitsMap)
+                                                                          }
+                                                                        : item
+                                                                )
+                                                            )
+                                                        }}
+                                                        className="w-full h-8 px-2 rounded-lg bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-700 text-xs font-medium"
+                                                    >
+                                                        {outUnitOptions.map(opt => (
+                                                            <option key={opt.value} value={opt.value}>
+                                                                {opt.label}
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                </div>
 
-                                        <div className="col-span-1 flex items-center justify-end h-8">
-                                            <button
-                                                type="button"
-                                                onClick={() => setOutputs(prev => prev.filter((_, i) => i !== idx))}
-                                                className="p-1 text-stone-400 hover:text-rose-600 cursor-pointer"
-                                            >
-                                                <Trash2 size={14} />
-                                            </button>
+                                                <div className="col-span-2 md:col-span-1">
+                                                    <input
+                                                        type="number"
+                                                        step="0.01"
+                                                        value={row.weight_per_unit_kg}
+                                                        onChange={e =>
+                                                            setOutputs(prev =>
+                                                                prev.map((item, i) =>
+                                                                    i === idx ? { ...item, weight_per_unit_kg: parseFloat(e.target.value) || 1 } : item
+                                                                )
+                                                            )
+                                                        }
+                                                        title="Kg / 1 ĐVT thành phẩm"
+                                                        className="w-full h-8 px-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-700 text-xs text-center"
+                                                    />
+                                                </div>
+
+                                                <div className="col-span-1 flex items-center justify-end h-8">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setOutputs(prev => prev.filter((_, i) => i !== idx))}
+                                                        className="p-1 text-stone-400 hover:text-rose-600 cursor-pointer"
+                                                    >
+                                                        <Trash2 size={14} />
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            {(row.product || targetKg > 0) && (
+                                                <div className="flex items-center justify-between gap-2 flex-wrap px-1 text-[10px] text-stone-500">
+                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                        {row.product && (
+                                                            <>
+                                                                <span>ĐVT sản phẩm:</span>
+                                                                {outUnitOptions.map(opt => (
+                                                                    <button
+                                                                        key={opt.value}
+                                                                        type="button"
+                                                                        onClick={() =>
+                                                                            setOutputs(prev =>
+                                                                                prev.map((item, i) =>
+                                                                                    i === idx
+                                                                                        ? { ...item, unit: opt.value, weight_per_unit_kg: opt.weightKg }
+                                                                                        : item
+                                                                                )
+                                                                            )
+                                                                        }
+                                                                        className={`px-1.5 py-0.5 rounded border transition cursor-pointer ${
+                                                                            row.unit === opt.value
+                                                                                ? 'bg-emerald-50 border-emerald-300 text-emerald-700 font-bold'
+                                                                                : 'bg-white dark:bg-zinc-900 border-stone-200 dark:border-zinc-700 hover:border-emerald-300'
+                                                                        }`}
+                                                                    >
+                                                                        {opt.label}
+                                                                    </button>
+                                                                ))}
+                                                            </>
+                                                        )}
+                                                    </div>
+                                                    {targetKg > 0 && (
+                                                        <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                                                            = {targetKg.toLocaleString('vi-VN')} kg mục tiêu
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            )}
                                         </div>
-                                    </div>
-                                ))}
+                                    )
+                                })}
                             </div>
                         )}
                     </div>

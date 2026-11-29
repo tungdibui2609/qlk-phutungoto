@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
     calculatePlanMassBalance,
+    convertQuantityViaKg,
     formatDurationMinutes,
+    getProductUnitOptions,
     resolveUnitWeightKg
 } from '@/lib/productionPlanService'
 import { ProductionPlanInput, ProductionPlanOutput } from '@/components/production-plans/types'
@@ -200,5 +202,31 @@ describe('productionPlanService - Mass Balance, Loss & Costing', () => {
         expect(summary.totalRecoveryPercent).toBe(93.13)
         expect(summary.isOverAllowedLoss).toBe(true)
         expect(summary.lossVariancePercent).toBe(1.87)
+    })
+
+    it('Quy đổi chính xác giữa Kế hoạch (Kg) và Tồn kho (Thùng) theo product_units giống Nhập/Xuất Kế toán', () => {
+        const units = [
+            { id: 'u-kg', name: 'Kg' },
+            { id: 'u-thung', name: 'Thùng' }
+        ]
+        const product = {
+            id: 'p-1',
+            name: 'TP cấp đông sầu riêng múi monthong A (1 túi)',
+            sku: 'TP101020102.01.002',
+            unit: 'Kg',
+            weight_kg: 1,
+            product_units: [{ unit_id: 'u-thung', conversion_rate: 10 }]
+        }
+
+        const opts = getProductUnitOptions(product, units, true)
+        expect(opts.map(o => o.value)).toEqual(['Kg', 'Thùng (10kg)'])
+        expect(opts[1].weightKg).toBe(10)
+
+        // Kế hoạch yêu cầu 5,000 Kg -> tương đương 500 Thùng (10kg)
+        expect(convertQuantityViaKg(5000, 1, 10)).toBe(500)
+        // Kho soạn 45 Thùng (10kg) -> quy đổi về kế hoạch = 450 Kg
+        expect(convertQuantityViaKg(45, 10, 1)).toBe(450)
+        // resolveUnitWeightKg có unitsMap nhận ra "Thùng" = 10kg dù không ghi "(10kg)"
+        expect(resolveUnitWeightKg('Thùng', product, new Map([['u-thung', 'Thùng']]))).toBe(10)
     })
 })

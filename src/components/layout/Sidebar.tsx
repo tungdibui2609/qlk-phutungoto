@@ -183,7 +183,8 @@ const menuItems: MenuItem[] = [
         name: 'Công việc',
         icon: ClipboardCheck,
         children: [
-            { id: 'production_plan', name: 'Kế hoạch sản xuất', href: '/work/production-plans', icon: Factory, requiredModule: 'production_plan' },
+            { id: 'simple_production_plan', name: 'Kế hoạch Sản xuất', href: '/work/simple-production-plans', icon: ClipboardCheck, requiredModule: 'simple_production_plan' },
+            { id: 'production_plan', name: 'Kế hoạch SX & Quyết toán', href: '/work/production-plans', icon: Factory, requiredModule: 'production_plan' },
             { id: 'work_plan', name: 'Kế hoạch & Đánh giá CV', href: '/work/plans', icon: CalendarClock, requiredModule: 'work_plan' },
             { id: 'shift_tasks', name: 'Giao việc & Bàn giao ca', href: '/work/tasks', icon: CheckSquare, requiredModule: 'shift_tasks' },
             { id: 'export_order', name: 'Lệnh xuất kho', href: '/work/export-order', icon: ArrowUpFromLine, requiredModule: 'work_export_order' },

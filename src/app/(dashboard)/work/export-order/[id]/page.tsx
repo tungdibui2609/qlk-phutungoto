@@ -1,7 +1,8 @@
 'use client'
 
 import React, { Suspense, useState, useEffect, useMemo, useRef } from 'react'
-import { FileText, ArrowLeft, Loader2, Printer, Trash2, CheckCircle2, RotateCcw, X, ArrowDownToLine, PackageMinus, BarChart3, Calendar, Undo2, LockOpen, PackageCheck, ShieldAlert, Edit2, Check, RefreshCw, Plus } from 'lucide-react'
+import Link from 'next/link'
+import { FileText, ArrowLeft, Loader2, Printer, Trash2, CheckCircle2, RotateCcw, X, ArrowDownToLine, PackageMinus, BarChart3, Calendar, Undo2, LockOpen, PackageCheck, ShieldAlert, Edit2, Check, RefreshCw, Plus, MapPin, Package, ArrowRight, Link2, ExternalLink } from 'lucide-react'
 import { useParams, useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
 import { format } from 'date-fns'
@@ -21,6 +22,11 @@ import { AddExportItemsModal } from '@/components/export/AddExportItemsModal'
 import { lotService } from '@/services/warehouse/lotService'
 import { decodeSTT } from '@/lib/numberUtils'
 import { canonicalizeUnit } from '@/lib/unitConversion'
+import {
+    fetchSimplePlans,
+    linkExportTaskToSimplePlan,
+    SimpleProductionPlan,
+} from '@/lib/simpleProductionPlanService'
 
 interface ExportOrderItem {
     id?: string
@@ -63,6 +69,7 @@ interface ExportTask {
     created_by_name?: string | null
     items_count?: number
     notes?: string | null
+    simple_plan_id?: string | null
     items?: ExportOrderItem[]
 }
 
@@ -70,8 +77,11 @@ function ExportOrderDetailContent() {
     const params = useParams()
     const router = useRouter()
     const { showToast, showConfirm } = useToast()
-    const { currentSystem } = useSystem()
+    const { currentSystem, hasModule } = useSystem()
+    const hasSimplePlanModule = hasModule('simple_production_plan')
     const [task, setTask] = useState<ExportTask | null>(null)
+    const [simplePlans, setSimplePlans] = useState<SimpleProductionPlan[]>([])
+    const [linkingPlanSaving, setLinkingPlanSaving] = useState(false)
     const [loading, setLoading] = useState(true)
     const [isEditTaskOpen, setIsEditTaskOpen] = useState(false)
     const [isAddItemsOpen, setIsAddItemsOpen] = useState(false)
@@ -101,6 +111,49 @@ function ExportOrderDetailContent() {
             fetchZones()
         }
     }, [taskId])
+
+    useEffect(() => {
+        if (!hasSimplePlanModule || !currentSystem?.code) {
+            setSimplePlans([])
+            return
+        }
+        fetchSimplePlans(currentSystem.code)
+            .then(list => setSimplePlans(list))
+            .catch(() => setSimplePlans([]))
+    }, [hasSimplePlanModule, currentSystem?.code])
+
+    const linkedSimplePlan = useMemo(() => {
+        if (!task?.simple_plan_id) return null
+        return simplePlans.find(p => p.id === task.simple_plan_id) || null
+    }, [task?.simple_plan_id, simplePlans])
+
+    const selectableSimplePlans = useMemo(() => {
+        return simplePlans.filter(
+            p =>
+                (p.status !== 'COMPLETED' && p.status !== 'CANCELLED') ||
+                p.id === task?.simple_plan_id
+        )
+    }, [simplePlans, task?.simple_plan_id])
+
+    const handleQuickLinkSimplePlan = async (nextPlanId: string) => {
+        if (!task?.id) return
+        setLinkingPlanSaving(true)
+        try {
+            const val = nextPlanId || null
+            await linkExportTaskToSimplePlan(task.id, val)
+            setTask(prev => (prev ? { ...prev, simple_plan_id: val } : prev))
+            if (val) {
+                const picked = simplePlans.find(p => p.id === val)
+                showToast(`Đã liên kết Kế hoạch SX: ${picked?.name || ''}`, 'success')
+            } else {
+                showToast('Đã gỡ liên kết Kế hoạch Sản xuất', 'success')
+            }
+        } catch (err: any) {
+            showToast(err?.message || 'Không thể cập nhật liên kết KHSX', 'error')
+        } finally {
+            setLinkingPlanSaving(false)
+        }
+    }
 
     // Live updates: subscribe to positions & export_task_items changes
     useEffect(() => {
@@ -203,6 +256,38 @@ function ExportOrderDetailContent() {
         })
         return units
     }, [aggregatedItems])
+
+    const orderSummary = useMemo(() => {
+        const items = task?.items || []
+        const byUnit: Record<string, { display: string; qty: number }> = {}
+        let exportedCount = 0
+        let hallCount = 0
+        let pickedCount = 0
+        let pendingCount = 0
+
+        items.forEach(item => {
+            const key = canonicalizeUnit(item.unit || '')
+            if (key) {
+                byUnit[key] = {
+                    display: byUnit[key]?.display || item.unit,
+                    qty: Number(((byUnit[key]?.qty || 0) + (item.quantity || 0)).toFixed(6))
+                }
+            }
+            if (item.display_status === 'Exported') exportedCount++
+            else if (item.display_status === 'Picked') pickedCount++
+            else if (item.display_status === 'Moved to Hall') hallCount++
+            else pendingCount++
+        })
+
+        return {
+            total: items.length,
+            byUnit: Object.values(byUnit),
+            exportedCount,
+            hallCount,
+            pickedCount,
+            pendingCount
+        }
+    }, [task?.items])
 
     async function fetchTaskDetails(silent = false) {
         if (!silent) setLoading(true)
@@ -1237,10 +1322,44 @@ function ExportOrderDetailContent() {
                                 </button>
                             )}
                         </h1>
-                        <div className="text-sm text-stone-500 dark:text-zinc-400 flex items-center gap-2 mt-1">
+                        <div className="text-sm text-stone-500 dark:text-zinc-400 flex flex-wrap items-center gap-2 mt-1">
                             <span>Tạo bởi: <span className="font-bold text-stone-700 dark:text-zinc-300">{task.created_by_name}</span></span>
                             <span>•</span>
                             <span className="font-mono">{format(new Date(task.created_at), 'HH:mm:ss dd/MM/yyyy')}</span>
+                            {hasSimplePlanModule && (
+                                <>
+                                    <span>•</span>
+                                    <div className="inline-flex items-center gap-1.5">
+                                        {linkedSimplePlan && (
+                                            <Link
+                                                href={`/work/simple-production-plans?plan=${linkedSimplePlan.id}`}
+                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-orange-50 dark:bg-orange-950/40 border border-orange-200 dark:border-orange-800 text-xs font-semibold text-orange-700 dark:text-orange-300 hover:bg-orange-100 transition"
+                                                title="Mở Kế hoạch Sản xuất liên kết"
+                                            >
+                                                <Link2 size={12} />
+                                                <span>{linkedSimplePlan.name}</span>
+                                                <ExternalLink size={11} className="opacity-70" />
+                                            </Link>
+                                        )}
+                                        <select
+                                            value={task.simple_plan_id || ''}
+                                            disabled={linkingPlanSaving}
+                                            onChange={e => handleQuickLinkSimplePlan(e.target.value)}
+                                            className="h-6 px-2 text-xs rounded-md border border-stone-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-stone-700 dark:text-stone-200 focus:outline-none focus:ring-1 focus:ring-orange-400"
+                                            title="Chọn hoặc đổi Kế hoạch Sản xuất liên kết"
+                                        >
+                                            <option value="">
+                                                {linkedSimplePlan ? '-- Gỡ KHSX --' : '+ Gắn Kế hoạch SX'}
+                                            </option>
+                                            {selectableSimplePlans.map(p => (
+                                                <option key={p.id} value={p.id}>
+                                                    {p.name}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                </>
+                            )}
                         </div>
                         {task.notes && (
                             <p className="text-sm text-stone-600 dark:text-stone-300 bg-white dark:bg-zinc-800 border border-stone-200 dark:border-zinc-700 px-3 py-2 rounded-xl mt-2 italic shadow-sm max-w-xl">
@@ -1317,29 +1436,87 @@ function ExportOrderDetailContent() {
             </div>
 
             {/* Content */}
-            <div className="bg-white dark:bg-zinc-800 rounded-3xl border border-stone-200 dark:border-zinc-700 shadow-sm overflow-hidden">
-                {task.status !== 'Completed' && task.status !== 'Cancelled' && (
-                    <div className="px-6 py-4 border-b border-stone-100 dark:border-zinc-700 flex justify-between items-center bg-stone-50/50 dark:bg-zinc-850/50">
-                        <div className="text-sm font-bold text-stone-700 dark:text-stone-300">
-                            Danh sách vật tư xuất kho ({task.items?.length || 0} dòng)
+            <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-stone-200/90 dark:border-zinc-800 shadow-sm overflow-hidden">
+                {/* Table Header Bar */}
+                <div className="px-5 py-3.5 border-b border-stone-200/80 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-stone-50/90 via-white to-stone-50/50 dark:from-zinc-900 dark:via-zinc-900 dark:to-zinc-800/40">
+                    <div className="flex items-center gap-3 flex-wrap">
+                        <div className="flex items-center gap-2">
+                            <div className="w-8 h-8 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-100 dark:border-blue-900/60 flex items-center justify-center text-blue-600 dark:text-blue-400">
+                                <Package size={16} />
+                            </div>
+                            <div>
+                                <div className="flex items-center gap-2">
+                                    <h2 className="text-sm font-bold text-stone-800 dark:text-stone-100">
+                                        Danh sách vật tư xuất kho
+                                    </h2>
+                                    <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-stone-100 dark:bg-zinc-800 text-stone-600 dark:text-zinc-300 border border-stone-200/80 dark:border-zinc-700 tabular-nums">
+                                        {orderSummary.total} dòng
+                                    </span>
+                                </div>
+                                {orderSummary.byUnit.length > 0 && (
+                                    <div className="flex items-center gap-2 mt-0.5 text-[11px] text-stone-500 dark:text-zinc-400 flex-wrap">
+                                        <span>Tổng lệnh:</span>
+                                        {orderSummary.byUnit.map((u, i) => (
+                                            <span key={u.display || i} className="font-semibold text-stone-700 dark:text-zinc-200 tabular-nums">
+                                                {u.qty} <span className="font-normal text-stone-500 dark:text-zinc-400">{u.display}</span>
+                                                {i < orderSummary.byUnit.length - 1 ? ' •' : ''}
+                                            </span>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
                         </div>
+
+                        {/* Quick Status Counters */}
+                        {orderSummary.total > 0 && (
+                            <div className="hidden md:flex items-center gap-1.5 pl-3 border-l border-stone-200 dark:border-zinc-800">
+                                {orderSummary.exportedCount > 0 && (
+                                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200/70 dark:border-purple-800/60 tabular-nums">
+                                        <span className="w-1.5 h-1.5 rounded-full bg-purple-500" />
+                                        {orderSummary.exportedCount} đã xuất
+                                    </span>
+                                )}
+                                {orderSummary.pickedCount > 0 && (
+                                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 border border-orange-200/70 dark:border-orange-800/60 tabular-nums">
+                                        <span className="w-1.5 h-1.5 rounded-full bg-orange-500" />
+                                        {orderSummary.pickedCount} đã lấy
+                                    </span>
+                                )}
+                                {orderSummary.hallCount > 0 && (
+                                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/60 tabular-nums">
+                                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                                        {orderSummary.hallCount} hạ sảnh
+                                    </span>
+                                )}
+                                {orderSummary.pendingCount > 0 && (
+                                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-stone-100 dark:bg-zinc-800 text-stone-600 dark:text-zinc-300 border border-stone-200/80 dark:border-zinc-700 tabular-nums">
+                                        <span className="w-1.5 h-1.5 rounded-full bg-stone-400" />
+                                        {orderSummary.pendingCount} chưa hạ
+                                    </span>
+                                )}
+                            </div>
+                        )}
+                    </div>
+
+                    {task.status !== 'Completed' && task.status !== 'Cancelled' && (
                         <button
                             onClick={() => setIsAddItemsOpen(true)}
-                            className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition-colors shadow-sm"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white text-xs font-bold rounded-xl transition-all shadow-sm shadow-blue-600/20"
                         >
-                            <Plus size={14} />
+                            <Plus size={15} strokeWidth={2.5} />
                             Thêm hàng hóa
                         </button>
-                    </div>
-                )}
+                    )}
+                </div>
+
                 <div className="overflow-x-auto">
-                    <table className="w-full text-left">
+                    <table className="w-full text-left border-collapse">
                         <thead>
-                            <tr className="bg-stone-50 dark:bg-zinc-800 text-stone-500 text-xs font-bold border-b border-stone-100 dark:border-zinc-700">
-                                <th className="px-6 py-4 w-10 text-center">
-                                    <input 
-                                        type="checkbox" 
-                                        className="rounded border-stone-300 text-blue-600 focus:ring-blue-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            <tr className="bg-stone-50/90 dark:bg-zinc-800/70 text-stone-500 dark:text-zinc-400 text-[11px] font-semibold uppercase tracking-wider border-b border-stone-200/80 dark:border-zinc-800">
+                                <th className="pl-4 pr-2 py-3 w-10 text-center">
+                                    <input
+                                        type="checkbox"
+                                        className="w-4 h-4 rounded border-stone-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500/40 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                                         checked={(task.items?.length || 0) > 0 && task.items!.every((item) => item.id && selectedPositionIds.has(item.id))}
                                         onChange={(e) => {
                                             const ids = task.items?.map(i => i.id).filter(Boolean) as string[]
@@ -1348,106 +1525,152 @@ function ExportOrderDetailContent() {
                                         disabled={task.status === 'Completed' || task.status === 'Cancelled'}
                                     />
                                 </th>
-                                <th className="px-6 py-4 w-10 text-center">#</th>
-                                <th className="px-6 py-4">Mã LOT</th>
-                                <th className="px-6 py-4">Vị trí</th>
-                                <th className="px-6 py-4">Sản phẩm</th>
-                                <th className="px-6 py-4 text-right">SL</th>
-                                <th className="px-6 py-4 text-right">Đã xuất</th>
-                                <th className="px-6 py-4 text-right">Trạng thái</th>
+                                <th className="px-2 py-3 w-10 text-center">#</th>
+                                <th className="px-3 py-3 whitespace-nowrap">Mã LOT</th>
+                                <th className="px-3 py-3 whitespace-nowrap">Vị trí xuất</th>
+                                <th className="px-3 py-3 min-w-[240px]">Sản phẩm</th>
+                                <th className="px-3 py-3 text-right whitespace-nowrap">SL yêu cầu / Tồn</th>
+                                <th className="px-3 py-3 text-right whitespace-nowrap">Đã xuất</th>
+                                <th className="px-3 py-3 text-center whitespace-nowrap">Trạng thái</th>
                                 {task.status !== 'Completed' && task.status !== 'Cancelled' && (
-                                    <th className="px-6 py-4 w-16 text-center">Hành động</th>
+                                    <th className="pl-2 pr-4 py-3 w-12 text-center whitespace-nowrap">Xóa</th>
                                 )}
                             </tr>
                         </thead>
-                        <tbody className="divide-y divide-stone-100 dark:divide-zinc-700">
-                            {task.items?.map((item, idx) => (
-                                <tr key={item.id} className="hover:bg-blue-50/20 transition-colors group">
-                                    <td className="px-6 py-4 text-center">
-                                        <input 
-                                            type="checkbox" 
-                                            className="rounded border-stone-300 text-blue-600 focus:ring-blue-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                                            checked={item.id ? selectedPositionIds.has(item.id) : false}
-                                            onChange={() => item.id && handlePositionSelect(item.id)}
-                                            disabled={task.status === 'Completed' || task.status === 'Cancelled'}
-                                        />
-                                    </td>
-                                    <td className="px-6 py-4 text-center text-stone-400 font-mono text-xs">{idx + 1}</td>
-                                    <td className="px-6 py-4">
-                                        <div className="flex flex-col gap-1">
-                                            <div className="flex items-center gap-1.5 flex-wrap">
-                                                <span className="font-mono text-blue-600 font-semibold text-xs whitespace-nowrap leading-tight">{item.lot_code}</span>
-                                                {item.daily_seq && (
-                                                    <span className="px-1.5 py-0.5 bg-orange-600 text-white rounded text-[10px] font-bold leading-none" title="STT LOT trong ngày">
-                                                        {decodeSTT(item.daily_seq)}
+                        <tbody className="divide-y divide-stone-100 dark:divide-zinc-800/80">
+                            {task.items?.map((item, idx) => {
+                                const isSelected = item.id ? selectedPositionIds.has(item.id) : false
+                                const isShortStock = item.stock_quantity !== undefined && item.stock_quantity < item.quantity
+                                return (
+                                    <tr
+                                        key={item.id}
+                                        className={`transition-colors group ${
+                                            isSelected
+                                                ? 'bg-blue-50/60 dark:bg-blue-950/25 hover:bg-blue-50/90 dark:hover:bg-blue-950/35'
+                                                : 'hover:bg-stone-50/80 dark:hover:bg-zinc-800/50'
+                                        }`}
+                                    >
+                                        {/* Checkbox */}
+                                        <td className="pl-4 pr-2 py-3 text-center align-middle">
+                                            <input
+                                                type="checkbox"
+                                                className="w-4 h-4 rounded border-stone-300 dark:border-zinc-600 text-blue-600 focus:ring-blue-500/40 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                                checked={isSelected}
+                                                onChange={() => item.id && handlePositionSelect(item.id)}
+                                                disabled={task.status === 'Completed' || task.status === 'Cancelled'}
+                                            />
+                                        </td>
+
+                                        {/* STT */}
+                                        <td className="px-2 py-3 text-center align-middle">
+                                            <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-stone-100/80 dark:bg-zinc-800 text-stone-500 dark:text-zinc-400 font-mono text-[11px] font-semibold tabular-nums">
+                                                {idx + 1}
+                                            </span>
+                                        </td>
+
+                                        {/* Mã LOT */}
+                                        <td className="px-3 py-3 align-middle whitespace-nowrap">
+                                            <div className="flex flex-col gap-1">
+                                                <div className="flex items-center gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => item.lot_id && fetchFullLotDetails(item.lot_id)}
+                                                        disabled={!item.lot_id}
+                                                        className="font-mono text-[13px] font-bold text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 hover:underline underline-offset-2 text-left disabled:no-underline disabled:cursor-default"
+                                                        title={item.lot_id ? 'Xem chi tiết LOT' : undefined}
+                                                    >
+                                                        {item.lot_code}
+                                                    </button>
+                                                    {item.daily_seq && (
+                                                        <span
+                                                            className="inline-flex items-center justify-center min-w-[20px] h-[18px] px-1.5 bg-orange-500 text-white rounded-md text-[10px] font-bold leading-none shadow-sm"
+                                                            title="STT LOT trong ngày"
+                                                        >
+                                                            {decodeSTT(item.daily_seq)}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                {(item.production_lot_code || item.lot_inbound_date) && (
+                                                    <div className="flex items-center gap-1.5 text-[11px] text-stone-400 dark:text-zinc-400 leading-none">
+                                                        {item.production_lot_code && (
+                                                            <span className="font-mono font-semibold text-stone-500 dark:text-zinc-300">
+                                                                SX: <span className="text-blue-600 dark:text-blue-400">{item.production_lot_code}</span>
+                                                            </span>
+                                                        )}
+                                                        {item.production_lot_code && item.lot_inbound_date && (
+                                                            <span className="text-stone-300 dark:text-zinc-600">•</span>
+                                                        )}
+                                                        {item.lot_inbound_date && (
+                                                            <span className="tabular-nums">
+                                                                Nhập {format(new Date(item.lot_inbound_date), 'dd/MM/yy')}
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </td>
+
+                                        {/* Vị trí */}
+                                        <td className="px-3 py-3 align-middle whitespace-nowrap">
+                                            <div className="flex flex-col gap-1">
+                                                {item.full_position_path && item.zone_path && item.zone_path.length > 0 && (
+                                                    <span
+                                                        className="text-[11px] text-stone-400 dark:text-zinc-400 font-medium truncate max-w-[210px] leading-tight"
+                                                        title={item.full_position_path}
+                                                    >
+                                                        {item.zone_path.join(' › ')}
                                                     </span>
                                                 )}
-                                            </div>
-                                            {item.production_lot_code && (
-                                                <span className="text-[10px] font-bold text-stone-500 dark:text-zinc-400 font-mono whitespace-nowrap leading-none">
-                                                    Lot SX: <span className="text-blue-600 dark:text-blue-400">{item.production_lot_code}</span>
-                                                </span>
-                                            )}
-                                            {item.lot_inbound_date && (
-                                                <div className="text-[10px] text-stone-400 whitespace-nowrap leading-none">
-                                                    Nhập: {format(new Date(item.lot_inbound_date), 'dd/MM/yy')}
+                                                <div className="flex items-center gap-1.5">
+                                                    <span className="inline-flex items-center gap-1 bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 px-2 py-0.5 rounded-md text-xs font-bold text-amber-800 dark:text-amber-300 font-mono">
+                                                        <MapPin size={11} className="text-amber-500 shrink-0" />
+                                                        {item.full_position_path ? item.position_name.split('-').pop() : item.position_name}
+                                                    </span>
+                                                    {item.position_name !== item.current_position_name && item.current_position_name && (
+                                                        <>
+                                                            <ArrowRight size={12} className="text-stone-400 shrink-0" />
+                                                            <span className="inline-flex items-center gap-1 bg-blue-50 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-800/60 px-2 py-0.5 rounded-md text-xs font-bold text-blue-700 dark:text-blue-300 font-mono">
+                                                                {item.full_position_path ? item.current_position_name.split('-').pop() : item.current_position_name}
+                                                            </span>
+                                                        </>
+                                                    )}
                                                 </div>
-                                            )}
-                                        </div>
-                                    </td>
-                                    <td className="px-6 py-4">
-                                        <div className="flex flex-col gap-1">
-                                            {item.full_position_path && (
-                                                <span className="text-[10px] text-stone-500 font-bold truncate max-w-[200px]" title={item.full_position_path}>
-                                                    {item.zone_path?.join(' - ')}
-                                                </span>
-                                            )}
-                                            <div className="flex items-center gap-1.5 flex-wrap">
-                                                <span className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200/60 dark:border-amber-900/50 px-2 py-1 rounded-lg text-xs font-black text-amber-800 dark:text-amber-300 font-mono shadow-sm">
-                                                    {item.full_position_path ? item.position_name.split('-').pop() : item.position_name}
-                                                </span>
-                                                {item.position_name !== item.current_position_name && (
-                                                    <>
-                                                        <span className="text-amber-400 font-bold">➔</span>
-                                                        <span className="bg-blue-50 dark:bg-blue-950/30 border border-blue-200/60 dark:border-blue-900/50 px-2 py-1 rounded-lg text-xs font-black text-blue-800 dark:text-blue-300 font-mono shadow-sm">
-                                                            {item.full_position_path ? item.current_position_name?.split('-').pop() : item.current_position_name}
-                                                        </span>
-                                                    </>
-                                                )}
                                             </div>
-                                        </div>
-                                    </td>
-                                    <td className="px-6 py-4">
-                                        <div className="flex flex-col gap-1.5 max-w-[340px]">
-                                            <span className="font-bold text-stone-900 dark:text-stone-100 text-sm leading-tight">
-                                                {item.product_name}
-                                            </span>
-                                            <div className="flex items-center gap-1.5 flex-wrap">
-                                                <span className="font-mono text-[11px] font-bold text-stone-600 dark:text-zinc-400 bg-stone-100 dark:bg-zinc-800/80 border border-stone-200/60 dark:border-zinc-700 px-1.5 py-0.5 rounded">
-                                                    {item.sku}
+                                        </td>
+
+                                        {/* Sản phẩm */}
+                                        <td className="px-3 py-3 align-middle">
+                                            <div className="flex flex-col gap-1 max-w-[360px]">
+                                                <span className="font-semibold text-stone-800 dark:text-stone-100 text-[13px] leading-snug">
+                                                    {item.product_name}
                                                 </span>
-                                                {item.lot_tags && item.lot_tags.length > 0 && (
-                                                    <TagDisplay
-                                                        tags={item.lot_tags
-                                                            .filter(t => !t.tag.startsWith('SPLIT_TO:') && !t.tag.startsWith('MERGED_TO:'))
-                                                            .map(t => t.tag)}
-                                                        variant="compact"
-                                                        placeholderMap={{ '@': item.sku || 'SẢN PHẨM' }}
-                                                    />
-                                                )}
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                    <span className="font-mono text-[11px] font-medium text-stone-500 dark:text-zinc-400 bg-stone-100/90 dark:bg-zinc-800 border border-stone-200/70 dark:border-zinc-700 px-1.5 py-0.5 rounded-md leading-none">
+                                                        {item.sku}
+                                                    </span>
+                                                    {item.lot_tags && item.lot_tags.length > 0 && (
+                                                        <TagDisplay
+                                                            tags={item.lot_tags
+                                                                .filter(t => !t.tag.startsWith('SPLIT_TO:') && !t.tag.startsWith('MERGED_TO:'))
+                                                                .map(t => t.tag)}
+                                                            variant="compact"
+                                                            placeholderMap={{ '@': item.sku || 'SẢN PHẨM' }}
+                                                        />
+                                                    )}
+                                                </div>
                                             </div>
-                                        </div>
-                                    </td>
-                                    <td className="px-6 py-4 text-right">
-                                        <div className="flex flex-col gap-1.5 justify-end items-end">
-                                            {/* Hàng 1: SL Lệnh yêu cầu */}
-                                            <div className="flex items-center gap-1.5 justify-end">
+                                        </td>
+
+                                        {/* SL yêu cầu / Tồn kho */}
+                                        <td className="px-3 py-3 text-right align-middle whitespace-nowrap">
+                                            <div className="flex flex-col gap-1 items-end">
+                                                {/* Hàng 1: SL Lệnh yêu cầu */}
                                                 {editingItemQtyId === item.id ? (
-                                                    <div className="flex items-center gap-1 bg-white dark:bg-zinc-800 border border-blue-500 rounded-lg p-0.5 shadow-sm">
+                                                    <div className="inline-flex items-center gap-1 bg-white dark:bg-zinc-800 border border-blue-500 rounded-lg px-1.5 py-0.5 shadow-sm">
                                                         <input
                                                             type="number"
                                                             step="any"
-                                                            className="w-16 text-right font-bold text-sm bg-transparent border-none outline-none focus:ring-0 p-0 text-stone-900 dark:text-stone-100"
+                                                            className="w-16 text-right font-bold text-sm bg-transparent border-none outline-none focus:ring-0 p-0 text-stone-900 dark:text-stone-100 tabular-nums"
                                                             value={tempQtyInput}
                                                             onChange={(e) => setTempQtyInput(e.target.value)}
                                                             onKeyDown={(e) => {
@@ -1465,19 +1688,19 @@ function ExportOrderDetailContent() {
                                                                 handleUpdateItemQuantity(item.id!, Number(tempQtyInput))
                                                                 setEditingItemQtyId(null)
                                                             }}
-                                                            className="p-0.5 hover:bg-stone-100 dark:hover:bg-zinc-700 text-emerald-600 rounded"
+                                                            className="p-0.5 hover:bg-emerald-50 dark:hover:bg-zinc-700 text-emerald-600 rounded"
                                                         >
                                                             <Check size={14} />
                                                         </button>
                                                         <button
                                                             onClick={() => setEditingItemQtyId(null)}
-                                                            className="p-0.5 hover:bg-stone-100 dark:hover:bg-zinc-700 text-red-500 rounded"
+                                                            className="p-0.5 hover:bg-rose-50 dark:hover:bg-zinc-700 text-rose-500 rounded"
                                                         >
                                                             <X size={14} />
                                                         </button>
                                                     </div>
                                                 ) : (
-                                                    <div className="flex items-center gap-1.5 group/qty">
+                                                    <div className="inline-flex items-baseline gap-1.5 group/qty">
                                                         {task.status !== 'Completed' && task.status !== 'Cancelled' && (
                                                             <button
                                                                 onClick={() => {
@@ -1485,31 +1708,29 @@ function ExportOrderDetailContent() {
                                                                     setTempQtyInput(String(item.quantity))
                                                                     setEditingStockId(null)
                                                                 }}
-                                                                className="opacity-0 group-hover/qty:opacity-100 p-1 text-stone-400 hover:text-blue-600 rounded transition-opacity"
+                                                                className="opacity-0 group-hover:opacity-100 p-1 text-stone-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40 rounded transition-all self-center"
                                                                 title="Sửa SL Lệnh"
                                                             >
                                                                 <Edit2 size={12} />
                                                             </button>
                                                         )}
-                                                        <span className="font-bold text-base text-stone-900 dark:text-stone-100">
+                                                        <span className="font-extrabold text-[15px] text-stone-900 dark:text-stone-100 tabular-nums leading-none">
                                                             {Number(item.quantity?.toFixed(6))}
                                                         </span>
-                                                        <span className="text-xs text-stone-500 dark:text-stone-400">
+                                                        <span className="text-xs font-medium text-stone-500 dark:text-zinc-400">
                                                             {item.unit}
                                                         </span>
                                                     </div>
                                                 )}
-                                            </div>
 
-                                            {/* Hàng 2: SL Tồn kho thực tế */}
-                                            {item.lot_item_id ? (
-                                                <div className="flex items-center gap-1 text-[11px] font-medium leading-none">
-                                                    {editingStockId === item.id ? (
-                                                        <div className="flex items-center gap-1 bg-white dark:bg-zinc-800 border border-green-500 rounded-lg p-0.5 shadow-sm">
+                                                {/* Hàng 2: SL Tồn kho thực tế */}
+                                                {item.lot_item_id ? (
+                                                    editingStockId === item.id ? (
+                                                        <div className="inline-flex items-center gap-1 bg-white dark:bg-zinc-800 border border-emerald-500 rounded-lg px-1.5 py-0.5 shadow-sm">
                                                             <input
                                                                 type="number"
                                                                 step="any"
-                                                                className="w-16 text-right font-bold text-xs bg-transparent border-none outline-none focus:ring-0 p-0 text-stone-900 dark:text-stone-100"
+                                                                className="w-16 text-right font-bold text-xs bg-transparent border-none outline-none focus:ring-0 p-0 text-stone-900 dark:text-stone-100 tabular-nums"
                                                                 value={tempQtyInput}
                                                                 onChange={(e) => setTempQtyInput(e.target.value)}
                                                                 onKeyDown={(e) => {
@@ -1527,33 +1748,28 @@ function ExportOrderDetailContent() {
                                                                     handleUpdateStockQuantity(item.lot_item_id!, item.lot_id!, Number(tempQtyInput), item.product_name)
                                                                     setEditingStockId(null)
                                                                 }}
-                                                                className="p-0.5 hover:bg-stone-100 dark:hover:bg-zinc-700 text-emerald-600 rounded"
+                                                                className="p-0.5 hover:bg-emerald-50 dark:hover:bg-zinc-700 text-emerald-600 rounded"
                                                             >
                                                                 <Check size={12} />
                                                             </button>
                                                             <button
                                                                 onClick={() => setEditingStockId(null)}
-                                                                className="p-0.5 hover:bg-stone-100 dark:hover:bg-zinc-700 text-red-500 rounded"
+                                                                className="p-0.5 hover:bg-rose-50 dark:hover:bg-zinc-700 text-rose-500 rounded"
                                                             >
                                                                 <X size={12} />
                                                             </button>
                                                         </div>
                                                     ) : (
-                                                        <div className="flex items-center gap-1 flex-wrap justify-end text-stone-500 dark:text-stone-400 group/stock">
-                                                            <span className={`font-semibold ${item.stock_quantity !== undefined && item.stock_quantity < item.quantity ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                                                                Tồn: {item.stock_quantity}
-                                                            </span>
-                                                            <span className="text-[10px] text-stone-400">{item.unit}</span>
-
+                                                        <div className="inline-flex items-center gap-1 group/stock">
                                                             {task.status !== 'Completed' && task.status !== 'Cancelled' && (
-                                                                <div className="flex items-center gap-0.5 ml-1 opacity-0 group-hover/stock:opacity-100 transition-opacity">
+                                                                <div className="inline-flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
                                                                     {item.stock_quantity !== undefined && item.stock_quantity !== item.quantity && item.stock_quantity > 0 && (
                                                                         <button
                                                                             onClick={() => handleUpdateItemQuantity(item.id!, item.stock_quantity!)}
                                                                             className="p-0.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded"
                                                                             title="Cập nhật SL Lệnh = SL Tồn"
                                                                         >
-                                                                            <RefreshCw size={10} className="animate-pulse" />
+                                                                            <RefreshCw size={11} className="animate-pulse" />
                                                                         </button>
                                                                     )}
                                                                     <button
@@ -1562,65 +1778,103 @@ function ExportOrderDetailContent() {
                                                                             setTempQtyInput(String(item.stock_quantity || 0))
                                                                             setEditingItemQtyId(null)
                                                                         }}
-                                                                        className="p-0.5 text-stone-400 hover:text-green-600 rounded"
+                                                                        className="p-0.5 text-stone-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 rounded"
                                                                         title="Sửa SL Tồn kho thực tế"
                                                                     >
                                                                         <Edit2 size={10} />
                                                                     </button>
                                                                 </div>
                                                             )}
+                                                            <span
+                                                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-semibold tabular-nums leading-none ${
+                                                                    isShortStock
+                                                                        ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200/70 dark:border-rose-800/50'
+                                                                        : 'bg-emerald-50/80 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400'
+                                                                }`}
+                                                            >
+                                                                Tồn: {item.stock_quantity}
+                                                            </span>
                                                         </div>
-                                                    )}
-                                                </div>
-                                            ) : (
-                                                <span className="text-[10px] text-rose-500 font-bold">Không tìm thấy LOT</span>
-                                            )}
-                                        </div>
-                                    </td>
-                                    <td className="px-6 py-4 text-right">
-                                        {item.exported_quantity !== undefined && item.exported_quantity !== null ? (
-                                            <span className="font-bold text-lg text-purple-600 dark:text-purple-400">{item.exported_quantity}</span>
-                                        ) : (
-                                            <span className="text-stone-400 text-sm">—</span>
-                                        )}
-                                    </td>
-                                    <td className="px-6 py-4 text-right">
-                                        <button
-                                            onClick={() => item.id && toggleItemStatus(item.id, item.status)}
-                                            className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all active:scale-95 whitespace-nowrap ${item.display_status === 'Exported'
-                                                ? 'bg-purple-100 text-purple-700 border-purple-200 cursor-default'
-                                                : item.display_status === 'Picked'
-                                                    ? 'bg-orange-100 text-orange-700 border-orange-200 hover:bg-orange-200'
-                                                    : item.display_status === 'Moved to Hall'
-                                                        ? 'bg-amber-100 text-amber-700 border-amber-200 hover:bg-amber-200'
-                                                        : item.display_status === 'Changed Position'
-                                                            ? 'bg-blue-100 text-blue-700 border-blue-200 hover:bg-blue-200'
-                                                            : 'bg-stone-100 text-stone-500 border-stone-200 hover:bg-stone-200 hover:text-stone-700'
-                                                }`}
-                                        >
-                                            {item.display_status === 'Exported' ? (
-                                                <span className="flex items-center justify-center gap-1 cursor-pointer" onClick={(e) => { e.stopPropagation(); handleRevokeItemStatus(item); }}>
-                                                    Đã xuất <Undo2 size={12} className="ml-0.5 text-purple-400 hover:text-purple-600" />
+                                                    )
+                                                ) : (
+                                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200/70">
+                                                        Không thấy LOT
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </td>
+
+                                        {/* Đã xuất */}
+                                        <td className="px-3 py-3 text-right align-middle whitespace-nowrap">
+                                            {item.exported_quantity !== undefined && item.exported_quantity !== null ? (
+                                                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 font-bold text-sm tabular-nums">
+                                                    {item.exported_quantity}
                                                 </span>
-                                            ) : 
-                                                item.display_status === 'Picked' ? 'Đã lấy' :
-                                                    item.display_status === 'Moved to Hall' ? 'Hạ sảnh' :
-                                                        item.display_status === 'Changed Position' ? 'Đổi vị trí' : 'Chưa hạ'}
-                                        </button>
-                                    </td>
-                                    {task.status !== 'Completed' && task.status !== 'Cancelled' && (
-                                        <td className="px-6 py-4 text-center">
+                                            ) : (
+                                                <span className="text-stone-300 dark:text-zinc-600 text-sm">—</span>
+                                            )}
+                                        </td>
+
+                                        {/* Trạng thái */}
+                                        <td className="px-3 py-3 text-center align-middle whitespace-nowrap">
                                             <button
-                                                onClick={(e) => handleDeleteItem(item.id!, item.sku, e)}
-                                                className="p-1.5 text-stone-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/20 rounded transition-colors"
-                                                title="Xóa dòng hàng này"
+                                                onClick={() => item.id && toggleItemStatus(item.id, item.status)}
+                                                className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-all active:scale-95 whitespace-nowrap ${
+                                                    item.display_status === 'Exported'
+                                                        ? 'bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border-purple-200/80 dark:border-purple-800/60 cursor-default'
+                                                        : item.display_status === 'Picked'
+                                                            ? 'bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 border-orange-200/80 dark:border-orange-800/60 hover:bg-orange-100'
+                                                            : item.display_status === 'Moved to Hall'
+                                                                ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-800/60 hover:bg-amber-100'
+                                                                : item.display_status === 'Changed Position'
+                                                                    ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200/80 dark:border-blue-800/60 hover:bg-blue-100'
+                                                                    : 'bg-stone-100/80 dark:bg-zinc-800 text-stone-600 dark:text-zinc-300 border-stone-200/80 dark:border-zinc-700 hover:bg-stone-200/70 dark:hover:bg-zinc-700'
+                                                }`}
                                             >
-                                                <Trash2 size={14} />
+                                                <span
+                                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                                        item.display_status === 'Exported'
+                                                            ? 'bg-purple-500'
+                                                            : item.display_status === 'Picked'
+                                                                ? 'bg-orange-500'
+                                                                : item.display_status === 'Moved to Hall'
+                                                                    ? 'bg-amber-500'
+                                                                    : item.display_status === 'Changed Position'
+                                                                        ? 'bg-blue-500'
+                                                                        : 'bg-stone-400'
+                                                    }`}
+                                                />
+                                                {item.display_status === 'Exported' ? (
+                                                    <span
+                                                        className="inline-flex items-center gap-1 cursor-pointer"
+                                                        onClick={(e) => { e.stopPropagation(); handleRevokeItemStatus(item); }}
+                                                        title="Hoàn tác trạng thái đã xuất"
+                                                    >
+                                                        Đã xuất
+                                                        <Undo2 size={12} className="text-purple-400 hover:text-purple-700 dark:hover:text-purple-200" />
+                                                    </span>
+                                                ) : item.display_status === 'Picked' ? 'Đã lấy'
+                                                    : item.display_status === 'Moved to Hall' ? 'Hạ sảnh'
+                                                        : item.display_status === 'Changed Position' ? 'Đổi vị trí'
+                                                            : 'Chưa hạ'}
                                             </button>
                                         </td>
-                                    )}
-                                </tr>
-                            ))}
+
+                                        {/* Hành động */}
+                                        {task.status !== 'Completed' && task.status !== 'Cancelled' && (
+                                            <td className="pl-2 pr-4 py-3 text-center align-middle">
+                                                <button
+                                                    onClick={(e) => handleDeleteItem(item.id!, item.sku, e)}
+                                                    className="p-1.5 text-stone-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg transition-colors"
+                                                    title="Xóa dòng hàng này"
+                                                >
+                                                    <Trash2 size={15} />
+                                                </button>
+                                            </td>
+                                        )}
+                                    </tr>
+                                )
+                            })}
                         </tbody>
                     </table>
                 </div>
