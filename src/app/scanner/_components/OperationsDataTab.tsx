@@ -1481,8 +1481,9 @@ export function OperationsDataTab({
                 >
                   <Briefcase className="w-4 h-4 shrink-0 opacity-90" />
                   <div className="min-w-0 flex-1">
-                    <div className="text-[10px] font-medium leading-none opacity-80">
+                    <div className="text-[10px] font-medium leading-none opacity-85 truncate">
                       Công việc {openShifts.length > 1 ? `(${openShifts.length} đang mở)` : ''}
+                      {selectedShift?.simple_plan_name ? ` • KHSX: ${selectedShift.simple_plan_name}` : ''}
                     </div>
                     <div className="text-[13px] font-extrabold truncate leading-tight mt-0.5">
                       {selectedShift?.summary_data?.job_name ||
@@ -1572,13 +1573,20 @@ export function OperationsDataTab({
                             isCur ? 'bg-indigo-600' : 'bg-emerald-500'
                           }`}
                         />
-                        <span
-                          className={`flex-1 text-xs truncate ${
-                            isCur ? 'text-indigo-700 font-extrabold' : 'text-stone-800 font-semibold'
-                          }`}
-                        >
-                          {name}
-                        </span>
+                        <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`text-xs truncate ${
+                              isCur ? 'text-indigo-700 font-extrabold' : 'text-stone-800 font-semibold'
+                            }`}
+                          >
+                            {name}
+                          </span>
+                          {s.simple_plan_name && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold border border-orange-200 bg-orange-50 text-orange-700 max-w-[150px] truncate">
+                              {s.simple_plan_name}
+                            </span>
+                          )}
+                        </div>
                         {isCur && <Check className="w-4 h-4 text-indigo-600 shrink-0" />}
                       </button>
                       <button

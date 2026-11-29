@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useMemo, useState, useEffect } from 'react'
-import { X, Tags, Check, Search, PlusCircle, RefreshCw, MinusCircle, Loader2, ShieldCheck } from 'lucide-react'
+import { X, Tags, Check, Search, PlusCircle, RefreshCw, MinusCircle, Loader2, ShieldCheck, ChevronDown, ChevronUp, Package } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { useUser } from '@/contexts/UserContext'
 import { useToast } from '@/components/ui/ToastProvider'
@@ -18,6 +18,7 @@ interface BulkSecondaryCategoryModalProps {
     isOpen: boolean
     onClose: () => void
     selectedProducts: ProductWithCategory[]
+    onRemoveProduct?: (productId: string) => void
     categories: CategoryOption[]
     systemType: string
     onSuccess: () => void
@@ -37,6 +38,7 @@ export default function BulkSecondaryCategoryModal({
     isOpen,
     onClose,
     selectedProducts,
+    onRemoveProduct,
     categories,
     systemType,
     onSuccess,
@@ -48,12 +50,14 @@ export default function BulkSecondaryCategoryModal({
     const [selectedCatIds, setSelectedCatIds] = useState<Set<string>>(new Set())
     const [searchQuery, setSearchQuery] = useState('')
     const [submitting, setSubmitting] = useState(false)
+    const [showProductList, setShowProductList] = useState(true)
 
     useEffect(() => {
         if (isOpen) {
             setMode('add')
             setSelectedCatIds(new Set())
             setSearchQuery('')
+            setShowProductList(true)
         }
     }, [isOpen])
 
@@ -351,6 +355,47 @@ export default function BulkSecondaryCategoryModal({
                         <span>
                             Thao tác này chỉ cập nhật <strong>Danh mục phụ</strong>. <strong>Danh mục chính</strong> của từng sản phẩm luôn được giữ nguyên và tự động bỏ qua nếu trùng.
                         </span>
+                    </div>
+
+                    {/* Selected products preview */}
+                    <div className="rounded-xl border border-stone-200 bg-white overflow-hidden">
+                        <button
+                            type="button"
+                            onClick={() => setShowProductList((v) => !v)}
+                            className="w-full px-3.5 py-2.5 flex items-center justify-between bg-stone-50 hover:bg-stone-100/70 transition-colors text-xs font-bold text-stone-700"
+                        >
+                            <span className="flex items-center gap-2">
+                                <Package size={14} className="text-orange-500" />
+                                Danh sách sản phẩm sẽ áp dụng ({selectedProducts.length})
+                            </span>
+                            {showProductList ? <ChevronUp size={15} className="text-stone-400" /> : <ChevronDown size={15} className="text-stone-400" />}
+                        </button>
+                        {showProductList && (
+                            <div className="max-h-36 overflow-y-auto divide-y divide-stone-100">
+                                {selectedProducts.map((p) => (
+                                    <div key={p.id} className="px-3.5 py-1.5 flex items-center justify-between gap-2 text-xs hover:bg-stone-50/60">
+                                        <div className="min-w-0 flex items-center gap-2">
+                                            <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 border border-orange-200 shrink-0">
+                                                {p.sku}
+                                            </span>
+                                            <span className="text-stone-700 truncate" title={p.name}>
+                                                {p.name}
+                                            </span>
+                                        </div>
+                                        {onRemoveProduct && !submitting && (
+                                            <button
+                                                type="button"
+                                                onClick={() => onRemoveProduct(p.id)}
+                                                className="p-1 rounded-lg text-stone-400 hover:text-red-600 hover:bg-red-50 transition-colors shrink-0"
+                                                title="Bỏ sản phẩm này khỏi danh sách áp dụng"
+                                            >
+                                                <X size={13} />
+                                            </button>
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                     </div>
 
                     {/* Mode selector */}

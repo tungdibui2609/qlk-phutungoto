@@ -21,7 +21,7 @@ interface ProductInfo {
     sku: string
     system_type: string
     category_id?: string | null
-    product_category_rel?: { category_id: string }[]
+    product_category_rel?: { category_id: string; is_primary?: boolean | null }[]
 }
 
 export interface Lot {
@@ -244,7 +244,7 @@ export function useInventoryByLot(
                 fetchAll('lot_tags', 'tag, lot_id, lot_item_id'),
                 fetchAll('positions', 'id, code, lot_id', (q: any) => q.eq('system_type', sysCode)),
                 fetchAll('zone_positions', 'position_id, zone_id'),
-                fetchAll('product_category_rel', 'product_id, category_id'),
+                fetchAll('product_category_rel', 'product_id, category_id, is_primary'),
                 fetchAll('zones', '*', (q: any) => q.eq('system_type', sysCode)),
                 fetchAll('categories', 'id, name'),
                 fetchAll('production_lots', 'id, lot_code, production_date'),
@@ -275,7 +275,7 @@ export function useInventoryByLot(
             const prodToCatRelMap = new Map()
             allCatRels.forEach((rel: any) => {
                 if (!prodToCatRelMap.has(rel.product_id)) prodToCatRelMap.set(rel.product_id, [])
-                prodToCatRelMap.get(rel.product_id).push({ category_id: rel.category_id })
+                prodToCatRelMap.get(rel.product_id).push({ category_id: rel.category_id, is_primary: rel.is_primary })
             })
 
             allProducts.forEach((p: any) => {
@@ -496,10 +496,17 @@ export function useInventoryByLot(
                 if (!matchesZone) return false
             }
             if (selectedCategoryIds.length > 0) {
-                const lotCatIds = getCatIds(lot.products)
-                const matchesCategory = lotCatIds.some(id => selectedCategoryIds.includes(id))
-                const matchesItemCategory = lot.lot_items?.some(item => getCatIds(item.products, item.category_id).some(id => selectedCategoryIds.includes(id)))
-                if (!matchesCategory && !matchesItemCategory) return false
+                const hasItems = lot.lot_items && lot.lot_items.length > 0
+                if (hasItems) {
+                    const matchesItemCategory = lot.lot_items!.some(item =>
+                        getCatIds(item.products, item.category_id).some(id => selectedCategoryIds.includes(id))
+                    )
+                    if (!matchesItemCategory) return false
+                } else {
+                    const lotCatIds = getCatIds(lot.products)
+                    const matchesCategory = lotCatIds.some(id => selectedCategoryIds.includes(id))
+                    if (!matchesCategory) return false
+                }
             }
             if (!searchVal) return true
             const matchInLot = advancedMatchSearch(getSearchable(lot.products, lot, searchMode), searchVal)
@@ -519,10 +526,19 @@ export function useInventoryByLot(
                 productId: string | null,
                 baseUnit: string | null,
                 categoryId: string | null,
-                productCategoryRel?: { category_id: string }[],
+                productCategoryRel?: { category_id: string; is_primary?: boolean | null }[],
                 lineCategoryId?: string | null
             ) => {
                 const primaryCategoryId = lineCategoryId || categoryId || ''
+
+                const catIds: string[] = getCatIds(
+                    { category_id: categoryId, product_category_rel: productCategoryRel },
+                    lineCategoryId
+                )
+
+                if (selectedCategoryIds.length > 0 && !catIds.some(id => selectedCategoryIds.includes(id))) {
+                    return
+                }
 
                 if (searchVal) {
                     const itemSearchVals = getSearchable(productCategoryRel ? { name, sku, category_id: categoryId, product_category_rel: productCategoryRel } : { name, sku, category_id: categoryId }, lot, searchMode, lineCategoryId)
@@ -575,11 +591,6 @@ export function useInventoryByLot(
                         displayUnit = displayUnit + ` (${rate}kg)`
                     }
                 }
-
-                const catIds: string[] = getCatIds(
-                    { category_id: categoryId, product_category_rel: productCategoryRel },
-                    lineCategoryId
-                )
 
                 let tags: string[] = []
                 if (lot.lot_tags) {

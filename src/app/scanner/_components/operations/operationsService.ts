@@ -69,6 +69,8 @@ export interface DeliveryShift {
   closed_by_name?: string | null
   closed_at?: string | null
   notes?: string | null
+  simple_plan_id?: string | null
+  simple_plan_name?: string | null
   summary_data?: {
     job_name?: string
     job_notes?: string
@@ -682,6 +684,30 @@ async function _runSyncOperationsOfflineQueue(): Promise<{
 }
 
 // ── SHIFTS CRUD ───────────────────────────────────────────────
+async function attachSimplePlanNames(shifts: DeliveryShift[]): Promise<DeliveryShift[]> {
+  const planIds = Array.from(
+    new Set(shifts.map(s => s.simple_plan_id).filter((id): id is string => Boolean(id)))
+  )
+  if (planIds.length === 0) return shifts
+  try {
+    const { data, error } = await (supabase.from('simple_production_plans') as any)
+      .select('id, name')
+      .in('id', planIds)
+    if (error || !Array.isArray(data)) return shifts
+    const map: Record<string, string> = {}
+    for (const p of data) {
+      if (p?.id && p?.name) map[p.id] = p.name
+    }
+    return shifts.map(s =>
+      s.simple_plan_id && map[s.simple_plan_id]
+        ? { ...s, simple_plan_name: map[s.simple_plan_id] }
+        : s
+    )
+  } catch {
+    return shifts
+  }
+}
+
 export async function getOpenShifts(systemCode?: string): Promise<DeliveryShift[]> {
   const sys = getShiftSystemCode(systemCode)
   try {
@@ -693,7 +719,9 @@ export async function getOpenShifts(systemCode?: string): Promise<DeliveryShift[
 
     if (error) throw error
     const hidden = await reconcileHiddenIds('shifts', 'delivery_shifts')
-    const remoteList = ((data || []) as DeliveryShift[]).filter(s => !hidden.has(s.id))
+    const remoteList = await attachSimplePlanNames(
+      ((data || []) as DeliveryShift[]).filter(s => !hidden.has(s.id))
+    )
 
     const cached = getStorageJson<DeliveryShift[]>(CACHE_KEYS.OPEN_SHIFTS, [])
     const localOnly = cached.filter(
@@ -723,7 +751,9 @@ export async function getPastShifts(limit = 50, systemCode?: string): Promise<De
 
     if (error) throw error
     const hidden = await reconcileHiddenIds('shifts', 'delivery_shifts')
-    const list = ((data || []) as DeliveryShift[]).filter(s => !hidden.has(s.id))
+    const list = await attachSimplePlanNames(
+      ((data || []) as DeliveryShift[]).filter(s => !hidden.has(s.id))
+    )
     setStorageJson(CACHE_KEYS.PAST_SHIFTS, list)
     return list
   } catch {

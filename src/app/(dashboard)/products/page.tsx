@@ -67,6 +67,11 @@ export default function InventoryPage() {
         }
     }
 
+    // Reset selection when switching warehouse system
+    useEffect(() => {
+        setSelectedProductIds(new Set())
+    }, [systemType])
+
     // Load Units dictionary & Categories
     useEffect(() => {
         if (!systemType) return
@@ -151,12 +156,19 @@ export default function InventoryPage() {
     const isSomeSelected = displayedProducts.some(p => selectedProductIds.has(p.id)) && !isAllSelected
 
     const toggleSelectAll = () => {
-        if (isAllSelected) {
-            setSelectedProductIds(new Set())
+        if (isAllSelected || isSomeSelected) {
+            // Bỏ chọn toàn bộ các sản phẩm đang hiển thị (tránh trường hợp bấm vào dấu "-" lại chọn hết cả danh sách)
+            setSelectedProductIds(prev => {
+                const next = new Set(prev)
+                displayedProducts.forEach(p => next.delete(p.id))
+                return next
+            })
         } else {
-            const next = new Set<string>()
-            displayedProducts.forEach(p => next.add(p.id))
-            setSelectedProductIds(next)
+            setSelectedProductIds(prev => {
+                const next = new Set(prev)
+                displayedProducts.forEach(p => next.add(p.id))
+                return next
+            })
         }
     }
 
@@ -173,6 +185,12 @@ export default function InventoryPage() {
         if (selectedProductIds.size === 0) return []
         return allRawProducts.filter(p => selectedProductIds.has(p.id))
     }, [allRawProducts, selectedProductIds])
+
+    const hiddenSelectedCount = React.useMemo(() => {
+        if (selectedProductsList.length === 0) return 0
+        const displayedIdSet = new Set(displayedProducts.map(p => p.id))
+        return selectedProductsList.filter(p => !displayedIdSet.has(p.id)).length
+    }, [selectedProductsList, displayedProducts])
 
     const clearSelection = () => {
         setSelectedProductIds(new Set())
@@ -521,13 +539,20 @@ export default function InventoryPage() {
             </div>
 
             {/* Floating Bulk Action Bar */}
-            {selectedProductIds.size > 0 && (
+            {selectedProductsList.length > 0 && (
                 <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-stone-900/95 backdrop-blur text-white px-5 py-3 rounded-2xl shadow-2xl flex flex-wrap items-center justify-center gap-3 sm:gap-4 animate-in fade-in slide-in-from-bottom-4 duration-200 border border-stone-700/60 max-w-[94vw]">
                     <div className="flex items-center gap-2 font-bold text-sm">
                         <span className="w-6 h-6 rounded-full bg-orange-500 text-white text-xs flex items-center justify-center font-black">
-                            {selectedProductIds.size}
+                            {selectedProductsList.length}
                         </span>
-                        <span className="whitespace-nowrap">Đã chọn {selectedProductIds.size}</span>
+                        <span className="whitespace-nowrap">
+                            Đã chọn {selectedProductsList.length}
+                            {hiddenSelectedCount > 0 && (
+                                <span className="ml-1.5 text-[11px] font-semibold text-amber-300">
+                                    ({hiddenSelectedCount} đang ẩn do bộ lọc)
+                                </span>
+                            )}
+                        </span>
                     </div>
                     <div className="h-4 w-px bg-stone-700" />
                     <button
@@ -589,6 +614,7 @@ export default function InventoryPage() {
                 isOpen={isBulkCategoryModalOpen}
                 onClose={() => setIsBulkCategoryModalOpen(false)}
                 selectedProducts={selectedProductsList}
+                onRemoveProduct={toggleSelectProduct}
                 categories={categories}
                 systemType={systemType || ''}
                 onSuccess={() => {
