@@ -253,6 +253,8 @@ export function ScannerSettingsTab({
       })
 
       if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === 'object') {
+        l1Map.clear()
+        l2Set.clear()
         const dataObj = rpcRes.data as any
         if (Array.isArray(dataObj.line1List)) {
           dataObj.line1List.forEach((x: any) => {

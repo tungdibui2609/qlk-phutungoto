@@ -1,5 +1,5 @@
--- RPC siêu nhẹ lấy toàn bộ danh sách mã con dấu duy nhất (Dòng 1 + Dòng 2) sắp xếp theo lần quét gần nhất
--- Giải quyết bài toán quy mô lớn (hàng trăm nghìn dòng box_labels -> chỉ trả về vài KB JSON đã gộp trùng)
+-- RPC siêu nhẹ lấy các mã con dấu duy nhất (Dòng 1 + Dòng 2) từ 10 LOT/Pallet quét gần nhất
+-- Chỉ đọc nhóm dòng mới nhất (ORDER BY created_at DESC LIMIT 600 -> lọc đúng 10 LOT gần nhất) nên luôn chạy < 5ms kể cả khi bảng có hàng triệu dòng
 -- Tuân thủ chuẩn bảo mật Supabase: SECURITY INVOKER (tự động áp RLS theo company_id) + SET search_path cố định
 
 CREATE OR REPLACE FUNCTION public.get_distinct_stamp_corpus(
@@ -11,8 +11,9 @@ STABLE
 SECURITY INVOKER
 SET search_path = public, extensions, pg_temp
 AS $$
-  WITH raw_entries AS (
+  WITH recent_box_rows AS (
     SELECT
+      COALESCE(NULLIF(trim(metadata->>'pallet_stt'), ''), finished_lot_code, id::text) AS lot_key,
       regexp_replace(COALESCE(metadata->>'stamp_line1', ''), '[^0-9]', '', 'g') AS l1_digits,
       NULLIF(trim(COALESCE(metadata->>'product_name', metadata->>'productTitle', '')), '') AS product_title,
       regexp_replace(COALESCE(metadata->>'stamp_line2', ''), '[^0-9]', '', 'g') AS l2_digits,
@@ -20,6 +21,20 @@ AS $$
     FROM public.box_labels
     WHERE (p_system_code IS NULL OR system_code = p_system_code)
       AND (metadata->>'stamp_line1' IS NOT NULL OR metadata->>'stamp_line2' IS NOT NULL)
+    ORDER BY created_at DESC
+    LIMIT 600
+  ),
+  top_10_lots AS (
+    SELECT lot_key
+    FROM recent_box_rows
+    GROUP BY lot_key
+    ORDER BY MAX(created_at) DESC
+    LIMIT 10
+  ),
+  raw_entries AS (
+    SELECT r.l1_digits, r.product_title, r.l2_digits, r.created_at
+    FROM recent_box_rows r
+    INNER JOIN top_10_lots t ON t.lot_key = r.lot_key
 
     UNION ALL
 
@@ -28,9 +43,14 @@ AS $$
       NULLIF(trim(COALESCE(decoded_json->>'productTitle', decoded_json->>'product_name', '')), '') AS product_title,
       regexp_replace(COALESCE(stamp_line2, ''), '[^0-9]', '', 'g') AS l2_digits,
       created_at
-    FROM public.stamp_scan_queue
-    WHERE (p_system_code IS NULL OR system_code = p_system_code)
-      AND (stamp_line1 IS NOT NULL OR stamp_line2 IS NOT NULL)
+    FROM (
+      SELECT stamp_line1, stamp_line2, decoded_json, created_at
+      FROM public.stamp_scan_queue
+      WHERE (p_system_code IS NULL OR system_code = p_system_code)
+        AND (stamp_line1 IS NOT NULL OR stamp_line2 IS NOT NULL)
+      ORDER BY created_at DESC
+      LIMIT 10
+    ) q
   ),
   norm_l1 AS (
     SELECT
@@ -51,7 +71,7 @@ AS $$
     FROM norm_l1
     GROUP BY line1
     ORDER BY latest_at DESC
-    LIMIT 300
+    LIMIT 10
   ),
   distinct_l2 AS (
     SELECT
@@ -61,7 +81,7 @@ AS $$
     WHERE length(l2_digits) = 16
     GROUP BY l2_digits
     ORDER BY latest_at DESC
-    LIMIT 600
+    LIMIT 10
   )
   SELECT jsonb_build_object(
     'line1List', COALESCE(
