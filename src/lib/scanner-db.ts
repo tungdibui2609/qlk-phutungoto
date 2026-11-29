@@ -396,11 +396,14 @@ export async function updatePendingPalletStatus(
 export async function attachStampDrivePhotoToPendingPallet(
     stt: string,
     photoBase64: string,
-    driveInfo: { fileId?: string | null; viewUrl?: string | null; imageUrl?: string | null }
+    driveInfo: { fileId?: string | null; viewUrl?: string | null; imageUrl?: string | null; proofImages?: string[] }
 ): Promise<void> {
     const cleanStt = (stt || '').trim().toUpperCase()
     const remoteUrl = driveInfo.viewUrl || driveInfo.imageUrl || null
-    if (!cleanStt || (!driveInfo.fileId && !remoteUrl)) return
+    const proofImages = Array.isArray(driveInfo.proofImages) && driveInfo.proofImages.length > 0
+        ? driveInfo.proofImages
+        : (remoteUrl ? [remoteUrl] : undefined)
+    if (!cleanStt || (!driveInfo.fileId && !remoteUrl && !proofImages)) return
 
     const db = await openDatabase()
     return new Promise((resolve, reject) => {
@@ -416,7 +419,7 @@ export async function attachStampDrivePhotoToPendingPallet(
                 const nextBoxes = (item.boxes || []).map((b: any) => {
                     const meta = b.metadata || {}
                     const matchesPhoto = !photoBase64 || meta.photo_base64 === photoBase64 || (!meta.drive_file_id && !meta.stamp_image_url)
-                    if (matchesPhoto && !meta.drive_file_id) {
+                    if (matchesPhoto) {
                         changed = true
                         return {
                             ...b,
@@ -425,6 +428,7 @@ export async function attachStampDrivePhotoToPendingPallet(
                                 drive_file_id: driveInfo.fileId || meta.drive_file_id || null,
                                 drive_view_url: remoteUrl || meta.drive_view_url || null,
                                 stamp_image_url: remoteUrl || meta.stamp_image_url || null,
+                                ...(proofImages ? { proof_images: proofImages } : {}),
                             },
                         }
                     }

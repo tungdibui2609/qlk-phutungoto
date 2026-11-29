@@ -1611,14 +1611,14 @@ export default function WebScannerPage() {
     count,
     weight,
     batches,
-    proofPhotoBase64,
+    proofPhotosBase64,
   }: {
     line1: string
     line2: string
     count: number
     weight: number
     batches?: Array<{ line1: string; line2: string; count: number }>
-    proofPhotoBase64?: string | null
+    proofPhotosBase64?: string[]
   }) => {
     if (!activePalletStt) return
     const cleanStt = activePalletStt.trim().toUpperCase()
@@ -1692,6 +1692,9 @@ export default function WebScannerPage() {
         stampDictMap
       )
 
+    const proofList = Array.isArray(proofPhotosBase64) ? proofPhotosBase64.filter(Boolean) : []
+    const firstProof = proofList[0] || undefined
+
     await saveBoxesOffline(
       rowsToInsert,
       cleanStt,
@@ -1700,31 +1703,46 @@ export default function WebScannerPage() {
       primaryDec.isSpecial12 ? primaryDec.special12Code : (primaryDec.code || 'SKU'),
       totalAdded,
       'stamp',
-      proofPhotoBase64 || undefined
+      firstProof
     )
 
-    if (proofPhotoBase64) {
-      fetch('/api/stamp-queue/upload', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'upload_only',
-          imageBase64: proofPhotoBase64,
-          palletStt: cleanStt,
-          systemCode: 'KHO_DONG_LANH',
-        }),
-      })
-        .then(res => res.json().catch(() => null))
-        .then(async data => {
-          if (data?.success && (data.fileId || data.viewUrl || data.imageUrl)) {
-            await attachStampDrivePhotoToPendingPallet(cleanStt, proofPhotoBase64, {
-              fileId: data.fileId || null,
-              viewUrl: data.viewUrl || null,
-              imageUrl: data.imageUrl || null,
+    if (proofList.length > 0) {
+      void (async () => {
+        try {
+          const uploadedUrls: string[] = []
+          let firstFileId: string | null = null
+          for (let i = 0; i < proofList.length; i++) {
+            const imgData = proofList[i]
+            const suffix = proofList.length > 1 ? `${cleanStt}_${i + 1}` : cleanStt
+            const res = await fetch('/api/stamp-queue/upload', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                action: 'upload_only',
+                imageBase64: imgData,
+                palletStt: suffix,
+                systemCode: 'KHO_DONG_LANH',
+              }),
+            })
+            const data = await res.json().catch(() => null)
+            if (data?.success && (data.fileId || data.viewUrl || data.imageUrl)) {
+              const url = data.viewUrl || data.imageUrl || null
+              if (!firstFileId && data.fileId) firstFileId = data.fileId
+              if (url) uploadedUrls.push(url)
+            }
+          }
+          if (firstProof && (firstFileId || uploadedUrls.length > 0)) {
+            await attachStampDrivePhotoToPendingPallet(cleanStt, firstProof, {
+              fileId: firstFileId,
+              viewUrl: uploadedUrls[0] || null,
+              imageUrl: uploadedUrls[0] || null,
+              proofImages: uploadedUrls,
             })
           }
-        })
-        .catch(e => console.warn('[PureVoiceProofWeb] Tải ảnh đối soát ngầm:', e))
+        } catch (e) {
+          console.warn('[PureVoiceProofWeb] Tải nhiều ảnh đối soát ngầm:', e)
+        }
+      })()
     }
 
     const effectiveTarget = targetQty || defaultTargetQty || 30

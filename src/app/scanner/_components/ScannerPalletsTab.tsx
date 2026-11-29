@@ -177,6 +177,24 @@ export function ScannerPalletsTab({
   const [decodingQueueId, setDecodingQueueId] = useState<string | null>(null)
   const [isDecodingAllQueue, setIsDecodingAllQueue] = useState(false)
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null)
+  const [previewImageList, setPreviewImageList] = useState<string[]>([])
+  const [previewImageIdx, setPreviewImageIdx] = useState<number>(0)
+  const [previewTouchStartX, setPreviewTouchStartX] = useState<number | null>(null)
+
+  const openMultiPreview = (urls: string[]) => {
+    const clean = Array.from(new Set(urls.filter(Boolean)))
+    if (clean.length === 0) return
+    setPreviewImageList(clean)
+    setPreviewImageIdx(0)
+    setPreviewImageUrl(clean[0])
+  }
+
+  const stepPreviewImage = (delta: number) => {
+    if (previewImageList.length <= 1) return
+    const nextIdx = Math.max(0, Math.min(previewImageList.length - 1, previewImageIdx + delta))
+    setPreviewImageIdx(nextIdx)
+    setPreviewImageUrl(previewImageList[nextIdx])
+  }
 
   const loadStampQueue = useCallback(async () => {
     try {
@@ -1363,6 +1381,16 @@ export function ScannerPalletsTab({
                       firstBox?.metadata?.drive_file_id || queueMatch?.drive_file_id || firstBox?.metadata?.drive_view_url || queueMatch?.image_url,
                       queueMatch?.cropped_image_url
                     )
+                    const proofUrls: string[] = []
+                    if (Array.isArray(firstBox?.metadata?.proof_images)) {
+                      firstBox.metadata.proof_images.forEach((u: any) => {
+                        if (typeof u === 'string' && u.trim()) {
+                          const formatted = formatStampThumbnail(u, null) || u
+                          if (formatted && !proofUrls.includes(formatted)) proofUrls.push(formatted)
+                        }
+                      })
+                    }
+                    if (proofUrls.length === 0 && imgSrc) proofUrls.push(imgSrc)
                     const specText = firstBox?.metadata?.spec || queueMatch?.decoded_json?.spec
                     const packDateText = firstBox?.metadata?.packaging_date || queueMatch?.decoded_json?.packagingDateStr
                     const prodDateText = firstBox?.metadata?.production_date || queueMatch?.decoded_json?.rawMaterialDateStr
@@ -1401,15 +1429,26 @@ export function ScannerPalletsTab({
 
                         {/* Thân thẻ: Ảnh + Tên sản phẩm + 2 Dòng số */}
                         <div className="flex gap-2.5">
-                          {imgSrc ? (
-                            <img
-                              src={imgSrc}
-                              alt="Con dấu"
-                              referrerPolicy="no-referrer"
-                              onClick={() => setPreviewImageUrl(imgSrc)}
-                              className="w-16 h-16 rounded-lg object-cover border border-slate-700 bg-black/40 shrink-0 cursor-pointer hover:opacity-90 active:scale-95 transition"
-                              title="Bấm để phóng to xem rõ nét"
-                            />
+                          {proofUrls.length > 0 ? (
+                            <div
+                              onClick={() => openMultiPreview(proofUrls)}
+                              className={`relative w-16 h-16 rounded-lg overflow-hidden border bg-black/40 shrink-0 cursor-pointer hover:opacity-90 active:scale-95 transition ${
+                                proofUrls.length > 1 ? 'border-emerald-500' : 'border-slate-700'
+                              }`}
+                              title="Bấm để phóng to xem tất cả ảnh"
+                            >
+                              <img
+                                src={proofUrls[0]}
+                                alt="Con dấu"
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                              {proofUrls.length > 1 && (
+                                <span className="absolute bottom-0.5 right-0.5 px-1.5 py-0.5 rounded bg-slate-950/85 border border-emerald-500 text-emerald-300 text-[9px] font-black leading-none">
+                                  {proofUrls.length} ảnh
+                                </span>
+                              )}
+                            </div>
                           ) : null}
                           <div className="flex-1 min-w-0 space-y-1">
                             <div className="text-xs text-white font-bold line-clamp-2">
@@ -2775,15 +2814,72 @@ export function ScannerPalletsTab({
           >
             <X size={24} />
           </button>
-          <img
-            src={previewImageUrl}
-            alt="Con dấu phóng to"
-            referrerPolicy="no-referrer"
-            className="max-w-full max-h-[82vh] object-contain rounded-xl shadow-2xl"
+          <div
+            className="relative flex items-center justify-center w-full max-w-2xl"
             onClick={e => e.stopPropagation()}
-          />
+            onTouchStart={e => setPreviewTouchStartX(e.touches?.[0]?.clientX ?? null)}
+            onTouchEnd={e => {
+              if (previewTouchStartX === null) return
+              const endX = e.changedTouches?.[0]?.clientX ?? previewTouchStartX
+              const diff = endX - previewTouchStartX
+              if (diff > 45) stepPreviewImage(-1)
+              else if (diff < -45) stepPreviewImage(1)
+              setPreviewTouchStartX(null)
+            }}
+          >
+            {previewImageList.length > 1 && previewImageIdx > 0 && (
+              <button
+                type="button"
+                onClick={() => stepPreviewImage(-1)}
+                className="absolute left-2 z-10 w-10 h-10 rounded-full bg-slate-900/80 border border-white/30 text-white flex items-center justify-center hover:bg-slate-800 transition cursor-pointer"
+                title="Ảnh trước"
+              >
+                <ChevronLeft size={24} />
+              </button>
+            )}
+            <img
+              src={previewImageList[previewImageIdx] || previewImageUrl}
+              alt="Con dấu phóng to"
+              referrerPolicy="no-referrer"
+              className="max-w-full max-h-[72vh] object-contain rounded-xl shadow-2xl"
+            />
+            {previewImageList.length > 1 && previewImageIdx < previewImageList.length - 1 && (
+              <button
+                type="button"
+                onClick={() => stepPreviewImage(1)}
+                className="absolute right-2 z-10 w-10 h-10 rounded-full bg-slate-900/80 border border-white/30 text-white flex items-center justify-center hover:bg-slate-800 transition cursor-pointer"
+                title="Ảnh tiếp theo"
+              >
+                <ChevronRight size={24} />
+              </button>
+            )}
+          </div>
+          {previewImageList.length > 1 && (
+            <div
+              className="mt-3 flex items-center gap-2 overflow-x-auto max-w-full px-2"
+              onClick={e => e.stopPropagation()}
+            >
+              {previewImageList.map((u, idx) => (
+                <button
+                  key={`${u}-${idx}`}
+                  type="button"
+                  onClick={() => {
+                    setPreviewImageIdx(idx)
+                    setPreviewImageUrl(u)
+                  }}
+                  className={`w-14 h-14 rounded-lg overflow-hidden border-2 shrink-0 transition ${
+                    idx === previewImageIdx ? 'border-emerald-400 opacity-100' : 'border-slate-600 opacity-60 hover:opacity-90'
+                  }`}
+                >
+                  <img src={u} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                </button>
+              ))}
+            </div>
+          )}
           <p className="text-slate-400 text-xs font-medium mt-3">
-            Chạm vào nền tối để đóng
+            {previewImageList.length > 1
+              ? `Ảnh ${previewImageIdx + 1}/${previewImageList.length} · Chạm ảnh nhỏ để chuyển · Chạm nền tối để đóng`
+              : 'Chạm vào nền tối để đóng'}
           </p>
         </div>
       )}

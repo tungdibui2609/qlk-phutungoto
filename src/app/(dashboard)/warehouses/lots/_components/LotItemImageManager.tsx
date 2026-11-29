@@ -194,7 +194,7 @@ export function LotItemImageManager({ lot, item, triggerOpen = false, onCloseTri
                                 </div>
                             ) : (
                                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-                                    {itemImages.map((img) => {
+                                    {itemImages.map((img, imgIdx) => {
                                         const isDirectHttp =
                                             img.fileId?.startsWith('storage_') ||
                                             (img.link && /^https?:\/\//i.test(img.link) && !img.link.includes('drive.google.com'))
@@ -216,11 +216,11 @@ export function LotItemImageManager({ lot, item, triggerOpen = false, onCloseTri
                                                         target.src = img.link;
                                                     }
                                                 }}
-                                                onClick={() => setViewDocUrl({ url: img.link, title: img.name })}
+                                                onClick={() => setViewDocUrl({ url: img.link, title: img.name, index: imgIdx } as any)}
                                             />
                                             <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
                                                 <button
-                                                    onClick={() => setViewDocUrl({ url: img.link, title: img.name })}
+                                                    onClick={() => setViewDocUrl({ url: img.link, title: img.name, index: imgIdx } as any)}
                                                     className="p-2 bg-white/20 hover:bg-white/40 text-white backdrop-blur-md rounded-full transition-all"
                                                     title="Xem ảnh"
                                                 >
@@ -274,6 +274,19 @@ export function LotItemImageManager({ lot, item, triggerOpen = false, onCloseTri
                     onClose={() => setViewDocUrl(null)}
                     url={viewDocUrl.url}
                     title={viewDocUrl.title}
+                    initialIndex={(viewDocUrl as any).index ?? 0}
+                    items={itemImages.map(img => {
+                        const isDirectHttp =
+                            img.fileId?.startsWith('storage_') ||
+                            (img.link && /^https?:\/\//i.test(img.link) && !img.link.includes('drive.google.com'))
+                        return {
+                            url: img.link,
+                            title: img.name,
+                            thumbUrl: isDirectHttp
+                                ? img.link
+                                : `https://lh3.googleusercontent.com/d/${img.fileId}=s300`,
+                        }
+                    })}
                 />
             )}
         </div>

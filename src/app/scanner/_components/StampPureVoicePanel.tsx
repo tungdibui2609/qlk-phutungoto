@@ -36,7 +36,7 @@ interface StampPureVoicePanelProps {
     count: number
     weight: number
     batches?: Array<{ line1: string; line2: string; count: number }>
-    proofPhotoBase64?: string | null
+    proofPhotosBase64?: string[]
   }) => Promise<void>
   onCompletePalletManual: () => void
   onDeleteBox: (boxId: string) => void
@@ -101,8 +101,78 @@ export function StampPureVoicePanel({
     extraId: null,
   })
   const [activeSuggestInputKey, setActiveSuggestInputKey] = useState<string | null>(null)
-  const [proofPhotoBase64, setProofPhotoBase64] = useState<string | null>(null)
+  const [proofPhotosBase64, setProofPhotosBase64] = useState<string[]>([])
+  const [isBurstCameraOpen, setIsBurstCameraOpen] = useState(false)
+  const [burstBlink, setBurstBlink] = useState(false)
+  const [burstCamError, setBurstCamError] = useState<string | null>(null)
+  const burstVideoRef = useRef<HTMLVideoElement | null>(null)
+  const burstStreamRef = useRef<MediaStream | null>(null)
   const proofPhotoInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    if (!isBurstCameraOpen) {
+      if (burstStreamRef.current) {
+        burstStreamRef.current.getTracks().forEach(t => t.stop())
+        burstStreamRef.current = null
+      }
+      setBurstCamError(null)
+      return
+    }
+    let cancelled = false
+    const startCam = async () => {
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        setBurstCamError('Trình duyệt không hỗ trợ mở camera trực tiếp. Bấm nút chọn ảnh bên dưới.')
+        return
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1600 }, height: { ideal: 1200 } },
+          audio: false,
+        })
+        if (cancelled) {
+          stream.getTracks().forEach(t => t.stop())
+          return
+        }
+        burstStreamRef.current = stream
+        if (burstVideoRef.current) {
+          burstVideoRef.current.srcObject = stream
+          await burstVideoRef.current.play().catch(() => {})
+        }
+      } catch (err: any) {
+        if (!cancelled) setBurstCamError(err?.message || 'Không mở được camera trực tiếp.')
+      }
+    }
+    void startCam()
+    return () => {
+      cancelled = true
+      if (burstStreamRef.current) {
+        burstStreamRef.current.getTracks().forEach(t => t.stop())
+        burstStreamRef.current = null
+      }
+    }
+  }, [isBurstCameraOpen])
+
+  const handleWebBurstSnap = () => {
+    const video = burstVideoRef.current
+    if (!video || !video.videoWidth || !video.videoHeight) return
+    const maxDim = 1280
+    let w = video.videoWidth
+    let h = video.videoHeight
+    if (w > maxDim || h > maxDim) {
+      const ratio = Math.min(maxDim / w, maxDim / h)
+      w = Math.round(w * ratio)
+      h = Math.round(h * ratio)
+    }
+    const canvas = document.createElement('canvas')
+    canvas.width = w
+    canvas.height = h
+    const ctx = canvas.getContext('2d')
+    ctx?.drawImage(video, 0, 0, w, h)
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.72)
+    setBurstBlink(true)
+    setTimeout(() => setBurstBlink(false), 110)
+    setProofPhotosBase64(prev => [...prev, dataUrl])
+  }
   const [lastLine1, setLastLine1] = useState('')
   const [pinLine1, setPinLine1] = useState<boolean>(true)
   const [boxCount, setBoxCount] = useState<string>(String(targetQty || defaultTargetQty || 30))
@@ -637,7 +707,7 @@ export function StampPureVoicePanel({
         count: totalSaveCount,
         weight: 20,
         batches,
-        proofPhotoBase64,
+        proofPhotosBase64,
       })
 
       const today = getTodayKey()
@@ -669,7 +739,7 @@ export function StampPureVoicePanel({
 
       setLine1(pinLine1 ? batches[0].line1 : '')
       setLine2(batches[0].line2 || '')
-      setProofPhotoBase64(null)
+      setProofPhotosBase64([])
       setExtraLine1Rows([])
       setExtraLine2Rows([])
       setFocusedRowTarget({ group: 'line1', extraId: null })
@@ -1457,75 +1527,94 @@ export function StampPureVoicePanel({
               ref={proofPhotoInputRef}
               type="file"
               accept="image/*"
+              multiple
               capture="environment"
               className="hidden"
               onChange={e => {
-                const file = e.target.files?.[0]
-                if (!file) return
-                const reader = new FileReader()
-                reader.onload = () => {
-                  const raw = String(reader.result || '')
-                  if (!raw) return
-                  const img = new window.Image()
-                  img.onload = () => {
-                    const maxDim = 1280
-                    let w = img.width
-                    let h = img.height
-                    if (w > maxDim || h > maxDim) {
-                      const ratio = Math.min(maxDim / w, maxDim / h)
-                      w = Math.round(w * ratio)
-                      h = Math.round(h * ratio)
+                const files = Array.from(e.target.files || [])
+                files.forEach(file => {
+                  const reader = new FileReader()
+                  reader.onload = () => {
+                    const raw = String(reader.result || '')
+                    if (!raw) return
+                    const img = new window.Image()
+                    img.onload = () => {
+                      const maxDim = 1280
+                      let w = img.width
+                      let h = img.height
+                      if (w > maxDim || h > maxDim) {
+                        const ratio = Math.min(maxDim / w, maxDim / h)
+                        w = Math.round(w * ratio)
+                        h = Math.round(h * ratio)
+                      }
+                      const canvas = document.createElement('canvas')
+                      canvas.width = w
+                      canvas.height = h
+                      const ctx = canvas.getContext('2d')
+                      ctx?.drawImage(img, 0, 0, w, h)
+                      setProofPhotosBase64(prev => [...prev, canvas.toDataURL('image/jpeg', 0.72)])
                     }
-                    const canvas = document.createElement('canvas')
-                    canvas.width = w
-                    canvas.height = h
-                    const ctx = canvas.getContext('2d')
-                    ctx?.drawImage(img, 0, 0, w, h)
-                    setProofPhotoBase64(canvas.toDataURL('image/jpeg', 0.72))
+                    img.src = raw
                   }
-                  img.src = raw
-                }
-                reader.readAsDataURL(file)
+                  reader.readAsDataURL(file)
+                })
                 e.target.value = ''
               }}
             />
 
-            {proofPhotoBase64 && (
+            {proofPhotosBase64.length > 0 && (
               <div
-                className={`flex items-center gap-2 p-2 rounded-xl border ${
+                className={`p-2 rounded-xl border space-y-1.5 ${
                   !isDark ? 'bg-emerald-50 border-emerald-300' : 'bg-emerald-500/10 border-emerald-500/40'
                 }`}
               >
-                <img
-                  src={proofPhotoBase64}
-                  alt="Ảnh đối soát"
-                  className="w-10 h-10 rounded-lg object-cover shrink-0 bg-slate-900"
-                />
-                <div className="flex-1 min-w-0">
-                  <div className={`text-[11px] font-black ${!isDark ? 'text-emerald-800' : 'text-emerald-300'}`}>
-                    📷 Đã đính kèm ảnh đối soát
-                  </div>
-                  <div className="text-[9.5px] text-slate-400 truncate">
-                    Tự động đồng bộ vào LOT để Server kiểm tra chéo
-                  </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`text-[11px] font-black ${!isDark ? 'text-emerald-800' : 'text-emerald-300'}`}>
+                    📷 Đã chụp {proofPhotosBase64.length} ảnh đối soát (đồng bộ tất cả vào LOT)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setProofPhotosBase64([])}
+                    className="text-[10px] font-extrabold text-rose-400 hover:text-rose-300"
+                  >
+                    Xóa hết
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setProofPhotoBase64(null)}
-                  className="p-1 text-rose-400 hover:text-rose-300 shrink-0"
-                  title="Xóa ảnh đối soát"
-                >
-                  <X size={16} />
-                </button>
+                <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
+                  {proofPhotosBase64.map((imgSrc, pIdx) => (
+                    <div key={pIdx} className="relative shrink-0">
+                      <img
+                        src={imgSrc}
+                        alt={`Ảnh đối soát ${pIdx + 1}`}
+                        className="w-11 h-11 rounded-lg object-cover bg-slate-900 border border-emerald-500/50"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setProofPhotosBase64(prev => prev.filter((_, i) => i !== pIdx))}
+                        className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white flex items-center justify-center"
+                      >
+                        <X size={10} />
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setIsBurstCameraOpen(true)}
+                    className="w-11 h-11 rounded-lg border border-dashed border-emerald-500 text-emerald-400 flex items-center justify-center shrink-0"
+                    title="Chụp thêm"
+                  >
+                    <Plus size={16} />
+                  </button>
+                </div>
               </div>
             )}
 
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => proofPhotoInputRef.current?.click()}
-                className={`w-12 h-12 rounded-xl border-2 flex items-center justify-center shrink-0 transition ${
-                  proofPhotoBase64
+                onClick={() => setIsBurstCameraOpen(true)}
+                className={`relative w-12 h-12 rounded-xl border-2 flex items-center justify-center shrink-0 transition ${
+                  proofPhotosBase64.length > 0
                     ? !isDark
                       ? 'bg-emerald-100 border-emerald-500 text-emerald-700'
                       : 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
@@ -1533,10 +1622,96 @@ export function StampPureVoicePanel({
                       ? 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
                       : 'bg-slate-800 border-slate-600 text-slate-200 hover:bg-slate-700'
                 }`}
-                title="Chụp ảnh đối soát đính kèm vào LOT (tuỳ chọn)"
+                title="Chụp nhanh liên tiếp ảnh đối soát đính kèm vào LOT (tuỳ chọn)"
               >
                 <Camera size={20} />
+                {proofPhotosBase64.length > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-emerald-500 text-slate-950 text-[10px] font-black flex items-center justify-center">
+                    {proofPhotosBase64.length}
+                  </span>
+                )}
               </button>
+
+              {isBurstCameraOpen && (
+                <div className="fixed inset-0 z-50 bg-black flex flex-col">
+                  <div className="relative flex-1 overflow-hidden">
+                    {burstCamError ? (
+                      <div className="h-full flex flex-col items-center justify-center p-6 text-center space-y-3">
+                        <Camera size={40} className="text-emerald-400" />
+                        <p className="text-sm text-slate-200 max-w-xs">{burstCamError}</p>
+                        <button
+                          type="button"
+                          onClick={() => proofPhotoInputRef.current?.click()}
+                          className="px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-black"
+                        >
+                          Chọn ảnh từ máy / Mở Camera thiết bị
+                        </button>
+                      </div>
+                    ) : (
+                      <video ref={burstVideoRef} playsInline muted className="w-full h-full object-cover" />
+                    )}
+                    {burstBlink && <div className="absolute inset-0 bg-white/65 pointer-events-none" />}
+
+                    <div className="absolute top-3 left-3 right-3 flex items-center justify-between">
+                      <button
+                        type="button"
+                        onClick={() => setIsBurstCameraOpen(false)}
+                        className="w-10 h-10 rounded-full bg-slate-900/80 text-white flex items-center justify-center"
+                      >
+                        <X size={20} />
+                      </button>
+                      <div className="px-3 py-1 rounded-full bg-slate-900/80 border border-emerald-500/50 text-xs font-black text-white">
+                        CHỤP NHANH {activePalletStt}{proofPhotosBase64.length > 0 ? ` • ${proofPhotosBase64.length} ảnh` : ''}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => proofPhotoInputRef.current?.click()}
+                        className="px-2.5 py-1.5 rounded-full bg-slate-900/80 text-[10px] font-bold text-slate-200 border border-slate-700"
+                      >
+                        Thư viện
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-950/90 p-4 space-y-3">
+                    {proofPhotosBase64.length > 0 && (
+                      <div className="flex items-center gap-2 overflow-x-auto scrollbar-none">
+                        {proofPhotosBase64.map((src, idx) => (
+                          <div key={idx} className="relative shrink-0">
+                            <img src={src} alt="" className="w-12 h-12 rounded-lg object-cover border border-emerald-500" />
+                            <button
+                              type="button"
+                              onClick={() => setProofPhotosBase64(prev => prev.filter((_, i) => i !== idx))}
+                              className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-600 text-white flex items-center justify-center"
+                            >
+                              <X size={10} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between">
+                      <div className="w-20 text-[11px] text-slate-300 font-bold leading-tight">
+                        Bấm liên tiếp nhiều góc
+                      </div>
+                      <button
+                        type="button"
+                        onClick={burstCamError ? () => proofPhotoInputRef.current?.click() : handleWebBurstSnap}
+                        className="w-16 h-16 rounded-full border-4 border-white flex items-center justify-center active:scale-95 transition"
+                      >
+                        <div className="w-12 h-12 rounded-full bg-white" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsBurstCameraOpen(false)}
+                        className="min-w-[80px] h-11 px-3 rounded-xl bg-emerald-600 text-white text-xs font-black"
+                      >
+                        Xong ({proofPhotosBase64.length})
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {currentBoxes.length > 0 && (
                 <button

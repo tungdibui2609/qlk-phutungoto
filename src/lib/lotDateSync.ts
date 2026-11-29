@@ -330,33 +330,49 @@ export async function syncDatesFromBoxesToLot(targetLotId: string, boxes: any[])
             if (!detectedPalletStt && meta.pallet_stt) {
                 detectedPalletStt = String(meta.pallet_stt).trim().toUpperCase()
             }
-            let fileId = meta.drive_file_id || null
-            let link = meta.drive_view_url || meta.stamp_image_url || null
 
-            // Nếu link là đường dẫn local trên điện thoại (file://...) thì bỏ qua và đánh dấu để tìm ảnh fallback trên Storage
-            if (link && String(link).startsWith('file://')) {
-                hasLocalOnlyStampPhoto = true
-                link = null
-            }
+            const pushRemoteImage = (rawLink: string | null | undefined, explicitFileId?: string | null) => {
+                if (!rawLink) return
+                const linkStr = String(rawLink).trim()
+                if (!linkStr) return
+                if (linkStr.startsWith('file://')) {
+                    hasLocalOnlyStampPhoto = true
+                    return
+                }
+                if (!/^https?:\/\//i.test(linkStr)) return
 
-            // Nếu có link http/https hợp lệ nhưng chưa có drive_file_id (VD: ảnh fallback trên Supabase Storage hoặc link Drive)
-            if (!fileId && link && /^https?:\/\//i.test(String(link))) {
-                const driveMatch = String(link).match(/\/d\/([a-zA-Z0-9_-]+)/) || String(link).match(/[?&]id=([a-zA-Z0-9_-]+)/)
-                if (driveMatch && driveMatch[1]) {
-                    fileId = driveMatch[1]
-                } else {
-                    const tail = String(link).split('/').pop()?.replace(/[^a-zA-Z0-9._-]/g, '') || `img_${newStampImages.length + 1}`
-                    fileId = `storage_${tail}`
+                let fileId = explicitFileId || null
+                if (!fileId) {
+                    const driveMatch = linkStr.match(/\/d\/([a-zA-Z0-9_-]+)/) || linkStr.match(/[?&]id=([a-zA-Z0-9_-]+)/)
+                    if (driveMatch && driveMatch[1]) {
+                        fileId = driveMatch[1]
+                    } else {
+                        const tail = linkStr.split('/').pop()?.replace(/[^a-zA-Z0-9._-]/g, '') || `img_${newStampImages.length + 1}`
+                        fileId = `storage_${tail}`
+                    }
+                }
+
+                if (fileId && !seenFileIds.has(fileId)) {
+                    seenFileIds.add(fileId)
+                    newStampImages.push({
+                        name: `ConDau_STT_${meta.pallet_stt || 'Pallet'}.jpg`,
+                        link: linkStr,
+                        fileId: fileId,
+                        uploadedAt: new Date().toISOString()
+                    })
                 }
             }
 
-            if (fileId && link && !seenFileIds.has(fileId)) {
-                seenFileIds.add(fileId)
-                newStampImages.push({
-                    name: `ConDau_STT_${meta.pallet_stt || 'Pallet'}.jpg`,
-                    link: link,
-                    fileId: fileId,
-                    uploadedAt: new Date().toISOString()
+            // 1. Ảnh chính (drive_view_url / stamp_image_url)
+            const primaryLink = meta.drive_view_url || meta.stamp_image_url || null
+            pushRemoteImage(primaryLink, meta.drive_file_id || null)
+
+            // 2. Toàn bộ mảng nhiều ảnh chụp liên tiếp (proof_images)
+            if (Array.isArray(meta.proof_images)) {
+                meta.proof_images.forEach((pUrl: any) => {
+                    if (typeof pUrl === 'string') {
+                        pushRemoteImage(pUrl, null)
+                    }
                 })
             }
         })
