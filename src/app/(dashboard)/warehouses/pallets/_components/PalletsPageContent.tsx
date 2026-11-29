@@ -144,6 +144,16 @@ export default function PalletsPageContent() {
     // Auto-linking progress
     const [isAutoLinking, setIsAutoLinking] = useState(false)
 
+    // Quick Approve (1 chạm) & Bulk Approve (duyệt nhiều hàng loạt)
+    const [selectedUnlinkedStts, setSelectedUnlinkedStts] = useState<Set<string>>(new Set())
+    const [quickApprovingStt, setQuickApprovingStt] = useState<string | null>(null)
+    const [bulkApproveProgress, setBulkApproveProgress] = useState<{
+        current: number
+        total: number
+        currentStt: string
+    } | null>(null)
+    const [isBulkDeleting, setIsBulkDeleting] = useState(false)
+
     // Edit Box Modal
     const [editingBox, setEditingBox] = useState<BoxLabelItem | null>(null)
     const [editWeight, setEditWeight] = useState('')
@@ -1446,6 +1456,519 @@ export default function PalletsPageContent() {
     }
 
     // ─────────────────────────────────────────────────────────────
+    // ACTIONS: QUICK APPROVE (1 CHẠM) & BULK APPROVE (DUYỆT NHIỀU)
+    // ─────────────────────────────────────────────────────────────
+    // Tự động dọn các STT đã chọn không còn trong danh sách chờ kết nối
+    useEffect(() => {
+        setSelectedUnlinkedStts(prev => {
+            if (prev.size === 0) return prev
+            const validStts = new Set(unlinkedGroups.filter(g => !g.isConflict && !g.matchedLot).map(g => g.pallet_stt))
+            const next = new Set<string>()
+            prev.forEach(stt => {
+                if (validStts.has(stt)) next.add(stt)
+            })
+            return next.size === prev.size ? prev : next
+        })
+    }, [unlinkedGroups])
+
+    // Bản đồ xem trước sản phẩm tự nhận diện cho từng Pallet chưa kết nối
+    const unlinkedProductPreviewMap = useMemo(() => {
+        const map: Record<string, {
+            isAutoMatched: boolean
+            productSummary: string
+            lineCount: number
+            matchScore: number
+            matchReason: string
+        }> = {}
+
+        if (warehouseProducts.length === 0) return map
+
+        for (const group of unlinkedGroups) {
+            const primaryMatch = findBestMatchingProduct(group.boxes, warehouseProducts, dynamicStampMap)
+            const detectedLines = detectPalletProductLines(group.boxes, warehouseProducts, dynamicStampMap, allProductUnits, allUnits)
+            const isAutoMatched = primaryMatch.matchScore > 15 && detectedLines.length > 0 && detectedLines.every(l => !!l.product_id)
+
+            let productSummary = ''
+            if (detectedLines.length === 1 && detectedLines[0].product) {
+                productSummary = detectedLines[0].product.name
+            } else if (detectedLines.length > 1) {
+                const firstName = detectedLines[0].product?.name || 'Nhiều SP'
+                productSummary = `${firstName} (+${detectedLines.length - 1} SP)`
+            }
+
+            map[group.pallet_stt] = {
+                isAutoMatched,
+                productSummary,
+                lineCount: detectedLines.length,
+                matchScore: primaryMatch.matchScore,
+                matchReason: primaryMatch.matchReason,
+            }
+        }
+        return map
+    }, [unlinkedGroups, warehouseProducts, dynamicStampMap, allProductUnits, allUnits])
+
+    const prepareGroupAutoApprovalData = useCallback((group: UnlinkedPalletGroup) => {
+        const refreshedBoxes = group.boxes.map(b => {
+            if (b.metadata?.stamp_line1 || b.metadata?.stamp_line2 || b.metadata?.scan_type === 'stamp' || b.code?.startsWith('STAMP-')) {
+                return {
+                    ...b,
+                    metadata: applyStampDecodeToMeta(b.metadata || {})
+                }
+            }
+            return b
+        })
+        const refreshedGroup = { ...group, boxes: refreshedBoxes }
+        const detectedLines = detectPalletProductLines(refreshedBoxes, warehouseProducts, dynamicStampMap, allProductUnits, allUnits)
+        const primaryMatch = findBestMatchingProduct(refreshedBoxes, warehouseProducts, dynamicStampMap)
+        const isAutoMatched = primaryMatch.matchScore > 15 && detectedLines.length > 0 && detectedLines.every(l => !!l.product_id)
+
+        const lotTag = group.pallet_tag || refreshedBoxes.map(b => b.metadata?.pallet_tag || b.metadata?.tag).find(Boolean) || ''
+        const totalQty = detectedLines.reduce((acc, l) => acc + (Number(l.quantity) || 0), 0) || refreshedBoxes.length
+        const totalWeight = detectedLines.reduce((acc, l) => acc + (Number(l.weight) || 0), 0) || group.total_weight
+
+        const todayStr = new Date().toISOString().slice(0, 10)
+        const isStamp = refreshedBoxes.some(b =>
+            b.metadata?.scan_type === 'stamp' || !!b.metadata?.stamp_line1 || !!b.metadata?.stamp_line2 || b.code?.startsWith('STAMP-')
+        )
+
+        const packDates = Array.from(new Set(refreshedBoxes.map(b => extractPackagingDate(b)).filter(Boolean) as string[])).sort()
+        const rawDates = isStamp
+            ? Array.from(new Set(refreshedBoxes.map(b => extractRawMaterialDate(b)).filter(Boolean) as string[])).sort()
+            : []
+        const prodDates = !isStamp
+            ? Array.from(new Set(refreshedBoxes.map(b => extractProductionDate(b)).filter(Boolean) as string[])).sort()
+            : []
+
+        const effectiveMetas = refreshedBoxes.map(b => {
+            const m = b.metadata || {}
+            const stampBox = m.scan_type === 'stamp' || !!m.stamp_line2 || b.code?.startsWith('STAMP-')
+            return stampBox && m.stamp_line2 ? applyStampDecodeToMeta(m) : m
+        })
+        const places = Array.from(new Set(effectiveMetas.map(m => m.shift_group).filter(Boolean)))
+        const rawRegions = Array.from(new Set(effectiveMetas.map(m => m.region).filter(Boolean)))
+        const validProvinces = rawRegions.filter(r => !r.startsWith('Tỉnh mã ') && !r.startsWith('Mã '))
+        const regions = validProvinces.length > 0 ? validProvinces : rawRegions
+        const productionPlace = places.join(', ')
+        const materialZone = regions.join(', ')
+        const notes = group.pallet_notes || refreshedBoxes.map(b => b.metadata?.pallet_notes || b.metadata?.notes).find(Boolean) || ''
+
+        return {
+            refreshedGroup,
+            detectedLines,
+            isAutoMatched,
+            lotTag,
+            totalQty,
+            totalWeight,
+            inboundDate: todayStr,
+            packDates,
+            rawDates,
+            prodDates,
+            productionPlace,
+            materialZone,
+            notes,
+        }
+    }, [warehouseProducts, dynamicStampMap, allProductUnits, allUnits])
+
+    const createLotForUnlinkedGroupAuto = useCallback(async (
+        group: UnlinkedPalletGroup,
+        defaultBranchNameCache?: string | null
+    ): Promise<{ ok: boolean; lotCode?: string; reason?: string }> => {
+        if (!currentSystem?.code) {
+            return { ok: false, reason: 'Chưa xác định phân hệ kho hiện tại' }
+        }
+
+        const prepared = prepareGroupAutoApprovalData(group)
+        if (!prepared.isAutoMatched) {
+            return { ok: false, reason: 'Chưa tự khớp chắc chắn sản phẩm' }
+        }
+
+        const {
+            refreshedGroup,
+            detectedLines,
+            lotTag,
+            totalQty,
+            totalWeight,
+            inboundDate,
+            packDates,
+            rawDates,
+            prodDates,
+            productionPlace,
+            materialZone,
+            notes,
+        } = prepared
+
+        const dailySeqVal = encodeSTT(refreshedGroup.pallet_stt)
+
+        // Kiểm tra xem STT này đã có LOT active nào chiếm giữ chưa
+        if (dailySeqVal !== null) {
+            const { data: existLots } = await (supabase.from('lots') as any)
+                .select('id, code')
+                .eq('system_code', currentSystem.code)
+                .eq('daily_seq', dailySeqVal)
+                .neq('status', 'hidden')
+                .neq('status', 'exported')
+                .limit(1)
+
+            if (existLots && existLots.length > 0) {
+                return { ok: false, reason: `Trùng STT với LOT ${existLots[0].code}` }
+            }
+        }
+
+        // Sinh mã LOT duy nhất
+        let finalLotCode = ''
+        try {
+            if (currentSystem?.name) {
+                finalLotCode = await generateUniqueLotCode(supabase, currentSystem.name)
+            }
+        } catch (e) {
+            console.error('Lỗi sinh mã LOT tự động:', e)
+        }
+        if (!finalLotCode) {
+            finalLotCode = `DL-LOT-${refreshedGroup.pallet_stt}-${Date.now().toString().slice(-4)}`
+        }
+
+        const primaryLine = detectedLines.find(l => l.product_id) || detectedLines[0]
+        const primaryProductId = primaryLine.product_id
+        const cleanInbound = cleanDateForDB(inboundDate)
+        const cleanRawDates = rawDates.map(d => cleanDateForDB(d)).filter(Boolean) as string[]
+        const cleanPackagingDates = packDates.map(d => cleanDateForDB(d)).filter(Boolean) as string[]
+        const cleanPeelingDates = prodDates.map(d => cleanDateForDB(d)).filter(Boolean) as string[]
+
+        const cleanPack = cleanPackagingDates.length > 0 ? cleanPackagingDates[cleanPackagingDates.length - 1] : null
+        const cleanRaw = cleanRawDates.length > 0 ? cleanRawDates[0] : null
+        const cleanPeeling = cleanPeelingDates.length > 0 ? cleanPeelingDates[0] : null
+
+        const defaultBranchName = defaultBranchNameCache !== undefined
+            ? defaultBranchNameCache
+            : await fetchDefaultBranchName(supabase, currentSystem.company_id || profile?.company_id)
+
+        // 1. Insert bảng lots
+        const lotPayload: any = {
+            code: finalLotCode,
+            system_code: currentSystem.code,
+            warehouse_name: defaultBranchName || null,
+            company_id: profile?.company_id || null,
+            product_id: primaryProductId,
+            daily_seq: dailySeqVal,
+            quantity: totalQty,
+            status: 'active',
+            inbound_date: cleanInbound || null,
+            packaging_date: cleanPack || null,
+            raw_material_date: cleanRaw || null,
+            peeling_date: cleanPeeling || null,
+            notes: notes.trim() || null,
+            metadata: {
+                created_from_pallet_stt: refreshedGroup.pallet_stt,
+                pallet_tag: lotTag.trim() || null,
+                tag: lotTag.trim() || null,
+                unit: primaryLine.unit || 'Thùng',
+                total_weight_kg: totalWeight,
+                box_count: refreshedGroup.boxes.length,
+                product_lines: detectedLines.map(l => ({
+                    product_id: l.product_id,
+                    sku: l.product?.sku || warehouseProducts.find(p => p.id === l.product_id)?.sku,
+                    name: l.product?.name || warehouseProducts.find(p => p.id === l.product_id)?.name,
+                    quantity: Number(l.quantity) || 0,
+                    weight: Number(l.weight) || 0,
+                    unit: l.unit
+                })),
+                production_place: productionPlace.trim() || null,
+                production_places: productionPlace.trim() ? [productionPlace.trim()] : [],
+                material_zone: materialZone.trim() || null,
+                material_zones: materialZone.trim() ? [materialZone.trim()] : [],
+                raw_material_date: cleanRaw || null,
+                raw_material_dates: cleanRawDates,
+                manual_raw_material_dates: cleanRawDates,
+                packaging_date: cleanPack || null,
+                packaging_dates: cleanPackagingDates,
+                manual_packaging_dates: cleanPackagingDates,
+                peeling_dates: cleanPeelingDates,
+                manual_peeling_dates: cleanPeelingDates
+            }
+        }
+
+        const { data: newLot, error: lotErr } = await (supabase.from('lots') as any)
+            .insert(lotPayload)
+            .select('id, code')
+
+        if (lotErr) {
+            return { ok: false, reason: lotErr.message || lotErr.details || 'Lỗi thêm bản ghi LOT' }
+        }
+
+        const lotRecord = Array.isArray(newLot) ? newLot[0] : newLot
+        let newLotId = lotRecord?.id
+        if (!newLotId) {
+            const { data: fallbackLot } = await (supabase.from('lots') as any)
+                .select('id, code')
+                .eq('code', finalLotCode)
+                .eq('system_code', currentSystem.code)
+                .maybeSingle()
+            newLotId = fallbackLot?.id
+        }
+        if (!newLotId) {
+            return { ok: false, reason: 'Không lấy được ID của LOT vừa tạo' }
+        }
+
+        // 2. Insert lot_items
+        const itemPayloads = detectedLines.map(line => {
+            const itemPayload: any = {
+                lot_id: newLotId,
+                product_id: line.product_id,
+                quantity: Number(line.quantity) || 0,
+                initial_quantity: Number(line.quantity) || 0,
+                unit: line.unit || 'Thùng'
+            }
+            if (profile?.company_id) {
+                itemPayload.company_id = profile.company_id
+            }
+            return itemPayload
+        })
+
+        const { data: insertedItems } = await (supabase.from('lot_items') as any)
+            .insert(itemPayloads)
+            .select('id, product_id')
+
+        // 3. Insert lot_tags (KHÔNG truyền company_id vì bảng lot_tags không có cột này)
+        if (lotTag && lotTag.trim()) {
+            const cleanTag = lotTag.trim().toUpperCase()
+            try {
+                let itemsToTag = (insertedItems && insertedItems.length > 0) ? insertedItems : []
+                if (itemsToTag.length === 0) {
+                    const { data: refetchedItems } = await supabase
+                        .from('lot_items')
+                        .select('id, product_id')
+                        .eq('lot_id', newLotId)
+                    itemsToTag = refetchedItems || []
+                }
+                const tagInserts: any[] = itemsToTag.length > 0
+                    ? itemsToTag.map((it: any) => ({
+                        lot_id: newLotId,
+                        lot_item_id: it.id,
+                        tag: cleanTag,
+                        added_at: new Date().toISOString()
+                    }))
+                    : [{
+                        lot_id: newLotId,
+                        lot_item_id: null,
+                        tag: cleanTag,
+                        added_at: new Date().toISOString()
+                    }]
+
+                await (supabase.from('lot_tags') as any).insert(tagInserts)
+            } catch (tErr) {
+                console.warn('Cảnh báo ghi lot_tags khi duyệt nhanh:', tErr)
+            }
+        }
+
+        // 4. Heal metadata vùng nguyên liệu và gắn box_labels vào LOT mới
+        if (materialZone && materialZone.trim()) {
+            const zone = materialZone.trim()
+            refreshedGroup.boxes.forEach(b => {
+                if (!b.metadata) b.metadata = {}
+                b.metadata.region = zone
+                b.metadata.province = zone
+                b.metadata.material_zone = zone
+                b.metadata.material_zones = [zone]
+            })
+        }
+        await healStampBoxesInDB(refreshedGroup.boxes)
+
+        const assignedBoxIds = new Set<string>()
+        for (const line of detectedLines) {
+            if (line.box_ids && line.box_ids.length > 0) {
+                const lineProdId = line.product_id || primaryProductId
+                if (lineProdId) {
+                    line.box_ids.forEach(id => assignedBoxIds.add(id))
+                    const { error: lineBoxErr } = await (supabase.from('box_labels') as any)
+                        .update({
+                            lot_id: newLotId,
+                            product_id: lineProdId,
+                            status: 'linked'
+                        })
+                        .in('id', line.box_ids)
+
+                    if (lineBoxErr) {
+                        return { ok: false, reason: lineBoxErr.message || 'Lỗi liên kết box_labels' }
+                    }
+                }
+            }
+        }
+
+        const unassignedBoxIds = refreshedGroup.boxes.map(b => b.id).filter(id => !assignedBoxIds.has(id))
+        if (unassignedBoxIds.length > 0) {
+            const { error: boxErr } = await (supabase.from('box_labels') as any)
+                .update({
+                    lot_id: newLotId,
+                    product_id: primaryProductId,
+                    status: 'linked'
+                })
+                .in('id', unassignedBoxIds)
+
+            if (boxErr) {
+                return { ok: false, reason: boxErr.message || 'Lỗi liên kết box_labels' }
+            }
+        }
+
+        // 5. Đồng bộ ngày tháng & toàn bộ ảnh đối soát (proof_images) vào LOT
+        try {
+            await syncDatesFromBoxesToLot(newLotId, refreshedGroup.boxes)
+        } catch (syncErr: any) {
+            console.warn('Cảnh báo đồng bộ ngày/ảnh vào LOT:', syncErr?.message || syncErr)
+        }
+
+        return { ok: true, lotCode: finalLotCode }
+    }, [currentSystem, profile?.company_id, prepareGroupAutoApprovalData, warehouseProducts])
+
+    // Duyệt nhanh 1 chạm cho 1 Pallet
+    const handleQuickApproveGroup = async (group: UnlinkedPalletGroup) => {
+        if (quickApprovingStt || bulkApproveProgress) return
+
+        const preview = unlinkedProductPreviewMap[group.pallet_stt]
+        if (!preview?.isAutoMatched) {
+            showToast(`Pallet ${group.pallet_stt} chưa tự khớp chắc chắn sản phẩm — mở bảng duyệt để bạn chọn tay.`, 'warning')
+            await handleOpenApproveModal(group)
+            return
+        }
+
+        setQuickApprovingStt(group.pallet_stt)
+        try {
+            const res = await createLotForUnlinkedGroupAuto(group)
+            if (res.ok) {
+                showToast(`⚡ Đã duyệt nhanh LOT "${res.lotCode}" (STT ${group.pallet_stt} · ${group.boxes.length} thùng)!`, 'success')
+                setSelectedUnlinkedStts(prev => {
+                    if (!prev.has(group.pallet_stt)) return prev
+                    const next = new Set(prev)
+                    next.delete(group.pallet_stt)
+                    return next
+                })
+                await fetchData()
+            } else {
+                showToast(`Không thể duyệt nhanh STT ${group.pallet_stt}: ${res.reason}. Đang mở bảng duyệt tay...`, 'warning')
+                await handleOpenApproveModal(group)
+            }
+        } catch (err: any) {
+            showToast('Lỗi duyệt nhanh: ' + (err?.message || 'Không rõ'), 'error')
+        } finally {
+            setQuickApprovingStt(null)
+        }
+    }
+
+    // Duyệt hàng loạt nhiều Pallet (các Pallet đã tích chọn hoặc toàn bộ chờ duyệt)
+    const handleBulkApproveGroups = async (groupsToApprove: UnlinkedPalletGroup[]) => {
+        if (bulkApproveProgress || quickApprovingStt) return
+
+        const eligible = groupsToApprove.filter(g => !g.isConflict && !g.matchedLot)
+        if (eligible.length === 0) {
+            showToast('Không có Pallet nào ở trạng thái "Chờ duyệt LOT" để duyệt.', 'warning')
+            return
+        }
+
+        const autoReady = eligible.filter(g => unlinkedProductPreviewMap[g.pallet_stt]?.isAutoMatched)
+        const unmatched = eligible.filter(g => !unlinkedProductPreviewMap[g.pallet_stt]?.isAutoMatched)
+
+        if (autoReady.length === 0) {
+            showToast(`Cả ${eligible.length} Pallet đều chưa tự khớp sản phẩm, vui lòng bấm "Sửa" để chọn sản phẩm thủ công.`, 'warning')
+            return
+        }
+
+        const confirmLines = [
+            `DUYỆT NHANH HÀNG LOẠT: Tạo tự động ${autoReady.length} LOT mới từ ${autoReady.length} Pallet đã khớp sản phẩm?`,
+            `Danh sách STT: ${autoReady.slice(0, 10).map(g => g.pallet_stt).join(', ')}${autoReady.length > 10 ? ` ... (+${autoReady.length - 10})` : ''}`
+        ]
+        if (unmatched.length > 0) {
+            confirmLines.push(`\n⚠️ ${unmatched.length} Pallet chưa khớp chắc chắn sản phẩm sẽ tự động bỏ qua để bạn duyệt tay: ${unmatched.map(g => g.pallet_stt).join(', ')}`)
+        }
+        if (!window.confirm(confirmLines.join('\n'))) return
+
+        const defaultBranchName = await fetchDefaultBranchName(supabase, currentSystem?.company_id || profile?.company_id)
+
+        let successCount = 0
+        const skippedList: string[] = unmatched.map(g => `${g.pallet_stt} (chưa khớp SP)`)
+        const succeededStts = new Set<string>()
+
+        try {
+            for (let i = 0; i < autoReady.length; i++) {
+                const g = autoReady[i]
+                setBulkApproveProgress({
+                    current: i + 1,
+                    total: autoReady.length,
+                    currentStt: g.pallet_stt,
+                })
+                const res = await createLotForUnlinkedGroupAuto(g, defaultBranchName)
+                if (res.ok) {
+                    successCount++
+                    succeededStts.add(g.pallet_stt)
+                } else {
+                    skippedList.push(`${g.pallet_stt} (${res.reason || 'Lỗi'})`)
+                }
+            }
+
+            setSelectedUnlinkedStts(prev => {
+                const next = new Set(prev)
+                succeededStts.forEach(stt => next.delete(stt))
+                return next
+            })
+
+            if (skippedList.length === 0) {
+                showToast(`🎉 Đã duyệt tạo thành công ${successCount}/${autoReady.length} LOT!`, 'success')
+            } else {
+                showToast(
+                    `✅ Đã duyệt ${successCount} LOT. Bỏ qua ${skippedList.length}: ${skippedList.slice(0, 3).join('; ')}${skippedList.length > 3 ? '...' : ''}`,
+                    successCount > 0 ? 'warning' : 'error'
+                )
+            }
+            await fetchData()
+        } catch (err: any) {
+            showToast('Lỗi trong quá trình duyệt hàng loạt: ' + (err?.message || 'Không rõ'), 'error')
+            await fetchData()
+        } finally {
+            setBulkApproveProgress(null)
+        }
+    }
+
+    // Xóa nhiều Pallet đã chọn
+    const handleBulkDeleteGroups = async (groupsToDelete: UnlinkedPalletGroup[]) => {
+        if (groupsToDelete.length === 0 || isBulkDeleting || bulkApproveProgress) return
+        const totalBoxes = groupsToDelete.reduce((sum, g) => sum + g.boxes.length, 0)
+        const confirmed = window.confirm(
+            `XÓA HÀNG LOẠT: Bạn có chắc chắn muốn XÓA ${groupsToDelete.length} Pallet (${totalBoxes} thùng chưa kết nối)?\n` +
+            `STT: ${groupsToDelete.map(g => g.pallet_stt).join(', ')}\n\nThao tác này không thể hoàn tác.`
+        )
+        if (!confirmed) return
+
+        setIsBulkDeleting(true)
+        try {
+            const sttSet = new Set(groupsToDelete.map(g => g.pallet_stt))
+            setUnlinkedGroups(prev => prev.filter(g => !sttSet.has(g.pallet_stt)))
+            setSelectedUnlinkedStts(prev => {
+                const next = new Set(prev)
+                sttSet.forEach(s => next.delete(s))
+                return next
+            })
+
+            for (const g of groupsToDelete) {
+                const boxIds = g.boxes.map(b => b.id)
+                if (boxIds.length > 0) {
+                    await supabase.from('box_labels').delete().in('id', boxIds)
+                }
+                await (supabase.from('box_labels') as any)
+                    .delete()
+                    .is('lot_id', null)
+                    .eq('system_code', currentSystem?.code || 'KHO_DONG_LANH')
+                    .eq('metadata->>pallet_stt', g.pallet_stt.trim())
+            }
+
+            showToast(`🗑️ Đã xóa thành công ${groupsToDelete.length} Pallet (${totalBoxes} thùng).`, 'success')
+            await fetchData()
+        } catch (err: any) {
+            showToast('Lỗi khi xóa hàng loạt: ' + (err?.message || 'Không rõ'), 'error')
+            await fetchData()
+        } finally {
+            setIsBulkDeleting(false)
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────
     // ACTIONS: EDIT ALL INFO OF LINKED LOT (Sửa toàn bộ thông tin LOT đã liên kết)
     // ─────────────────────────────────────────────────────────────
     const handleOpenEditLinkedLot = (pallet: PalletLot) => {
@@ -2269,9 +2792,18 @@ export default function PalletsPageContent() {
                     setSearchQuery={setSearchQuery}
                     unlinkedViewMode={unlinkedViewMode}
                     setUnlinkedViewMode={setUnlinkedViewMode}
+                    selectedUnlinkedStts={selectedUnlinkedStts}
+                    setSelectedUnlinkedStts={setSelectedUnlinkedStts}
+                    quickApprovingStt={quickApprovingStt}
+                    bulkApproveProgress={bulkApproveProgress}
+                    isBulkDeleting={isBulkDeleting}
+                    unlinkedProductPreviewMap={unlinkedProductPreviewMap}
                     handleAutoLinkAll={handleAutoLinkAll}
                     handleUpdateConflictLot={handleUpdateConflictLot}
                     handleOpenApproveModal={handleOpenApproveModal}
+                    handleQuickApproveGroup={handleQuickApproveGroup}
+                    handleBulkApproveGroups={handleBulkApproveGroups}
+                    handleBulkDeleteGroups={handleBulkDeleteGroups}
                     handleLinkGroupToLot={handleLinkGroupToLot}
                     handleDeleteUnlinkedGroup={handleDeleteUnlinkedGroup}
                     onPreviewGroup={(group) => {

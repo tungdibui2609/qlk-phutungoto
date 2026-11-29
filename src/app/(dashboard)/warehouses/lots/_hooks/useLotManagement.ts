@@ -1748,6 +1748,13 @@ export function useLotManagement() {
 
         // 1. Gỡ liên kết tem thùng (box_labels)
         try {
+            // Xóa hẳn thùng quét Pallet / Đóng Dấu (có metadata.pallet_stt) để không sống lại thành 'Chờ duyệt LOT'
+            await (supabase.from('box_labels') as any)
+                .delete()
+                .in('lot_id', ids)
+                .not('metadata->pallet_stt', 'is', null)
+
+            // Các tem in truyền thống không gắn pallet_stt vẫn gỡ liên kết bình thường
             await (supabase.from('box_labels') as any)
                 .update({ lot_id: null, status: 'printed' })
                 .in('lot_id', ids)
