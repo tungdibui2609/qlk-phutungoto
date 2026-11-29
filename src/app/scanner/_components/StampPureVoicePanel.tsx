@@ -15,7 +15,13 @@ import {
 } from 'lucide-react'
 import type { BoxItem } from './types'
 import { decodeStampBox } from '@/lib/stampDecoder'
-import { suggestLine1Fixes, suggestLine2Fixes, diagnoseLine2Errors } from '@/lib/stampSmartSuggest'
+import {
+  suggestLine1Fixes,
+  suggestLine2Fixes,
+  diagnoseLine2Errors,
+  searchStampCodesByAlias,
+  type StampAliasEntry,
+} from '@/lib/stampSmartSuggest'
 import { getNextSTT } from '@/lib/numberUtils'
 import { supabase } from '@/lib/supabaseClient'
 import { scannerAlert } from './ScannerDialog'
@@ -101,6 +107,48 @@ export function StampPureVoicePanel({
     extraId: null,
   })
   const [activeSuggestInputKey, setActiveSuggestInputKey] = useState<string | null>(null)
+  const [stampProductAliases, setStampProductAliases] = useState<StampAliasEntry[]>([])
+
+  useEffect(() => {
+    let mounted = true
+    const CACHE_KEY = 'stamp_product_aliases_cache_v1'
+    try {
+      const cached = localStorage.getItem(CACHE_KEY)
+      if (cached) {
+        const parsed = JSON.parse(cached)
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setStampProductAliases(parsed)
+        }
+      }
+    } catch {}
+
+    ;(async () => {
+      try {
+        const { data, error } = await (supabase as any).rpc('get_stamp_product_aliases', {
+          p_system_code: 'KHO_DONG_LANH',
+        })
+        if (!error && Array.isArray(data) && mounted && data.length > 0) {
+          const mapped: StampAliasEntry[] = data.map((row: any) => ({
+            code: String(row.code || '').trim(),
+            rule_name: String(row.rule_name || '').trim(),
+            product_sku: String(row.product_sku || '').trim(),
+            aliases: String(row.aliases || '').trim(),
+            internal_code: String(row.internal_code || '').trim(),
+            internal_name: String(row.internal_name || '').trim(),
+            product_name: String(row.product_name || '').trim(),
+          }))
+          setStampProductAliases(mapped)
+          try {
+            localStorage.setItem(CACHE_KEY, JSON.stringify(mapped))
+          } catch {}
+        }
+      } catch {}
+    })()
+
+    return () => {
+      mounted = false
+    }
+  }, [])
   const [proofPhotosBase64, setProofPhotosBase64] = useState<string[]>([])
   const [isBurstCameraOpen, setIsBurstCameraOpen] = useState(false)
   const [burstBlink, setBurstBlink] = useState(false)
@@ -436,12 +484,92 @@ export function StampPureVoicePanel({
   const willComplete = autoCompleteOnFull && currentBoxes.length + countNum >= effectiveTarget
   const nextSttPreview = activePalletStt ? getNextSTT(activePalletStt) : ''
 
+  const aliasByCode12 = new Map<string, StampAliasEntry>()
+  for (const a of stampProductAliases) {
+    const d12 = (a.code || '').replace(/[^0-9]/g, '').slice(0, 12)
+    if (d12.length === 12) aliasByCode12.set(d12, a)
+  }
+
   const renderRecentLine1Dropdown = (inputKey: string, currentRaw: string, onPick: (val: string) => void) => {
-    if (activeSuggestInputKey !== inputKey && activeVoiceField !== inputKey) return null
+    const trimmedRaw = (currentRaw || '').trim()
+    const hasLetters = /[a-zA-ZÀ-ỹ]/.test(trimmedRaw)
+    if (activeSuggestInputKey !== inputKey && activeVoiceField !== inputKey && !hasLetters) return null
+
+    // CHẾ ĐỘ 1: Gõ tên viết tắt / tên SP (VD: "đô b", "dona c"...) -> Bắc cầu ra mã Dòng 1
+    if (hasLetters) {
+      const aliasMatches = searchStampCodesByAlias(trimmedRaw, stampProductAliases, stampDictMap, l1Corpus)
+      return (
+        <div
+          className={`mt-1.5 p-2 rounded-xl border space-y-1.5 ${
+            !isDark ? 'bg-emerald-50 border-emerald-300' : 'bg-[#0b1526] border-emerald-500/50'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className={`text-[10px] font-extrabold ${!isDark ? 'text-emerald-800' : 'text-emerald-300'}`}>
+              🔍 Gợi ý theo tên viết tắt / SP ({aliasMatches.length} — chạm để điền mã):
+            </span>
+            <button
+              type="button"
+              onClick={() => setActiveSuggestInputKey(null)}
+              className="text-[10px] font-bold text-slate-400 hover:text-slate-200 px-1"
+            >
+              Ẩn ✕
+            </button>
+          </div>
+          {aliasMatches.length === 0 ? (
+            <div className="text-[11px] text-slate-400 py-2 text-center">
+              Không tìm thấy mã sản phẩm khớp với &ldquo;{trimmedRaw}&rdquo;
+            </div>
+          ) : (
+            <div className="max-h-60 overflow-y-auto scrollbar-none space-y-1.5">
+              {aliasMatches.map(m => (
+                <button
+                  key={m.line1}
+                  type="button"
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => {
+                    onPick(m.line1)
+                    setActiveSuggestInputKey(null)
+                  }}
+                  className={`w-full text-left px-2.5 py-2 rounded-lg border transition ${
+                    !isDark
+                      ? 'bg-white border-emerald-200 hover:border-emerald-500'
+                      : 'bg-slate-800/90 border-slate-700 hover:border-emerald-400'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className={`font-mono text-xs font-black ${!isDark ? 'text-amber-800' : 'text-amber-300'}`}>
+                      {m.line1}
+                    </span>
+                    {m.aliases && (
+                      <span
+                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                          !isDark ? 'bg-emerald-100 text-emerald-800' : 'bg-emerald-500/20 text-emerald-300'
+                        }`}
+                      >
+                        🏷️ {m.aliases}
+                      </span>
+                    )}
+                  </div>
+                  {m.productTitle && (
+                    <div className={`text-[11px] font-medium leading-snug mt-0.5 whitespace-normal ${!isDark ? 'text-slate-700' : 'text-slate-200'}`}>
+                      {m.productTitle}
+                    </div>
+                  )}
+                  {m.sku && <div className="text-[9.5px] text-slate-400 mt-0.5">SKU: {m.sku}</div>}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )
+    }
+
+    // CHẾ ĐỘ 2: Đang trống hoặc đang nhập số -> 10 mẫu Dòng 1 gần nhất
     const cleanCur = sanitizeVoiceStampDigitsWeb(currentRaw, true)
     const curDigits = cleanCur.replace(/[^0-9]/g, '')
     const seen = new Set<string>()
-    const items: Array<{ line1: string; productTitle: string; tag?: string }> = []
+    const items: Array<{ line1: string; productTitle: string; aliases?: string; tag?: string }> = []
 
     const pushItem = (rawCode: string, rawTitle?: string, tag?: string) => {
       if (items.length >= 10) return
@@ -451,12 +579,13 @@ export function StampPureVoicePanel({
       if (norm === cleanCur) return
       if (curDigits.length > 0 && curDigits.length < 12 && !digits.includes(curDigits)) return
       seen.add(norm)
-      let title = (rawTitle || '').trim()
+      const matchedAlias = aliasByCode12.get(digits.slice(0, 12))
+      let title = (rawTitle || matchedAlias?.rule_name || matchedAlias?.product_name || '').trim()
       if (!title) {
         const d = decodeStampBox({ metadata: { scan_type: 'stamp', stamp_line1: norm, stamp_line2: '' } }, stampDictMap)
         title = d.productTitle || (d.isSpecial12 ? d.special12Name : '') || ''
       }
-      items.push({ line1: norm, productTitle: title, tag })
+      items.push({ line1: norm, productTitle: title, aliases: matchedAlias?.aliases || undefined, tag })
     }
 
     for (const item of l1Corpus) {
@@ -497,6 +626,7 @@ export function StampPureVoicePanel({
             <button
               key={it.line1}
               type="button"
+              onMouseDown={e => e.preventDefault()}
               onClick={() => {
                 onPick(it.line1)
                 setActiveSuggestInputKey(null)
@@ -507,15 +637,26 @@ export function StampPureVoicePanel({
                   : 'bg-slate-800/90 border-slate-700 hover:border-amber-400'
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className={`font-mono text-xs font-black ${!isDark ? 'text-amber-800' : 'text-amber-300'}`}>
                   {it.line1}
                 </span>
-                {it.tag && (
-                  <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 shrink-0">
-                    {it.tag}
-                  </span>
-                )}
+                <div className="flex items-center gap-1">
+                  {it.aliases && (
+                    <span
+                      className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                        !isDark ? 'bg-emerald-100 text-emerald-800' : 'bg-emerald-500/20 text-emerald-300'
+                      }`}
+                    >
+                      {it.aliases}
+                    </span>
+                  )}
+                  {it.tag && (
+                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 shrink-0">
+                      {it.tag}
+                    </span>
+                  )}
+                </div>
               </div>
               {it.productTitle && (
                 <div className={`text-[11px] font-medium leading-snug mt-0.5 whitespace-normal ${!isDark ? 'text-slate-700' : 'text-slate-200'}`}>
@@ -879,8 +1020,12 @@ export function StampPureVoicePanel({
                       setActiveSuggestInputKey('line1')
                     }}
                     onChange={e => setLine1(e.target.value)}
-                    onBlur={() => setLine1(sanitizeVoiceStampDigitsWeb(line1, true))}
-                    placeholder="Đọc 1 lèo 13 số (tự chèn -)"
+                    onBlur={() => {
+                      if (!/[a-zA-ZÀ-ỹ]/.test(line1)) {
+                        setLine1(sanitizeVoiceStampDigitsWeb(line1, true))
+                      }
+                    }}
+                    placeholder="Nhập mã số hoặc tên viết tắt (VD: đô b)..."
                     className={`w-full h-11 px-3 pr-8 rounded-xl border font-mono text-sm font-black focus:outline-hidden ${
                       !isDark
                         ? 'bg-slate-50 border-slate-300 text-amber-800 focus:border-amber-500'
@@ -1018,11 +1163,13 @@ export function StampPureVoicePanel({
                           onBlur={() =>
                             setExtraLine1Rows(prev =>
                               prev.map(x =>
-                                x.id === row.id ? { ...x, value: sanitizeVoiceStampDigitsWeb(x.value, true) } : x
+                                x.id === row.id && !/[a-zA-ZÀ-ỹ]/.test(x.value)
+                                  ? { ...x, value: sanitizeVoiceStampDigitsWeb(x.value, true) }
+                                  : x
                               )
                             )
                           }
-                          placeholder={`Nhập / nói Dòng 1 #${rIdx + 2}`}
+                          placeholder={`Mã số hoặc tên viết tắt #${rIdx + 2}`}
                           className={`w-full h-11 px-3 pr-8 rounded-xl border font-mono text-sm font-black focus:outline-hidden ${
                             !isDark
                               ? 'bg-slate-50 border-slate-300 text-amber-800 focus:border-amber-500'

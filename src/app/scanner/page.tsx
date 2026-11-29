@@ -123,6 +123,7 @@ import { ScannerDialogHost, scannerAlert, scannerConfirm } from './_components/S
 import { LabelModals } from './_components/LabelModals'
 import { PalletDetailModal } from './_components/PalletDetailModal'
 import { PalletSwitchModal } from './_components/PalletSwitchModal'
+import { PalletScanHistoryModal } from './_components/PalletScanHistoryModal'
 import { getNextSTT } from '@/lib/numberUtils'
 
 type AppTab =
@@ -434,6 +435,7 @@ export default function WebScannerPage() {
 
   // User Profile & System State (Top Header & Settings)
   const [authLoading, setAuthLoading] = useState<boolean>(true)
+  const [isPalletHistoryOpen, setIsPalletHistoryOpen] = useState<boolean>(false)
   const [userProfile, setUserProfile] = useState<{
     id?: string
     companyId?: string | null
@@ -2700,12 +2702,16 @@ export default function WebScannerPage() {
             finished_lot_code: p.lot_code,
             system_code: b.system_code || 'KHO_DONG_LANH',
             status: 'printed',
+            ...(userProfile?.id ? { created_by: userProfile.id } : {}),
+            ...(userProfile?.companyId ? { company_id: userProfile.companyId } : {}),
             metadata: {
               pallet_stt: cleanStt,
               scan_type: bMeta.scan_type || (cleanStt.startsWith('G') || b.code.startsWith('STAMP') ? 'stamp' : 'label'),
               box_index: bMeta.box_index || (idx + 1),
               sku: (bMeta.sku || p.sku || 'SKU').trim(),
               product_name: (bMeta.product_name || p.product_name || 'Hàng đông lạnh').trim(),
+              created_by_name: userProfile?.fullName || userProfile?.email || null,
+              device_platform: 'Web Scanner',
               ...bMeta
             }
           }
@@ -2814,12 +2820,16 @@ export default function WebScannerPage() {
           finished_lot_code: item.lot_code,
           system_code: b.system_code || 'KHO_DONG_LANH',
           status: 'printed',
+          ...(userProfile?.id ? { created_by: userProfile.id } : {}),
+          ...(userProfile?.companyId ? { company_id: userProfile.companyId } : {}),
           metadata: {
             pallet_stt: cleanStt,
             scan_type: bMeta.scan_type || (cleanStt.startsWith('G') || b.code.startsWith('STAMP') ? 'stamp' : 'label'),
             box_index: bMeta.box_index || (idx + 1),
             sku: (bMeta.sku || item.sku || 'SKU').trim(),
             product_name: (bMeta.product_name || item.product_name || 'Hàng đông lạnh').trim(),
+            created_by_name: userProfile?.fullName || userProfile?.email || null,
+            device_platform: 'Web Scanner',
             ...bMeta
           }
         }
@@ -3097,6 +3107,21 @@ export default function WebScannerPage() {
 
             {/* Right: Total Kg & Quick actions */}
             <div className="flex items-center gap-2 shrink-0">
+              {activeTab === 'stamp' && (
+                <button
+                  type="button"
+                  onClick={() => setIsPalletHistoryOpen(true)}
+                  className={`w-8 h-8 rounded-xl border flex items-center justify-center transition active:scale-95 ${
+                    !isDark
+                      ? 'bg-white border-emerald-200 text-emerald-700 hover:bg-emerald-50'
+                      : 'bg-slate-800/80 border-slate-700 text-sky-400 hover:bg-slate-800'
+                  }`}
+                  title="Lịch sử tạo Pallet (Hôm nay & Người gửi)"
+                >
+                  <Clock size={15} />
+                </button>
+              )}
+
               <div className={`border px-3 py-1 rounded-xl text-right ${
                 activeTab === 'stamp' && !isDark ? 'bg-emerald-50/70 border-emerald-200' : 'bg-slate-900 border-slate-800'
               }`}>
@@ -4006,6 +4031,7 @@ export default function WebScannerPage() {
           setActivePalletStt={setActivePalletStt}
           loadCurrentPalletBoxes={loadCurrentPalletBoxes}
           triggerToast={triggerToast}
+          currentUserName={userProfile?.fullName || userProfile?.email || null}
         />
 
         <ScannerSettingsTab
@@ -4780,6 +4806,15 @@ export default function WebScannerPage() {
           </div>
         </div>
       )}
+
+      <PalletScanHistoryModal
+        visible={isPalletHistoryOpen}
+        isDark={isDark}
+        systemCode="KHO_DONG_LANH"
+        currentUserId={userProfile?.id || null}
+        currentUserName={userProfile?.fullName || userProfile?.email || null}
+        onClose={() => setIsPalletHistoryOpen(false)}
+      />
 
       <ScannerDialogHost />
     </div>

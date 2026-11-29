@@ -552,6 +552,190 @@ export async function syncExportedQuantitiesFromTasks(
 }
 
 /**
+ * Tự động đồng bộ sản lượng thành phẩm thực tế đã nhập kho từ Lệnh sản xuất liên kết (/production)
+ * thông qua view `production_item_statistics` -> cập nhật vào `production_plan_logs` và `production_plan_outputs`.
+ */
+export async function syncOutputsFromLinkedProduction(
+    plan: ProductionPlan,
+    outputs: ProductionPlanOutput[]
+): Promise<{ syncedCount: number; addedKg: number }> {
+    if (!plan.production_id) return { syncedCount: 0, addedKg: 0 }
+
+    const { data: statsRows, error } = await (supabase.from('production_item_statistics' as any) as any)
+        .select('production_lot_id, production_id, product_id, product_name, product_sku, product_unit, actual_quantity, quantity_by_unit')
+        .eq('production_id', plan.production_id)
+
+    if (error) throw error
+    if (!statsRows || statsRows.length === 0) return { syncedCount: 0, addedKg: 0 }
+
+    // Gom tổng sản lượng thực tế nhập kho theo product_id
+    const statsByProduct = new Map<
+        string,
+        {
+            productName: string
+            productUnit: string
+            totalKg: number
+            qtyByUnit: Map<string, number>
+        }
+    >()
+
+    for (const row of statsRows as any[]) {
+        if (!row.product_id) continue
+        const existing = statsByProduct.get(row.product_id) || {
+            productName: row.product_name || 'Thành phẩm',
+            productUnit: row.product_unit || 'Kg',
+            totalKg: 0,
+            qtyByUnit: new Map<string, number>()
+        }
+
+        existing.totalKg += Number(row.actual_quantity) || 0
+
+        if (Array.isArray(row.quantity_by_unit)) {
+            for (const qItem of row.quantity_by_unit) {
+                const uNorm = normalizeUnit(qItem.unit)
+                if (!uNorm) continue
+                existing.qtyByUnit.set(uNorm, (existing.qtyByUnit.get(uNorm) || 0) + (Number(qItem.qty) || 0))
+            }
+        }
+        statsByProduct.set(row.product_id, existing)
+    }
+
+    let syncedCount = 0
+    let addedKg = 0
+    const newLogs: any[] = []
+    const matchedProductIds = new Set<string>()
+
+    for (const out of outputs) {
+        if (!out.product_id || out.output_type === 'SCRAP') continue
+        const stat = statsByProduct.get(out.product_id)
+        if (!stat) continue
+        matchedProductIds.add(out.product_id)
+
+        const w = Number(out.weight_per_unit_kg) > 0 ? Number(out.weight_per_unit_kg) : 1
+        const normOutUnit = normalizeUnit(out.unit)
+
+        let actualQtyInOutUnit = 0
+        if (isKg(normOutUnit)) {
+            actualQtyInOutUnit = stat.totalKg
+        } else {
+            const directUnitQty = stat.qtyByUnit.get(normOutUnit)
+            if (directUnitQty !== undefined && directUnitQty > 0) {
+                actualQtyInOutUnit = directUnitQty
+            } else {
+                actualQtyInOutUnit = stat.totalKg / w
+            }
+        }
+
+        const currentProduced = Number(out.produced_quantity) || 0
+        const delta = Math.round((actualQtyInOutUnit - currentProduced) * 1000) / 1000
+
+        if (delta > 0.001) {
+            const deltaKg = Math.round(delta * w * 100) / 100
+            newLogs.push({
+                system_code: plan.system_code,
+                plan_id: plan.id,
+                log_type: out.output_type === 'BYPRODUCT' ? 'PRODUCE_BYPRODUCT' : 'PRODUCE_PRIMARY',
+                plan_output_id: out.id,
+                product_id: out.product_id,
+                item_name: out.item_name,
+                quantity: delta,
+                unit: out.unit,
+                weight_kg: deltaKg,
+                shift_name: 'Đồng bộ từ Kho (LSX)',
+                notes: `Tự động kéo sản lượng nhập kho từ Lệnh SX ${plan.productions?.code || ''}`.trim()
+            })
+            syncedCount++
+            addedKg += deltaKg
+        }
+    }
+
+    // Nếu có sản phẩm đã nhập kho dưới Lệnh SX này nhưng chưa khai trong bảng Đầu ra -> tự động tạo dòng PRIMARY để không sót số liệu
+    for (const [prodId, stat] of statsByProduct.entries()) {
+        if (matchedProductIds.has(prodId) || stat.totalKg <= 0.001) continue
+
+        const { data: createdOut, error: createErr } = await (supabase.from('production_plan_outputs' as any) as any)
+            .insert({
+                system_code: plan.system_code,
+                plan_id: plan.id,
+                product_id: prodId,
+                item_name: stat.productName,
+                output_type: 'PRIMARY',
+                unit: 'Kg',
+                weight_per_unit_kg: 1,
+                target_quantity: 0,
+                produced_quantity: 0,
+                notes: `Tự động thêm từ Lệnh SX ${plan.productions?.code || ''}`.trim()
+            })
+            .select()
+            .single()
+
+        if (!createErr && createdOut) {
+            const kg = Math.round(stat.totalKg * 100) / 100
+            newLogs.push({
+                system_code: plan.system_code,
+                plan_id: plan.id,
+                log_type: 'PRODUCE_PRIMARY',
+                plan_output_id: createdOut.id,
+                product_id: prodId,
+                item_name: stat.productName,
+                quantity: kg,
+                unit: 'Kg',
+                weight_kg: kg,
+                shift_name: 'Đồng bộ từ Kho (LSX)',
+                notes: `Tự động kéo sản lượng nhập kho từ Lệnh SX ${plan.productions?.code || ''}`.trim()
+            })
+            syncedCount++
+            addedKg += kg
+        }
+    }
+
+    if (newLogs.length > 0) {
+        await (supabase.from('production_plan_logs' as any) as any).insert(newLogs)
+        await recalculatePlanAggregates(plan.id)
+
+        if (['DRAFT', 'APPROVED', 'STAGING'].includes(plan.status)) {
+            await (supabase.from('production_plans' as any) as any)
+                .update({
+                    status: 'IN_PROGRESS',
+                    actual_start_at: plan.actual_start_at || new Date().toISOString(),
+                    updated_at: new Date().toISOString()
+                })
+                .eq('id', plan.id)
+        }
+    }
+
+    return { syncedCount, addedKg: Math.round(addedKg * 100) / 100 }
+}
+
+/**
+ * Đồng bộ 1 chạm cả 2 chiều thực tế của Kho:
+ * 1) Chiều Xuất nguyên liệu từ Lệnh Xuất Kho (/work/export-order)
+ * 2) Chiều Nhập thành phẩm từ Lệnh Sản Xuất liên kết (/production)
+ */
+export async function syncWarehouseLiveNumbers(plan: ProductionPlan): Promise<{
+    exportedSynced: number
+    exportedAddedKg: number
+    outputSynced: number
+    outputAddedKg: number
+}> {
+    const [expRes, outRes] = await Promise.all([
+        syncExportedQuantitiesFromTasks(
+            plan,
+            plan.production_plan_allocations || [],
+            plan.production_plan_inputs || []
+        ),
+        syncOutputsFromLinkedProduction(plan, plan.production_plan_outputs || [])
+    ])
+
+    return {
+        exportedSynced: expRes.syncedCount,
+        exportedAddedKg: expRes.addedKg,
+        outputSynced: outRes.syncedCount,
+        outputAddedKg: outRes.addedKg
+    }
+}
+
+/**
  * Tính lại tổng số lượng allocated_quantity, issued_quantity, returned_quantity trên inputs
  * và produced_quantity trên outputs từ bảng allocations và logs để dữ liệu luôn chuẩn xác 100%.
  */

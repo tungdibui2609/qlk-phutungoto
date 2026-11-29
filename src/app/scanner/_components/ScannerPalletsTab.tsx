@@ -109,6 +109,7 @@ interface ScannerPalletsTabProps {
   setActivePalletStt: React.Dispatch<React.SetStateAction<string>>
   loadCurrentPalletBoxes: (stt: string) => Promise<void>
   triggerToast: (msg: string) => void
+  currentUserName?: string | null
 }
 
 export function ScannerPalletsTab({
@@ -135,6 +136,7 @@ export function ScannerPalletsTab({
   setActivePalletStt,
   loadCurrentPalletBoxes,
   triggerToast,
+  currentUserName,
 }: ScannerPalletsTabProps) {
   // Danh mục sản phẩm phục vụ tìm gõ tắt (aliases)
   const [catalogProducts, setCatalogProducts] = useState<ProductSuggestion[]>([])
@@ -1484,7 +1486,7 @@ export function ScannerPalletsTab({
                             </div>
                           )}
                           <div className="flex flex-wrap gap-x-3 gap-y-1">
-                            <span>Người gửi: <strong className="text-slate-300">{(item as any).created_by_name || queueMatch?.created_by_name || 'Kho'}</strong></span>
+                            <span>Người gửi: <strong className="text-slate-300">{(item as any).created_by_name || queueMatch?.created_by_name || currentUserName || 'Kho'}</strong></span>
                           </div>
                         </div>
 
@@ -1698,7 +1700,7 @@ export function ScannerPalletsTab({
 
                       <div className="pt-2 border-t border-slate-800 flex items-center justify-between gap-2">
                         <span className="text-[11px] text-slate-500">
-                          Người gửi: {item.created_by_name || 'Kho'}
+                          Người gửi: {item.created_by_name || currentUserName || 'Kho'}
                         </span>
                         {item.is_offline ? (
                           <div className="flex items-center gap-1.5">
@@ -1812,7 +1814,7 @@ export function ScannerPalletsTab({
 
                     <div className="pt-2 border-t border-slate-800 flex items-center justify-between gap-2">
                       <span className="text-[11px] text-slate-500">
-                        Người gửi: {group.created_by_name || 'Kho'}
+                        Người gửi: {group.created_by_name || currentUserName || 'Kho'}
                       </span>
                       {group.items.some(it => it.is_offline) ? (
                         <div className="flex items-center gap-1.5">
@@ -1979,7 +1981,7 @@ export function ScannerPalletsTab({
                         {/* Hàng dưới: Thay Quy cách bằng Người gửi */}
                         <div className="flex flex-wrap gap-x-3 gap-y-1">
                           <span>
-                            Người gửi: <strong className="text-slate-300">{item.created_by_name || 'Kho'}</strong>
+                            Người gửi: <strong className="text-slate-300">{item.created_by_name || currentUserName || 'Kho'}</strong>
                           </span>
                           {item.pallet_notes && (
                             <span className="truncate max-w-[200px]">
@@ -2081,7 +2083,7 @@ export function ScannerPalletsTab({
                     {/* Hàng dưới cùng: Người gửi */}
                     <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-400">
                       <span>
-                        Người gửi: <strong className="text-slate-300">{group.created_by_name || 'Kho'}</strong>
+                        Người gửi: <strong className="text-slate-300">{group.created_by_name || currentUserName || 'Kho'}</strong>
                       </span>
                       {group.pallet_notes && (
                         <span className="truncate max-w-[200px]">

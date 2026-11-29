@@ -391,125 +391,121 @@ export default function ProductionPlansView({ isSanxuatPortal = false }: Product
     }
 
     return (
-        <div className="space-y-6 pb-12">
-            <PageHeader
-                title={isSanxuatPortal ? 'Kế Hoạch Lấy Hàng & Sản Xuất' : 'Kế Hoạch Sản Xuất & Quyết Toán'}
-                subtitle="Production Planning, WMS Staging & Mass Balance Settlement"
-                description={
-                    isSanxuatPortal
-                        ? 'Gửi yêu cầu lấy hàng tồn kho theo khối lượng đầu vào hoặc chạy theo mục tiêu thành phẩm đầu ra, cập nhật sản lượng từng ca và đối chiếu hao hụt.'
-                        : 'Tiếp nhận kế hoạch sản xuất, soạn giữ LOT tồn kho theo FIFO, theo dõi xuất-trả nhiều đợt, quản lý thời gian và quyết toán cân bằng vật tư - hao hụt kế toán.'
-                }
-                icon={Factory}
-                actionText="Lập Kế Hoạch Mới"
-                onActionClick={() => {
-                    setEditingPlan(null)
-                    setIsCreateModalOpen(true)
-                }}
-            />
-
-            {/* KPI CARDS */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                <div className="bg-white dark:bg-zinc-900 rounded-2xl p-4 border border-stone-200 dark:border-zinc-800 shadow-sm flex items-center justify-between">
-                    <div>
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-stone-400">
-                            Chờ duyệt / Đang soạn LOT
-                        </p>
-                        <p className="text-2xl font-black text-indigo-600 dark:text-indigo-400 mt-1">
-                            {kpiStats.stagingNeededCount}
-                        </p>
-                        <p className="text-[11px] text-stone-500 mt-0.5">Kế hoạch cần chuẩn bị tồn kho</p>
+        <div className="space-y-3.5 pb-10">
+            {/* COMPACT HEADER */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5">
+                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
+                        isSanxuatPortal
+                            ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200/70 dark:border-emerald-900/50 text-emerald-600 dark:text-emerald-400'
+                            : 'bg-orange-50 dark:bg-orange-950/40 border-orange-200/70 dark:border-orange-900/50 text-orange-600 dark:text-orange-400'
+                    }`}>
+                        <Factory size={16} />
                     </div>
-                    <div className="p-3 rounded-2xl bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400">
-                        <Boxes size={22} />
+                    <div>
+                        <h1 className="text-base font-bold text-stone-800 dark:text-zinc-100 leading-tight">
+                            {isSanxuatPortal ? 'Kế Hoạch Lấy Hàng & Sản Xuất' : 'Theo Dõi Kế Hoạch Sản Xuất (Kho)'}
+                        </h1>
+                        <p className="text-[11px] text-stone-500 dark:text-zinc-400">
+                            {isSanxuatPortal
+                                ? 'Gửi yêu cầu lấy hàng tồn kho theo khối lượng đầu vào hoặc mục tiêu đầu ra.'
+                                : 'Soạn giữ LOT theo FIFO, đẩy Lệnh xuất kho, kéo sản lượng từ /production và chốt hao hụt - thời gian.'}
+                        </p>
                     </div>
                 </div>
 
-                <div className="bg-white dark:bg-zinc-900 rounded-2xl p-4 border border-stone-200 dark:border-zinc-800 shadow-sm flex items-center justify-between">
-                    <div>
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-stone-400">
-                            Đang chạy sản xuất
-                        </p>
-                        <p className="text-2xl font-black text-amber-600 dark:text-amber-400 mt-1">
-                            {kpiStats.runningCount}
-                        </p>
-                        <p className="text-[11px] text-stone-500 mt-0.5">
-                            Đã chốt hoàn thành: <strong>{kpiStats.completedCount}</strong>
-                        </p>
-                    </div>
-                    <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400">
-                        <Clock size={22} />
-                    </div>
-                </div>
-
-                <div className="bg-white dark:bg-zinc-900 rounded-2xl p-4 border border-stone-200 dark:border-zinc-800 shadow-sm flex items-center justify-between">
-                    <div>
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-stone-400">
-                            Tiêu hao ròng / Thu hồi TP
-                        </p>
-                        <p className="text-lg font-black text-emerald-600 dark:text-emerald-400 mt-1">
-                            {kpiStats.totalPrimaryOutputKg.toLocaleString('vi-VN')} /{' '}
-                            <span className="text-stone-600 dark:text-zinc-300">
-                                {kpiStats.totalNetInputKg.toLocaleString('vi-VN')} Kg
-                            </span>
-                        </p>
-                        <p className="text-[11px] text-stone-500 mt-0.5">Thành phẩm chính / Thực xuất ròng</p>
-                    </div>
-                    <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400">
-                        <Scale size={22} />
-                    </div>
-                </div>
-
-                <div className="bg-white dark:bg-zinc-900 rounded-2xl p-4 border border-stone-200 dark:border-zinc-800 shadow-sm flex items-center justify-between">
-                    <div>
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-stone-400">
-                            Cảnh báo định mức hao hụt
-                        </p>
-                        <p
-                            className={`text-2xl font-black mt-1 ${
-                                kpiStats.overLossCount > 0
-                                    ? 'text-rose-600 dark:text-rose-400'
-                                    : 'text-emerald-600 dark:text-emerald-400'
-                            }`}
-                        >
-                            {kpiStats.overLossCount}
-                        </p>
-                        <p className="text-[11px] text-stone-500 mt-0.5">
-                            {kpiStats.overLossCount > 0 ? 'Kế hoạch vượt % hao hụt cho phép' : 'Tất cả trong ngưỡng cho phép'}
-                        </p>
-                    </div>
-                    <div
-                        className={`p-3 rounded-2xl ${
-                            kpiStats.overLossCount > 0
-                                ? 'bg-rose-50 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400'
-                                : 'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400'
+                <div className="flex items-center gap-2">
+                    <button
+                        onClick={handleExportSummaryExcel}
+                        disabled={exportingSummary}
+                        className="h-8 px-3 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                    >
+                        <FileSpreadsheet size={14} />
+                        <span>{exportingSummary ? 'Đang xuất...' : 'Xuất Excel'}</span>
+                    </button>
+                    <button
+                        onClick={() => {
+                            setEditingPlan(null)
+                            setIsCreateModalOpen(true)
+                        }}
+                        className={`h-8 px-3.5 rounded-lg text-white text-xs font-semibold shadow-sm inline-flex items-center gap-1.5 transition cursor-pointer ${
+                            isSanxuatPortal
+                                ? 'bg-emerald-600 hover:bg-emerald-700'
+                                : 'bg-orange-600 hover:bg-orange-700'
                         }`}
                     >
-                        {kpiStats.overLossCount > 0 ? <AlertTriangle size={22} /> : <CheckCircle2 size={22} />}
-                    </div>
+                        <Plus size={14} strokeWidth={2.5} />
+                        Lập kế hoạch
+                    </button>
                 </div>
             </div>
 
-            {/* FILTER BAR */}
-            <div className="bg-white dark:bg-zinc-900 rounded-[24px] p-4 border border-stone-200 dark:border-zinc-800 shadow-sm space-y-3">
-                <div className="flex flex-col lg:flex-row gap-3 lg:items-center">
+            {/* COMPACT KPI STRIP */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div className="bg-white dark:bg-zinc-900 rounded-xl px-3.5 py-2.5 border border-stone-200 dark:border-zinc-800 flex items-center justify-between">
+                    <div>
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">Chờ duyệt / Soạn LOT</p>
+                        <p className="text-lg font-bold text-indigo-600 dark:text-indigo-400 leading-tight mt-0.5">{kpiStats.stagingNeededCount}</p>
+                    </div>
+                    <Boxes size={18} className="text-indigo-500/70" />
+                </div>
+
+                <div className="bg-white dark:bg-zinc-900 rounded-xl px-3.5 py-2.5 border border-stone-200 dark:border-zinc-800 flex items-center justify-between">
+                    <div>
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">Đang chạy / Đã chốt</p>
+                        <p className="text-lg font-bold text-amber-600 dark:text-amber-400 leading-tight mt-0.5">
+                            {kpiStats.runningCount} <span className="text-xs font-medium text-stone-400">/ {kpiStats.completedCount} chốt</span>
+                        </p>
+                    </div>
+                    <Clock size={18} className="text-amber-500/70" />
+                </div>
+
+                <div className="bg-white dark:bg-zinc-900 rounded-xl px-3.5 py-2.5 border border-stone-200 dark:border-zinc-800 flex items-center justify-between">
+                    <div>
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">Thu hồi TP / Xuất ròng</p>
+                        <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400 leading-tight mt-0.5">
+                            {kpiStats.totalPrimaryOutputKg.toLocaleString('vi-VN')} /{' '}
+                            <span className="text-stone-600 dark:text-zinc-300">{kpiStats.totalNetInputKg.toLocaleString('vi-VN')} kg</span>
+                        </p>
+                    </div>
+                    <Scale size={18} className="text-emerald-500/70" />
+                </div>
+
+                <div className="bg-white dark:bg-zinc-900 rounded-xl px-3.5 py-2.5 border border-stone-200 dark:border-zinc-800 flex items-center justify-between">
+                    <div>
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-stone-400">Vượt định mức hao hụt</p>
+                        <p className={`text-lg font-bold leading-tight mt-0.5 ${kpiStats.overLossCount > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                            {kpiStats.overLossCount}
+                        </p>
+                    </div>
+                    {kpiStats.overLossCount > 0 ? (
+                        <AlertTriangle size={18} className="text-rose-500" />
+                    ) : (
+                        <CheckCircle2 size={18} className="text-emerald-500/70" />
+                    )}
+                </div>
+            </div>
+
+            {/* COMPACT FILTER BAR */}
+            <div className="bg-white dark:bg-zinc-900 rounded-xl p-2.5 border border-stone-200 dark:border-zinc-800 shadow-xs space-y-2">
+                <div className="flex flex-col lg:flex-row gap-2 lg:items-center">
                     <div className="flex-1 min-w-0">
                         <ProductSearchInput
                             value={searchTerm}
                             onChange={setSearchTerm}
                             products={products}
-                            placeholder="Tìm theo mã KHSX, tên kế hoạch, mã LOT hoặc tên viết tắt sản phẩm (VD: ri a, khay...)"
+                            placeholder="Tìm theo mã KHSX, tên kế hoạch, mã LOT hoặc tên viết tắt sản phẩm..."
                             theme={isSanxuatPortal ? 'emerald' : 'orange'}
+                            inputClassName="!py-1.5 !text-xs"
                         />
                     </div>
 
-                    {isSanxuatPortal && systems && systems.length > 0 && (
-                        <div className="flex items-center gap-2">
-                            <Filter size={15} className="text-stone-400 shrink-0" />
+                    <div className="flex items-center gap-2 flex-wrap">
+                        {isSanxuatPortal && systems && systems.length > 0 && (
                             <select
                                 value={selectedSystemFilter}
                                 onChange={e => setSelectedSystemFilter(e.target.value)}
-                                className="h-10 px-3 rounded-xl text-xs font-bold bg-stone-50 dark:bg-zinc-800 border border-stone-200 dark:border-zinc-700 text-stone-700 dark:text-zinc-200 focus:outline-none focus:border-emerald-500"
+                                className="h-8 px-2.5 rounded-lg text-xs font-semibold bg-stone-50 dark:bg-zinc-800 border border-stone-200 dark:border-zinc-700 text-stone-700 dark:text-zinc-200"
                             >
                                 <option value="ALL">Tất cả Kho nguồn</option>
                                 {systems.map(s => (
@@ -518,82 +514,74 @@ export default function ProductionPlansView({ isSanxuatPortal = false }: Product
                                     </option>
                                 ))}
                             </select>
-                        </div>
-                    )}
+                        )}
 
-                    <div className="flex items-center gap-2 flex-wrap">
                         <select
                             value={modeFilter}
                             onChange={e => setModeFilter(e.target.value as any)}
-                            className="h-10 px-3 rounded-xl text-xs font-bold bg-stone-50 dark:bg-zinc-800 border border-stone-200 dark:border-zinc-700 text-stone-700 dark:text-zinc-200 focus:outline-none focus:border-orange-400"
+                            className="h-8 px-2.5 rounded-lg text-xs font-semibold bg-stone-50 dark:bg-zinc-800 border border-stone-200 dark:border-zinc-700 text-stone-700 dark:text-zinc-200"
                         >
-                            <option value="ALL">Mọi chế độ kế hoạch</option>
-                            <option value="INPUT_DRIVEN">Theo Khối lượng Đầu vào</option>
-                            <option value="OUTPUT_DRIVEN">Theo Mục tiêu Đầu ra</option>
-                            <option value="HYBRID">Kết hợp Đầu vào & Đầu ra</option>
+                            <option value="ALL">Mọi chế độ</option>
+                            <option value="INPUT_DRIVEN">Rút đủ Đầu vào</option>
+                            <option value="OUTPUT_DRIVEN">Đạt đủ Đầu ra</option>
+                            <option value="HYBRID">Kết hợp</option>
                         </select>
 
                         <button
-                            onClick={handleExportSummaryExcel}
-                            disabled={exportingSummary}
-                            className="h-10 px-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/30 dark:hover:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
-                        >
-                            <FileSpreadsheet size={16} />
-                            <span>{exportingSummary ? 'Đang xuất...' : 'Xuất Excel Tổng hợp'}</span>
-                        </button>
-
-                        <button
                             onClick={fetchPlansAndProducts}
-                            className="h-10 w-10 rounded-xl bg-stone-100 hover:bg-stone-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 flex items-center justify-center text-stone-600 dark:text-zinc-300 transition cursor-pointer"
+                            className="h-8 w-8 rounded-lg bg-stone-100 hover:bg-stone-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 flex items-center justify-center text-stone-600 dark:text-zinc-300 transition cursor-pointer"
                             title="Làm mới dữ liệu"
                         >
-                            <RefreshCw size={16} className={loading ? 'animate-spin text-orange-600' : ''} />
+                            <RefreshCw size={14} className={loading ? 'animate-spin text-orange-600' : ''} />
                         </button>
                     </div>
                 </div>
 
-                {/* Status Tabs */}
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-                    {[
-                        { id: 'ACTIVE', label: 'Đang mở & Thực hiện' },
-                        { id: 'ALL', label: 'Tất cả' },
-                        { id: 'DRAFT', label: 'Mới yêu cầu' },
-                        { id: 'STAGING', label: 'Đã soạn LOT' },
-                        { id: 'IN_PROGRESS', label: 'Đang chạy SX' },
-                        { id: 'COMPLETED', label: 'Đã chốt quyết toán' },
-                        { id: 'CANCELED', label: 'Đã hủy' }
-                    ].map(tab => (
-                        <button
-                            key={tab.id}
-                            onClick={() => setStatusFilter(tab.id as any)}
-                            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
-                                statusFilter === tab.id
-                                    ? isSanxuatPortal
-                                        ? 'bg-emerald-600 text-white shadow-sm'
-                                        : 'bg-orange-600 text-white shadow-sm'
-                                    : 'bg-stone-100 dark:bg-zinc-800 text-stone-600 dark:text-zinc-400 hover:bg-stone-200 dark:hover:bg-zinc-700'
-                            }`}
-                        >
-                            {tab.label}
-                        </button>
-                    ))}
+                {/* Compact Status Tabs */}
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                        {[
+                            { id: 'ACTIVE', label: 'Đang mở' },
+                            { id: 'ALL', label: 'Tất cả' },
+                            { id: 'DRAFT', label: 'Mới yêu cầu' },
+                            { id: 'STAGING', label: 'Đã soạn LOT' },
+                            { id: 'IN_PROGRESS', label: 'Đang chạy' },
+                            { id: 'COMPLETED', label: 'Đã chốt' },
+                            { id: 'CANCELED', label: 'Đã hủy' }
+                        ].map(tab => (
+                            <button
+                                key={tab.id}
+                                onClick={() => setStatusFilter(tab.id as any)}
+                                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                                    statusFilter === tab.id
+                                        ? isSanxuatPortal
+                                            ? 'bg-emerald-600 text-white'
+                                            : 'bg-orange-600 text-white'
+                                        : 'bg-stone-100 dark:bg-zinc-800 text-stone-600 dark:text-zinc-400 hover:bg-stone-200 dark:hover:bg-zinc-700'
+                                }`}
+                            >
+                                {tab.label}
+                            </button>
+                        ))}
+                    </div>
+                    <span className="text-[11px] font-semibold text-stone-400">
+                        {filteredPlans.length} / {plans.length} kế hoạch
+                    </span>
                 </div>
             </div>
 
             {/* CONTENT */}
             {loading ? (
-                <div className="bg-white dark:bg-zinc-900 rounded-[28px] border border-stone-200 dark:border-zinc-800 p-16 text-center shadow-sm">
-                    <div className="w-10 h-10 border-4 border-orange-500 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-                    <p className="text-xs font-bold uppercase tracking-widest text-stone-400">
-                        Đang tải kế hoạch sản xuất...
-                    </p>
+                <div className="bg-white dark:bg-zinc-900 rounded-xl border border-stone-200 dark:border-zinc-800 p-10 text-center shadow-xs">
+                    <div className="w-7 h-7 border-2 border-orange-500 border-t-transparent rounded-full animate-spin mx-auto mb-2.5" />
+                    <p className="text-xs font-medium text-stone-400">Đang tải kế hoạch sản xuất...</p>
                 </div>
             ) : filteredPlans.length === 0 ? (
-                <div className="space-y-4">
+                <div className="space-y-3">
                     <EmptyState
                         icon={Factory}
-                        title="Chưa có Kế hoạch Sản xuất nào phù hợp"
-                        description="Tạo kế hoạch theo Khối lượng đầu vào (VD: A 5 tấn, C 6 tấn) hoặc theo Mục tiêu thành phẩm đầu ra (VD: đủ 500 thùng khay) để kho soạn LOT và theo dõi quyết toán hao hụt."
+                        title="Chưa có Kế hoạch Sản xuất nào"
+                        description="Tạo kế hoạch theo Khối lượng đầu vào (VD: A 5 tấn, C 6 tấn) hoặc theo Mục tiêu đầu ra (VD: đủ 500 thùng khay) để kho soạn LOT và theo dõi hao hụt."
                     />
                     <div className="flex justify-center">
                         <button
@@ -601,9 +589,9 @@ export default function ProductionPlansView({ isSanxuatPortal = false }: Product
                                 setEditingPlan(null)
                                 setIsCreateModalOpen(true)
                             }}
-                            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-semibold shadow-sm transition cursor-pointer"
                         >
-                            <Plus size={16} /> Lập Kế hoạch Sản xuất đầu tiên
+                            <Plus size={14} /> Lập Kế hoạch đầu tiên
                         </button>
                     </div>
                 </div>
