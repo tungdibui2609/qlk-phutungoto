@@ -1,10 +1,12 @@
 'use client'
 
-import React from 'react'
-import { CheckCircle2, X, Copy, Save, RotateCcw, Scan, Fingerprint } from 'lucide-react'
+import React, { useState, useEffect, useRef } from 'react'
+import { CheckCircle2, X, Copy, Save, RotateCcw, Scan, Fingerprint, Mic, Square } from 'lucide-react'
 import type { PendingStampData } from './types'
 import { decodeStampBox } from '@/lib/stampDecoder'
 import { scannerAlert } from './ScannerDialog'
+import { suggestLine1Fixes, suggestLine2Fixes, diagnoseLine2Errors } from '@/lib/stampSmartSuggest'
+import { supabase } from '@/lib/supabaseClient'
 
 interface StampModalsProps {
   activePalletStt: string
@@ -48,6 +50,167 @@ export function StampModals({
   const remainingBoxes = Math.max(1, targetQty - currentBoxesCount)
   const countNum = parseInt(stampCount, 10) || 1
 
+  const DAILY_HISTORY_KEY = 'daily_stamp_history_v1'
+  const getTodayKey = () => {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  }
+
+  const [dailyHistory, setDailyHistory] = useState<
+    Array<{ line1: string; line2: string; productTitle: string; traceSummary: string; updatedAt: string }>
+  >([])
+  const [recentCorpus, setRecentCorpus] = useState<{
+    line1List: Array<{ line1: string; productTitle?: string }>
+    line2List: string[]
+  }>({ line1List: [], line2List: [] })
+  const [activeVoiceField, setActiveVoiceField] = useState<'line1' | 'line2' | null>(null)
+  const recognitionRef = useRef<any>(null)
+
+  useEffect(() => {
+    if (!isManualStampModal) {
+      try {
+        recognitionRef.current?.stop?.()
+      } catch {}
+      setActiveVoiceField(null)
+      return
+    }
+    try {
+      const raw = localStorage.getItem(DAILY_HISTORY_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (parsed?.date === getTodayKey() && Array.isArray(parsed.items)) {
+          setDailyHistory(parsed.items.slice(0, 10))
+        } else {
+          setDailyHistory([])
+        }
+      }
+      const cachedCorpus = localStorage.getItem('stamp_corpus_cache_v1')
+      if (cachedCorpus) {
+        const p = JSON.parse(cachedCorpus)
+        if (Array.isArray(p?.line1List) && Array.isArray(p?.line2List)) {
+          setRecentCorpus(p)
+        }
+      }
+    } catch {}
+
+    // Nạp thêm dữ liệu lịch sử dấu đóng từ Supabase (cache offline để lần sau dùng tức thì)
+    void (async () => {
+      try {
+        const { data } = await supabase
+          .from('box_labels')
+          .select('metadata')
+          .not('metadata->stamp_line2', 'is', null)
+          .order('created_at', { ascending: false })
+          .limit(200)
+        if (Array.isArray(data) && data.length > 0) {
+          const l1Map = new Map<string, { line1: string; productTitle?: string }>()
+          const l2Set = new Set<string>()
+          data.forEach((row: any) => {
+            const m = row?.metadata || {}
+            const l1 = String(m.stamp_line1 || '').trim()
+            const l2 = String(m.stamp_line2 || '').replace(/[^0-9]/g, '')
+            if (l1 && !l1Map.has(l1)) {
+              l1Map.set(l1, { line1: l1, productTitle: m.product_name || m.productTitle || undefined })
+            }
+            if (l2.length === 16) l2Set.add(l2)
+          })
+          const nextCorpus = {
+            line1List: Array.from(l1Map.values()),
+            line2List: Array.from(l2Set),
+          }
+          setRecentCorpus(nextCorpus)
+          try {
+            localStorage.setItem('stamp_corpus_cache_v1', JSON.stringify(nextCorpus))
+          } catch {}
+        }
+      } catch {}
+    })()
+  }, [isManualStampModal])
+
+  const recordDailyHistory = (line1: string, line2: string, productTitle: string, traceSummary: string) => {
+    const l1 = line1.trim()
+    const l2 = line2.trim()
+    if (!l1 && !l2) return
+    const today = getTodayKey()
+    setDailyHistory(prev => {
+      const next = [
+        { line1: l1, line2: l2, productTitle, traceSummary, updatedAt: new Date().toISOString() },
+        ...prev.filter(i => !(i.line1 === l1 && i.line2 === l2)),
+      ].slice(0, 10)
+      try {
+        localStorage.setItem(DAILY_HISTORY_KEY, JSON.stringify({ date: today, items: next }))
+      } catch {}
+      return next
+    })
+  }
+
+  const toggleWebVoice = (field: 'line1' | 'line2') => {
+    if (activeVoiceField === field) {
+      try {
+        recognitionRef.current?.stop?.()
+      } catch {}
+      setActiveVoiceField(null)
+      return
+    }
+    try {
+      recognitionRef.current?.stop?.()
+    } catch {}
+
+    const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+    if (!SpeechRec) {
+      scannerAlert({
+        title: 'Trình duyệt không hỗ trợ Mic trực tiếp',
+        message: 'Vui lòng dùng Chrome/Edge hoặc bấm biểu tượng Micro trên bàn phím điện thoại.',
+        variant: 'warning',
+      })
+      return
+    }
+    const rec = new SpeechRec()
+    rec.lang = 'vi-VN'
+    rec.interimResults = true
+    rec.continuous = false
+    rec.onresult = (ev: any) => {
+      let transcript = ''
+      for (let i = 0; i < ev.results.length; i++) {
+        transcript += ev.results[i][0]?.transcript || ''
+      }
+      const cleaned = sanitizeVoiceDigits(transcript, field === 'line1')
+      if (field === 'line1') setManualStampLine1(cleaned)
+      else setManualStampLine2(cleaned)
+    }
+    rec.onerror = () => setActiveVoiceField(null)
+    rec.onend = () => setActiveVoiceField(null)
+    recognitionRef.current = rec
+    setActiveVoiceField(field)
+    rec.start()
+  }
+
+  const sanitizeVoiceDigits = (raw: string, allowDash: boolean): string => {
+    if (!raw) return ''
+    let s = raw.toLowerCase()
+    const replacements: Array<[RegExp, string]> = [
+      [/\b(gạch\s*ngang|gạch|trừ)\b/g, ''],
+      [/\b(không|ko|linh)\b/g, '0'],
+      [/\b(một|mốt)\b/g, '1'],
+      [/\b(hai)\b/g, '2'],
+      [/\b(ba)\b/g, '3'],
+      [/\b(bốn|tư)\b/g, '4'],
+      [/\b(năm|lăm)\b/g, '5'],
+      [/\b(sáu)\b/g, '6'],
+      [/\b(bảy|bẩy)\b/g, '7'],
+      [/\b(tám)\b/g, '8'],
+      [/\b(chín)\b/g, '9'],
+    ]
+    for (const [re, val] of replacements) {
+      s = s.replace(re, val)
+    }
+    const digits = s.replace(/[^0-9]/g, '')
+    if (allowDash && digits.length > 12) {
+      return `${digits.slice(0, 12)}-${digits.slice(12)}`
+    }
+    return digits
+  }
+
   return (
     <>
       {/* ── MODAL 1: XÁC NHẬN KẾT QUẢ ĐỌC CON DẤU ─────────────────── */}
@@ -83,10 +246,10 @@ export function StampModals({
                 <div className="relative">
                   <input
                     type="text"
-                    inputMode="numeric"
+                    inputMode="text"
                     value={pendingStamp.stamp_line1}
                     onChange={e => {
-                      const val = e.target.value
+                      const val = sanitizeVoiceDigits(e.target.value, true)
                       const dec = decodeStampBox(
                         {
                           metadata: {
@@ -138,10 +301,10 @@ export function StampModals({
                 <div className="relative">
                   <input
                     type="text"
-                    inputMode="numeric"
+                    inputMode="text"
                     value={pendingStamp.stamp_line2}
                     onChange={e => {
-                      const val = e.target.value
+                      const val = sanitizeVoiceDigits(e.target.value, false)
                       const dec = decodeStampBox(
                         {
                           metadata: {
@@ -394,61 +557,228 @@ export function StampModals({
               </button>
             </div>
 
+            {dailyHistory.length > 0 && (
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">
+                  🕒 Gợi ý trong ngày ({dailyHistory.length}/10) — bấm để điền nhanh:
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto scrollbar-none pr-0.5">
+                  {dailyHistory.map((h, idx) => {
+                    const isSelected =
+                      sanitizeVoiceDigits(manualStampLine1, true) === h.line1 &&
+                      sanitizeVoiceDigits(manualStampLine2, false) === h.line2
+                    return (
+                      <div
+                        key={`${h.line1}-${h.line2}-${idx}`}
+                        onClick={() => {
+                          setManualStampLine1(h.line1)
+                          setManualStampLine2(h.line2)
+                        }}
+                        className={`min-w-0 px-2 py-1.5 rounded-xl bg-slate-900 border cursor-pointer transition space-y-0.5 ${
+                          isSelected
+                            ? 'border-amber-400 bg-amber-500/10'
+                            : 'border-slate-700 hover:border-amber-400'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-mono text-[10px] font-black text-amber-300 truncate">{h.line1 || '---'}</span>
+                          {h.line1 && (
+                            <button
+                              type="button"
+                              onClick={e => {
+                                e.stopPropagation()
+                                setManualStampLine1(h.line1)
+                              }}
+                              className="px-1 py-0.2 rounded bg-amber-500/20 text-amber-300 text-[8px] font-black shrink-0"
+                            >
+                              Chỉ D1
+                            </button>
+                          )}
+                        </div>
+                        {h.line2 && (
+                          <div className="font-mono text-[9.5px] font-bold text-emerald-300 truncate">{h.line2}</div>
+                        )}
+                        {(h.traceSummary || h.productTitle) && (
+                          <div className="text-[9px] text-slate-400 truncate">
+                            {[h.traceSummary, h.productTitle].filter(Boolean).join(' · ')}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="space-y-2.5">
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-[10px] font-bold text-amber-300">
-                    DÒNG 1 (Ví dụ: 10102010204001):
+                    DÒNG 1 (Bấm Mic để đọc 1 lèo, tự chèn -):
                   </label>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setManualStampLine1('10102010204001')}
-                      className="text-[10px] text-sky-400 hover:underline"
-                    >
-                      Mẫu chuẩn
-                    </button>
-                    <span className="text-[10px] text-slate-500 font-mono">
-                      {manualStampLine1.length} ký tự
-                    </span>
-                  </div>
+                  <span className={`text-[10px] font-mono font-bold ${sanitizeVoiceDigits(manualStampLine1, true).replace(/[^0-9]/g, '').length >= 12 ? 'text-emerald-400' : 'text-slate-500'}`}>
+                    {sanitizeVoiceDigits(manualStampLine1, true).replace(/[^0-9]/g, '').length} số
+                  </span>
                 </div>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={manualStampLine1}
-                  onChange={e => setManualStampLine1(e.target.value)}
-                  placeholder="Nhập dòng 1 (12 - 14 số)"
-                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 font-mono text-sm font-bold text-amber-300 focus:outline-hidden focus:border-amber-400"
-                />
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    inputMode="text"
+                    value={manualStampLine1}
+                    onChange={e => setManualStampLine1(e.target.value)}
+                    onBlur={() => setManualStampLine1(sanitizeVoiceDigits(manualStampLine1, true))}
+                    placeholder="Đọc 1 lèo 13 số Dòng 1"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 font-mono text-sm font-bold text-amber-300 focus:outline-hidden focus:border-amber-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => toggleWebVoice('line1')}
+                    className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 transition ${
+                      activeVoiceField === 'line1'
+                        ? 'bg-red-600 text-white animate-pulse'
+                        : 'bg-sky-600 hover:bg-sky-500 text-white'
+                    }`}
+                    title="Bấm để nói Dòng 1"
+                  >
+                    {activeVoiceField === 'line1' ? <Square size={15} /> : <Mic size={16} />}
+                  </button>
+                </div>
+                {activeVoiceField === 'line1' && (
+                  <p className="text-[10px] font-bold text-red-400 mt-1">🎙️ Đang nghe Dòng 1...</p>
+                )}
+                {(() => {
+                  const l1Suggestions = suggestLine1Fixes(manualStampLine1, stampDictMap, [
+                    ...dailyHistory.map(h => ({ line1: h.line1, productTitle: h.productTitle })),
+                    ...recentCorpus.line1List,
+                  ])
+                  if (l1Suggestions.length === 0) return null
+                  return (
+                    <div className="mt-1.5 p-2 rounded-xl bg-rose-950/30 border border-rose-500/40 space-y-1">
+                      <div className="text-[10px] font-bold text-rose-300">
+                        ✨ Gợi ý sửa thiếu/sai số Dòng 1 (bấm để điền):
+                      </div>
+                      <div className="space-y-1">
+                        {l1Suggestions.map(sug => (
+                          <button
+                            key={sug.value}
+                            type="button"
+                            onClick={() => setManualStampLine1(sug.value)}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700 hover:border-rose-400 transition flex items-center justify-between gap-2"
+                          >
+                            <span className="font-mono text-xs font-black tracking-wide">
+                              {sug.segments.map((seg, sIdx) => (
+                                <span
+                                  key={sIdx}
+                                  className={
+                                    seg.highlight
+                                      ? 'text-red-400 bg-red-500/25 px-0.5 rounded font-black underline decoration-red-400'
+                                      : 'text-amber-300'
+                                  }
+                                >
+                                  {seg.text}
+                                </span>
+                              ))}
+                            </span>
+                            <span className="text-[10px] text-slate-400 truncate max-w-[140px]">{sug.summary}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )
+                })()}
               </div>
 
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-[10px] font-bold text-emerald-300">
-                    DÒNG 2 (Ví dụ: 1110926001471609):
+                    DÒNG 2 (16 số · Bấm Mic để đọc):
                   </label>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setManualStampLine2('1110926001471609')}
-                      className="text-[10px] text-sky-400 hover:underline"
-                    >
-                      Mẫu dòng 2
-                    </button>
-                    <span className="text-[10px] text-slate-500 font-mono">
-                      {manualStampLine2.length} ký tự
-                    </span>
-                  </div>
+                  <span className={`text-[10px] font-mono font-bold ${sanitizeVoiceDigits(manualStampLine2, false).length === 16 ? 'text-emerald-400' : 'text-slate-500'}`}>
+                    {sanitizeVoiceDigits(manualStampLine2, false).length}/16 số
+                  </span>
                 </div>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={manualStampLine2}
-                  onChange={e => setManualStampLine2(e.target.value)}
-                  placeholder="Nhập dòng 2 (16 số)"
-                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 font-mono text-sm font-bold text-emerald-300 focus:outline-hidden focus:border-emerald-400"
-                />
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    inputMode="text"
+                    value={manualStampLine2}
+                    onChange={e => setManualStampLine2(e.target.value)}
+                    onBlur={() => setManualStampLine2(sanitizeVoiceDigits(manualStampLine2, false))}
+                    placeholder="Đọc 1 lèo 16 số Dòng 2"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 font-mono text-sm font-bold text-emerald-300 focus:outline-hidden focus:border-emerald-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => toggleWebVoice('line2')}
+                    className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 transition ${
+                      activeVoiceField === 'line2'
+                        ? 'bg-red-600 text-white animate-pulse'
+                        : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                    }`}
+                    title="Bấm để nói Dòng 2"
+                  >
+                    {activeVoiceField === 'line2' ? <Square size={15} /> : <Mic size={16} />}
+                  </button>
+                </div>
+                {activeVoiceField === 'line2' && (
+                  <p className="text-[10px] font-bold text-red-400 mt-1">🎙️ Đang nghe Dòng 2...</p>
+                )}
+                {(() => {
+                  const l2Suggestions = suggestLine2Fixes(manualStampLine2, stampDictMap, [
+                    ...dailyHistory.map(h => h.line2),
+                    ...recentCorpus.line2List,
+                  ])
+                  const l2Errs =
+                    sanitizeVoiceDigits(manualStampLine2, false).length >= 13
+                      ? diagnoseLine2Errors(manualStampLine2, stampDictMap)
+                      : []
+                  if (l2Suggestions.length === 0 && l2Errs.length === 0) return null
+                  return (
+                    <div className="mt-1.5 p-2 rounded-xl bg-rose-950/30 border border-rose-500/40 space-y-1">
+                      {l2Errs.map((errMsg, eIdx) => (
+                        <div key={eIdx} className="text-[10.5px] font-extrabold text-red-400">
+                          ⚠️ {errMsg}
+                        </div>
+                      ))}
+                      {l2Suggestions.length > 0 && (
+                        <div className="text-[10px] font-bold text-rose-300">
+                          ✨ Gợi ý đủ 16 số (chữ đỏ là số thiếu/khác — bấm để điền):
+                        </div>
+                      )}
+                      <div className="space-y-1">
+                        {l2Suggestions.map(sug => (
+                          <button
+                            key={sug.value}
+                            type="button"
+                            onClick={() => setManualStampLine2(sug.value)}
+                            className="w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700 hover:border-rose-400 transition flex flex-col gap-0.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-xs font-black tracking-wide">
+                                {sug.segments.map((seg, sIdx) => (
+                                  <span
+                                    key={sIdx}
+                                    className={
+                                      seg.highlight
+                                        ? 'text-red-400 bg-red-500/25 px-0.5 rounded font-black underline decoration-red-400'
+                                        : 'text-emerald-300'
+                                    }
+                                  >
+                                    {seg.text}
+                                  </span>
+                                ))}
+                              </span>
+                              <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-slate-800 text-slate-300 shrink-0">
+                                {sug.source === 'history' ? 'Lịch sử' : 'Quy tắc'}
+                              </span>
+                            </div>
+                            <span className="text-[10px] text-slate-400">{sug.summary}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )
+                })()}
               </div>
             </div>
 
@@ -459,8 +789,8 @@ export function StampModals({
                   {
                     metadata: {
                       scan_type: 'stamp',
-                      stamp_line1: manualStampLine1.trim(),
-                      stamp_line2: manualStampLine2.trim(),
+                      stamp_line1: sanitizeVoiceDigits(manualStampLine1, true),
+                      stamp_line2: sanitizeVoiceDigits(manualStampLine2, false),
                     },
                   },
                   stampDictMap
@@ -586,7 +916,9 @@ export function StampModals({
               <button
                 type="button"
                 onClick={async () => {
-                  if (!manualStampLine1.trim() && !manualStampLine2.trim()) {
+                  const cleanL1 = sanitizeVoiceDigits(manualStampLine1, true)
+                  const cleanL2 = sanitizeVoiceDigits(manualStampLine2, false)
+                  if (!cleanL1 && !cleanL2) {
                     await scannerAlert({
                       title: 'Thiếu dữ liệu con dấu',
                       message: 'Vui lòng nhập ít nhất 1 dòng số đóng dấu.',
@@ -598,15 +930,21 @@ export function StampModals({
                     {
                       metadata: {
                         scan_type: 'stamp',
-                        stamp_line1: manualStampLine1.trim(),
-                        stamp_line2: manualStampLine2.trim(),
+                        stamp_line1: cleanL1,
+                        stamp_line2: cleanL2,
                       },
                     },
                     stampDictMap
                   )
+                  recordDailyHistory(
+                    cleanL1,
+                    cleanL2,
+                    dec.productTitle || '',
+                    dec.packagingDateStr ? `ĐG ${dec.packagingDateStr}` : (dec.factoryName || '')
+                  )
                   setPendingStamp({
-                    stamp_line1: manualStampLine1.trim(),
-                    stamp_line2: manualStampLine2.trim(),
+                    stamp_line1: cleanL1,
+                    stamp_line2: cleanL2,
                     decoded: dec,
                   })
                   setIsManualStampModal(false)

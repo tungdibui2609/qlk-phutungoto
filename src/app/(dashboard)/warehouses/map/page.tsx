@@ -24,9 +24,11 @@ import { MapFilterBar } from '@/components/warehouse/map/MapFilterBar'
 import { useWarehouseData } from './_hooks/useWarehouseData'
 import { useMapFilters } from './_hooks/useMapFilters'
 import { useMarkedPositions } from './_hooks/useMarkedPositions'
+import { usePositionNotes } from './_hooks/usePositionNotes'
 import { useLockedPositions } from './_hooks/useLockedPositions'
 import { useLoosePositions } from './_hooks/useLoosePositions'
 import { LoosePositionModal } from '@/components/warehouse/map/LoosePositionModal'
+import { PositionNoteModal } from '@/components/warehouse/map/PositionNoteModal'
 import { PackageOpen } from 'lucide-react'
 import { MapHeader } from './_components/MapHeader'
 import { MapBanners } from './_components/MapBanners'
@@ -112,6 +114,19 @@ function WarehouseMapContent() {
 
     const [isMarkedListModalOpen, setIsMarkedListModalOpen] = useState(false)
     const [bulkMarkTargetIds, setBulkMarkTargetIds] = useState<string[] | null>(null)
+    const [bulkNoteTargetIds, setBulkNoteTargetIds] = useState<string[] | null>(null)
+
+    // 2.2. Position Notes Hook (Ghi chú vị trí trống)
+    const {
+        positionNotes,
+        getPositionNote,
+        hasPositionNote,
+        setPositionNote,
+        removePositionNote
+    } = usePositionNotes({
+        systemType,
+        initialModules: currentSystem?.modules
+    })
     const [isExportOrderModalOpen, setIsExportOrderModalOpen] = useState(false)
     const [isPreparingExportOrder, setIsPreparingExportOrder] = useState(false)
     const [exportOrderModalData, setExportOrderModalData] = useState<{
@@ -521,7 +536,7 @@ function WarehouseMapContent() {
         setBulkCloningLot(lotObj)
     }
 
-    const { handlePositionMenu, openMarkModalForPosition, PositionActionUI } = usePositionActionManager({
+    const { handlePositionMenu, openMarkModalForPosition, openNoteModalForPosition, PositionActionUI } = usePositionActionManager({
         currentSystemCode: currentSystem?.code,
         onRefreshMap: fetchData,
         onRefreshLot: refreshLotInfo,
@@ -531,6 +546,9 @@ function WarehouseMapContent() {
         onUnmarkPosition: (posId) => unmarkPositions([posId]),
         isMarked: (id) => isMarked(id),
         getMarkNote: (id) => getMarkNote(id),
+        getPositionNote: (id) => getPositionNote(id),
+        onSavePositionNote: (ids, note) => setPositionNote(ids, note),
+        onRemovePositionNote: (ids) => removePositionNote(ids),
         onToggleLock: (ids) => toggleLock(ids),
         isLocked: (id) => isLocked(id),
         onOpenLooseModal: (pos) => handleOpenLooseModal(pos),
@@ -1191,7 +1209,9 @@ function WarehouseMapContent() {
                                     onToggleMergeZone={toggleMergeZone}
                                     markedPositionIds={markedPositionIds}
                                     markedNotes={markedNotes}
+                                    positionNotes={positionNotes}
                                     onEditMarkNote={(pos) => openMarkModalForPosition(pos)}
+                                    onEditPositionNote={(pos) => openNoteModalForPosition(pos)}
                                     lockedPositionIds={lockedPositionIds}
                                     loosePositions={loosePositions}
                                     visualReviewItemsMap={visualReviewItemsMap}
@@ -1255,6 +1275,17 @@ function WarehouseMapContent() {
                 onOpenMarkModal={(posIds) => setBulkMarkTargetIds(posIds)}
                 onUnmarkPositions={(posIds) => unmarkPositions(posIds)}
                 isMarked={(id) => isMarked(id)}
+                onOpenPositionNoteModal={(posIds) => {
+                    const emptyIds = posIds.filter(id => {
+                        const pos = positions.find(p => p.id === id)
+                        return pos && !pos.lot_id && !occupiedIds.has(pos.id)
+                    })
+                    if (emptyIds.length === 0) {
+                        showToast('Chỉ có thể ghi chú cho vị trí trống (không có hàng)', 'warning')
+                        return
+                    }
+                    setBulkNoteTargetIds(posIds)
+                }}
                 onToggleLock={(posIds) => toggleLock(posIds)}
                 isLocked={(id) => isLocked(id)}
                 onOpenLooseModal={(posIds) => handleOpenLooseModal(posIds)}
@@ -1484,6 +1515,34 @@ function WarehouseMapContent() {
                     }}
                 />
             )}
+
+            {/* Bulk Position Note Modal (Empty Positions Only) */}
+            {bulkNoteTargetIds && (() => {
+                const selectedAll = positions.filter(p => bulkNoteTargetIds.includes(p.id))
+                const emptyTargets = selectedAll.filter(p => !p.lot_id && !occupiedIds.has(p.id))
+                const skippedCount = selectedAll.length - emptyTargets.length
+                const emptyIds = emptyTargets.map(p => p.id)
+                return (
+                    <PositionNoteModal
+                        isOpen={true}
+                        onClose={() => setBulkNoteTargetIds(null)}
+                        positions={emptyTargets}
+                        skippedOccupiedCount={skippedCount}
+                        currentNote={emptyIds.length === 1 ? getPositionNote(emptyIds[0]) : ''}
+                        hasExistingNote={emptyIds.some(id => hasPositionNote(id))}
+                        onConfirm={(note) => {
+                            setPositionNote(emptyIds, note)
+                            setBulkNoteTargetIds(null)
+                            setSelectedPositionIds(new Set())
+                        }}
+                        onRemove={() => {
+                            removePositionNote(emptyIds)
+                            setBulkNoteTargetIds(null)
+                            setSelectedPositionIds(new Set())
+                        }}
+                    />
+                )
+            })()}
 
             {/* Loose Position Modal */}
             {looseModalTargetPositions && (

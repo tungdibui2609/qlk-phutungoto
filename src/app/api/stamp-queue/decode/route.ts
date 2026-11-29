@@ -99,24 +99,46 @@ export async function POST(req: NextRequest) {
     for (let i = 0; i < queueItems.length; i++) {
       const item: any = queueItems[i]
       try {
-        // Ưu tiên ảnh crop vùng con dấu để AI đọc siêu nhanh (~0.5s) và không bị nhiễu watermark ngày giờ
-        const targetUrl = item.cropped_image_url || item.image_url
-        let imgPayload = await imageUrlToBase64(targetUrl)
+        const existingMulti = item.decoded_json?.multi_images
+        const candidateUrls: string[] = []
+        if (existingMulti) {
+          const crops = Array.isArray(existingMulti.cropped_urls) ? existingMulti.cropped_urls : []
+          const fulls = Array.isArray(existingMulti.image_urls) ? existingMulti.image_urls : []
+          const sourceList = crops.length > 0 ? crops : fulls
+          sourceList.forEach((u: any) => {
+            if (typeof u === 'string' && u.trim() && !candidateUrls.includes(u.trim())) {
+              candidateUrls.push(u.trim())
+            }
+          })
+        }
 
         let gemRes: any
-        try {
+        if (candidateUrls.length > 1) {
+          const loadedImages: Array<{ base64: string; mimeType: string }> = []
+          for (const u of candidateUrls.slice(0, 5)) {
+            try {
+              const p = await imageUrlToBase64(u)
+              loadedImages.push(p)
+            } catch (loadErr) {
+              console.warn('[stamp-queue/decode] Bỏ qua 1 ảnh phụ lỗi tải:', loadErr)
+            }
+          }
+          if (loadedImages.length === 0) {
+            const fallbackUrl = item.cropped_image_url || item.image_url
+            loadedImages.push(await imageUrlToBase64(fallbackUrl))
+          }
           gemRes = await recognizeStampWithGemini({
-            imageBase64: imgPayload.base64,
-            mimeType: imgPayload.mimeType,
+            images: loadedImages,
             apiKey: geminiCfg.apiKey,
             apiKeys: geminiCfg.apiKeys,
             model: geminiCfg.model,
           })
-        } catch (firstErr) {
-          // Nếu ảnh crop lỗi mà có ảnh gốc thì fallback sang đọc ảnh gốc
-          if (item.cropped_image_url && item.image_url && targetUrl !== item.image_url) {
-            console.warn('[stamp-queue/decode] Đọc ảnh crop thất bại, fallback sang ảnh gốc:', firstErr)
-            imgPayload = await imageUrlToBase64(item.image_url)
+        } else {
+          // Ưu tiên ảnh crop vùng con dấu để AI đọc siêu nhanh (~0.5s) và không bị nhiễu watermark ngày giờ
+          const targetUrl = item.cropped_image_url || item.image_url
+          let imgPayload = await imageUrlToBase64(targetUrl)
+
+          try {
             gemRes = await recognizeStampWithGemini({
               imageBase64: imgPayload.base64,
               mimeType: imgPayload.mimeType,
@@ -124,17 +146,50 @@ export async function POST(req: NextRequest) {
               apiKeys: geminiCfg.apiKeys,
               model: geminiCfg.model,
             })
-          } else {
-            throw firstErr
+          } catch (firstErr) {
+            // Nếu ảnh crop lỗi mà có ảnh gốc thì fallback sang đọc ảnh gốc
+            if (item.cropped_image_url && item.image_url && targetUrl !== item.image_url) {
+              console.warn('[stamp-queue/decode] Đọc ảnh crop thất bại, fallback sang ảnh gốc:', firstErr)
+              imgPayload = await imageUrlToBase64(item.image_url)
+              gemRes = await recognizeStampWithGemini({
+                imageBase64: imgPayload.base64,
+                mimeType: imgPayload.mimeType,
+                apiKey: geminiCfg.apiKey,
+                apiKeys: geminiCfg.apiKeys,
+                model: geminiCfg.model,
+              })
+            } else {
+              throw firstErr
+            }
           }
         }
 
         const decoded = buildDecodedStampPayload(gemRes.line1, gemRes.line2, dict)
+        const multiLine2List =
+          gemRes.allLine2 && gemRes.allLine2.length > 1
+            ? gemRes.allLine2.map((l2: string) => {
+                const d2 = buildDecodedStampPayload(gemRes.line1, l2, dict)
+                return {
+                  line2: l2,
+                  packagingDateStr: d2.packagingDateStr || '',
+                  rawMaterialDateStr: d2.rawMaterialDateStr || '',
+                  supplierName: d2.supplierName || '',
+                  provinceName: d2.provinceName || '',
+                }
+              })
+            : undefined
 
         const updateData: any = {
           stamp_line1: gemRes.line1,
           stamp_line2: gemRes.line2,
-          decoded_json: decoded,
+          decoded_json: {
+            ...(decoded as any),
+            ...(existingMulti ? { multi_images: existingMulti } : {}),
+            ...(multiLine2List ? { multi_line2_list: multiLine2List } : {}),
+            ai_confidence: gemRes.confidence ?? null,
+            ai_uncertain_notes: gemRes.uncertainNotes || null,
+            ai_image_count: gemRes.imageCount,
+          },
           status: 'decoded',
           error_message: null,
         }

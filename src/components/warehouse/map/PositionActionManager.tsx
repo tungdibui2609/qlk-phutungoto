@@ -3,7 +3,7 @@
 import React, { useState, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
-import { MoreHorizontal, Plus, Edit, Tag as TagIcon, ArrowRightLeft, FileOutput, Trash2, MapPinOff, Copy, Bookmark, Lock, Unlock, PackageOpen, Eye, EyeOff } from 'lucide-react'
+import { MoreHorizontal, Plus, Edit, Tag as TagIcon, ArrowRightLeft, FileOutput, Trash2, MapPinOff, Copy, Bookmark, Lock, Unlock, PackageOpen, Eye, EyeOff, StickyNote } from 'lucide-react'
 import { useToast } from '@/components/ui/ToastProvider'
 import { Database } from '@/lib/database.types'
 import { logActivity } from '@/lib/audit'
@@ -13,6 +13,7 @@ import { LoosePositionConfig } from '@/app/api/warehouses/positions/loose/route'
 import { LotForm } from '@/app/(dashboard)/warehouses/lots/_components/LotForm'
 import { Lot, Product, Supplier, QCInfo, Unit, ProductUnit } from '@/app/(dashboard)/warehouses/lots/_hooks/useLotManagement'
 import { MarkPositionModal } from './MarkPositionModal'
+import { PositionNoteModal } from './PositionNoteModal'
 
 type Position = Database['public']['Tables']['positions']['Row']
 
@@ -26,6 +27,9 @@ interface UsePositionActionManagerProps {
     onUnmarkPosition?: (posId: string) => void
     isMarked?: (posId: string) => boolean
     getMarkNote?: (posId: string) => string
+    getPositionNote?: (posId: string) => string
+    onSavePositionNote?: (posIds: string[], note: string) => void
+    onRemovePositionNote?: (posIds: string[]) => void
     onToggleLock?: (posIds: string[]) => void
     isLocked?: (posId: string) => boolean
     onOpenLooseModal?: (pos: any) => void
@@ -46,6 +50,9 @@ export function usePositionActionManager({
     onUnmarkPosition,
     isMarked,
     getMarkNote,
+    getPositionNote,
+    onSavePositionNote,
+    onRemovePositionNote,
     onToggleLock,
     isLocked,
     onOpenLooseModal,
@@ -66,6 +73,8 @@ export function usePositionActionManager({
 
     // Mark Position Modal State
     const [markingPosition, setMarkingPosition] = useState<any | null>(null)
+    // Position Note Modal State (only for empty positions)
+    const [notingPosition, setNotingPosition] = useState<any | null>(null)
 
     // Lot Form State
     const [showLotForm, setShowLotForm] = useState(false)
@@ -339,6 +348,46 @@ export function usePositionActionManager({
                         className="fixed z-50 bg-white dark:bg-gray-800 rounded-lg shadow-xl border border-gray-200 dark:border-gray-700 p-1 min-w-[170px] animate-in fade-in zoom-in-95 duration-100"
                         style={{ top: contextMenu.y, left: contextMenu.x }}
                     >
+                        {onSavePositionNote && contextMenu.position && !contextMenu.position.lot_id && (
+                            <>
+                                {getPositionNote?.(contextMenu.position.id) && (
+                                    <div
+                                        className="px-3 py-1.5 mx-1 mb-1 text-[11px] text-sky-800 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/40 rounded-md border border-sky-200 dark:border-sky-800/60 break-words"
+                                        title={getPositionNote(contextMenu.position.id)}
+                                    >
+                                        <span className="font-semibold block text-[10px] text-sky-600 dark:text-sky-400 uppercase tracking-wider">
+                                            Ghi chú vị trí:
+                                        </span>
+                                        "{getPositionNote(contextMenu.position.id)}"
+                                    </div>
+                                )}
+                                <button
+                                    onClick={() => {
+                                        const p = contextMenu.position
+                                        setContextMenu(null)
+                                        setNotingPosition(p)
+                                    }}
+                                    className="w-full flex items-center gap-2 px-3 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-sky-50 dark:hover:bg-sky-950/40 rounded-md transition-colors text-left font-medium"
+                                >
+                                    <StickyNote size={16} className="text-sky-600" />
+                                    <span>{getPositionNote?.(contextMenu.position.id) ? 'Sửa ghi chú vị trí' : 'Ghi chú vị trí trống'}</span>
+                                </button>
+                                {getPositionNote?.(contextMenu.position.id) && onRemovePositionNote && (
+                                    <button
+                                        onClick={() => {
+                                            const p = contextMenu.position
+                                            setContextMenu(null)
+                                            onRemovePositionNote(p.realIds || [p.id])
+                                        }}
+                                        className="w-full flex items-center gap-2 px-3 py-2 text-sm text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-md transition-colors text-left font-medium"
+                                    >
+                                        <Trash2 size={15} className="text-rose-500" />
+                                        <span>Xóa ghi chú vị trí</span>
+                                    </button>
+                                )}
+                                <div className="my-1 border-t border-gray-100 dark:border-gray-700" />
+                            </>
+                        )}
                         {onToggleMark && (
                             <>
                                 {isMarked?.(contextMenu.position?.id) ? (
@@ -592,12 +641,36 @@ export function usePositionActionManager({
                     }
                 }}
             />
+
+            {/* Position Note Modal (Empty Positions Only) */}
+            <PositionNoteModal
+                isOpen={!!notingPosition}
+                onClose={() => setNotingPosition(null)}
+                positions={notingPosition ? [{
+                    id: notingPosition.id,
+                    code: notingPosition.code,
+                    lot_id: notingPosition.lot_id
+                }] : []}
+                currentNote={notingPosition ? (getPositionNote?.(notingPosition.id) || '') : ''}
+                hasExistingNote={notingPosition ? Boolean(getPositionNote?.(notingPosition.id)) : false}
+                onConfirm={(note) => {
+                    if (!notingPosition || !onSavePositionNote) return
+                    onSavePositionNote(notingPosition.realIds || [notingPosition.id], note)
+                }}
+                onRemove={() => {
+                    if (!notingPosition || !onRemovePositionNote) return
+                    onRemovePositionNote(notingPosition.realIds || [notingPosition.id])
+                }}
+            />
         </>
     )
 
     return {
         handlePositionMenu,
         openMarkModalForPosition: (pos: any) => setMarkingPosition(pos),
+        openNoteModalForPosition: (pos: any) => {
+            if (pos && !pos.lot_id) setNotingPosition(pos)
+        },
         PositionActionUI
     }
 }

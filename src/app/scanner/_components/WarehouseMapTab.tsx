@@ -176,6 +176,77 @@ export default function WarehouseMapTab() {
   // Position detail modal
   const [selectedPosDetail, setSelectedPosDetail] = useState<PositionItem | null>(null)
 
+  // Ghi chú vị trí trống (đồng bộ với systems.modules.position_notes)
+  const POSITION_NOTES_STORAGE_KEY = 'warehouse_position_notes_KHO_DONG_LANH'
+  const [positionNotes, setPositionNotes] = useState<Record<string, string>>(() => {
+    if (typeof window === 'undefined') return {}
+    try {
+      const raw = localStorage.getItem(POSITION_NOTES_STORAGE_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed
+      }
+    } catch {
+      // ignore
+    }
+    return {}
+  })
+
+  const fetchPositionNotes = useCallback(async () => {
+    try {
+      const res = await fetch('/api/warehouses/positions/note?systemCode=KHO_DONG_LANH')
+      if (res.ok) {
+        const data = await res.json()
+        if (data?.positionNotes && typeof data.positionNotes === 'object') {
+          setPositionNotes(data.positionNotes)
+          try {
+            localStorage.setItem(POSITION_NOTES_STORAGE_KEY, JSON.stringify(data.positionNotes))
+          } catch {
+            // ignore
+          }
+        }
+      }
+    } catch {
+      // ignore offline
+    }
+  }, [])
+
+  const handleSavePositionNote = useCallback(async (posId: string, note: string) => {
+    const trimmed = note.trim()
+    setPositionNotes(prev => {
+      const next = { ...prev }
+      if (trimmed) next[posId] = trimmed
+      else delete next[posId]
+      try {
+        localStorage.setItem(POSITION_NOTES_STORAGE_KEY, JSON.stringify(next))
+      } catch {
+        // ignore
+      }
+      return next
+    })
+    try {
+      await fetch('/api/warehouses/positions/note', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemCode: 'KHO_DONG_LANH',
+          positionIds: [posId],
+          action: trimmed ? 'set' : 'remove',
+          note: trimmed,
+        }),
+      })
+      setDownloadToast(trimmed ? '📝 Đã lưu ghi chú vị trí' : '🗑️ Đã xóa ghi chú vị trí')
+      setTimeout(() => setDownloadToast(null), 2500)
+    } catch {
+      setDownloadToast('⚠️ Đã lưu tạm offline (chưa đồng bộ được máy chủ)')
+      setTimeout(() => setDownloadToast(null), 3000)
+    }
+  }, [])
+
+  const handleRemovePositionNote = useCallback(async (posId: string) => {
+    await handleSavePositionNote(posId, '')
+  }, [handleSavePositionNote])
+
   // Hall LOT Input modal
   const [showHallLotModal, setShowHallLotModal] = useState(false)
   const [initialHallForModal, setInitialHallForModal] = useState<HallOption | null>(null)
@@ -203,7 +274,8 @@ export default function WarehouseMapTab() {
     getDraftProposal().then(setDraftProposal)
     syncOfflineAdjustmentProposals().catch(() => {})
     syncOfflineHallLotUpdates().catch(() => {})
-  }, [])
+    fetchPositionNotes()
+  }, [fetchPositionNotes])
 
   const draftItemsMap = useMemo(() => {
     const map = new Map<string, ProposalItem>()
@@ -2378,6 +2450,7 @@ export default function WarehouseMapTab() {
     const isHighlighted = pos.id === highlightedPosId
     const isMatched = matchingPosIds.has(pos.id)
     const draftItem = draftItemsMap.get(pos.id)
+    const emptyNote = !isOccupied ? (positionNotes[pos.id] || '').trim() : ''
 
     return (
       <button
@@ -2394,6 +2467,8 @@ export default function WarehouseMapTab() {
             ? 'border-amber-400/90 ring-1 ring-amber-400/50 bg-gradient-to-b from-amber-950/50 to-[#131d33] shadow-md shadow-amber-500/20'
             : isOccupied
             ? 'bg-[#131d33] border-emerald-500/50 hover:border-emerald-400'
+            : emptyNote
+            ? 'bg-sky-950/35 border-sky-400/70 hover:border-sky-300'
             : 'bg-slate-900/60 border-dashed border-slate-700/80 hover:border-emerald-500/60'
         }`}
       >
@@ -2429,6 +2504,10 @@ export default function WarehouseMapTab() {
               <span className="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 font-mono font-black text-[9px] shadow-xs">
                 #{pos.stt || 'LOT'}
               </span>
+            ) : emptyNote ? (
+              <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/40 text-[8px] font-bold">
+                GHI CHÚ
+              </span>
             ) : (
               <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[8px] font-bold">
                 TRỐNG
@@ -2439,6 +2518,13 @@ export default function WarehouseMapTab() {
 
         {isOccupied ? (
           renderPositionCardBody(pos, isMatched)
+        ) : emptyNote ? (
+          <div
+            className="w-full mt-1 px-1.5 py-1 rounded-lg bg-sky-900/40 border border-sky-500/30 text-[10px] text-sky-200 font-semibold leading-snug line-clamp-2 break-words"
+            title={emptyNote}
+          >
+            📝 {emptyNote}
+          </div>
         ) : (
           <div className="w-full text-center py-1 text-[10px] text-emerald-500/70 font-medium">
             + Vị trí trống
@@ -3936,6 +4022,13 @@ export default function WarehouseMapTab() {
           selectedPosDetail ? draftItemsMap.has(selectedPosDetail.id) : false
         }
         onOpenDraftForPosition={pos => setDraftModalPos(pos)}
+        positionNote={
+          selectedPosDetail && !selectedPosDetail.lot_id
+            ? positionNotes[selectedPosDetail.id] || ''
+            : ''
+        }
+        onSavePositionNote={handleSavePositionNote}
+        onRemovePositionNote={handleRemovePositionNote}
       />
 
       <HallLotInputModal

@@ -7,6 +7,7 @@ import {
   Boxes,
   Settings,
   Camera,
+  Mic,
   RotateCw,
   Plus,
   Trash2,
@@ -117,10 +118,12 @@ import { playScanSound, triggerHaptic } from './_components/scannerUtils'
 import { ScannerPalletsTab } from './_components/ScannerPalletsTab'
 import { ScannerSettingsTab } from './_components/ScannerSettingsTab'
 import { StampModals } from './_components/StampModals'
+import { StampPureVoicePanel } from './_components/StampPureVoicePanel'
 import { ScannerDialogHost, scannerAlert, scannerConfirm } from './_components/ScannerDialog'
 import { LabelModals } from './_components/LabelModals'
 import { PalletDetailModal } from './_components/PalletDetailModal'
 import { PalletSwitchModal } from './_components/PalletSwitchModal'
+import { getNextSTT } from '@/lib/numberUtils'
 
 type AppTab =
   | 'label'
@@ -182,12 +185,159 @@ export default function WebScannerPage() {
   const [newTargetQtyInput, setNewTargetQtyInput] = useState<number>(30)
   const [defaultTargetQty, setDefaultTargetQty] = useState<number>(30)
   const [autoCompleteOnFull, setAutoCompleteOnFull] = useState<boolean>(true)
+  const [rememberPalletInfo, setRememberPalletInfo] = useState<boolean>(false)
+  const [lastSavedStt, setLastSavedStt] = useState<string>('')
+
+  // ── Chế độ Đóng Dấu Thuần Đọc Mã Số (Bật trong Cài đặt) ──
+  const [stampPureVoiceMode, setStampPureVoiceMode] = useState<boolean>(false)
+
+  const handleToggleStampPureVoiceMode = (val: boolean) => {
+    setStampPureVoiceMode(val)
+    try {
+      localStorage.setItem('config_stamp_pure_voice_mode', val ? 'true' : 'false')
+    } catch {}
+    triggerToast(
+      val
+        ? '🎙️ Đã BẬT chế độ Đóng Dấu Thuần Đọc Mã Số (Đã tắt Camera)'
+        : '📷 Đã chuyển về chế độ Quét Đóng Dấu bằng Camera'
+    )
+  }
+
+  // ── Chế độ Quét Nhanh Đa Ảnh (2-3 ảnh → AI tổng hợp & tự nhảy STT +1) ──
+  const [quickStampMode, setQuickStampMode] = useState<boolean>(false)
+  const [quickStampShots, setQuickStampShots] = useState<
+    Array<{ id: string; fullBase64: string; cropBase64: string | null }>
+  >([])
+  const [quickBoxCount, setQuickBoxCount] = useState<number>(30)
+  const [quickBoxWeight, setQuickBoxWeight] = useState<number>(20)
+  const [quickSubmitting, setQuickSubmitting] = useState<boolean>(false)
+
+  useEffect(() => {
+    setQuickBoxCount(targetQty || defaultTargetQty || 30)
+  }, [targetQty, defaultTargetQty, activePalletStt])
+
+  const handleToggleQuickStampMode = () => {
+    setQuickStampMode(prev => {
+      const next = !prev
+      try {
+        localStorage.setItem('config_quick_stamp_mode', next ? 'true' : 'false')
+      } catch {}
+      triggerToast(
+        next
+          ? '⚡ Đã BẬT Quét Nhanh: Chụp 1-3 ảnh liên tiếp → Bấm Xong để AI tổng hợp & tự nhảy STT+1'
+          : 'Đã TẮT Quét Nhanh: Quay về quy trình quét chuẩn'
+      )
+      return next
+    })
+  }
+
+  const PALLET_STICKY_KEY = 'config_stamp_pallet_sticky_v1'
+
+  const readPalletSticky = useCallback(() => {
+    try {
+      const raw = localStorage.getItem(PALLET_STICKY_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        return {
+          enabled: !!parsed.enabled,
+          lastStt: typeof parsed.lastStt === 'string' ? parsed.lastStt : '',
+          targetQty: Number(parsed.targetQty) > 0 ? Number(parsed.targetQty) : defaultTargetQty || 30,
+          tag: typeof parsed.tag === 'string' ? parsed.tag : '',
+          notes: typeof parsed.notes === 'string' ? parsed.notes : '',
+        }
+      }
+    } catch {}
+    return {
+      enabled: false,
+      lastStt: '',
+      targetQty: defaultTargetQty || 30,
+      tag: '',
+      notes: '',
+    }
+  }, [defaultTargetQty])
+
+  const savePalletSticky = useCallback(
+    (patch: Partial<{ enabled: boolean; lastStt: string; targetQty: number; tag: string; notes: string }>) => {
+      const current = readPalletSticky()
+      const next = { ...current, ...patch }
+      try {
+        localStorage.setItem(PALLET_STICKY_KEY, JSON.stringify(next))
+      } catch {}
+      return next
+    },
+    [readPalletSticky]
+  )
+
+  const persistPalletStickyOnUse = useCallback(
+    (stt: string, qty: number, tag?: string | null, notes?: string | null) => {
+      const clean = (stt || '').trim().toUpperCase()
+      if (!clean) return
+      setLastSavedStt(clean)
+      const current = readPalletSticky()
+      const isEnabled = rememberPalletInfo || current.enabled
+      savePalletSticky({
+        enabled: isEnabled,
+        lastStt: clean,
+        ...(isEnabled
+          ? {
+              targetQty: qty || defaultTargetQty || 30,
+              tag: (tag || '').trim(),
+              notes: (notes || '').trim(),
+            }
+          : {}),
+      })
+    },
+    [rememberPalletInfo, defaultTargetQty, readPalletSticky, savePalletSticky]
+  )
+
+  const openSwitchPalletModal = useCallback(
+    (mode?: 'new' | 'edit') => {
+      const sticky = readPalletSticky()
+      setRememberPalletInfo(sticky.enabled)
+      setLastSavedStt(sticky.lastStt || '')
+
+      const isEditMode = mode === 'edit' || (mode !== 'new' && !!activePalletStt)
+      if (isEditMode && activePalletStt) {
+        setNewSttInput(activePalletStt)
+        setNewTagInput(activePalletTag)
+        setNewNotesInput(activePalletNotes)
+        setNewTargetQtyInput(targetQty || defaultTargetQty || 30)
+      } else if (sticky.enabled) {
+        const nextStt = sticky.lastStt ? getNextSTT(sticky.lastStt) : ''
+        setNewSttInput(nextStt)
+        setNewTagInput(sticky.tag || '')
+        setNewNotesInput(sticky.notes || '')
+        setNewTargetQtyInput(sticky.targetQty || defaultTargetQty || 30)
+      } else {
+        setNewSttInput('')
+        setNewTagInput('')
+        setNewNotesInput('')
+        setNewTargetQtyInput(defaultTargetQty || 30)
+      }
+      setIsSwitchPalletModal(true)
+    },
+    [activePalletStt, activePalletTag, activePalletNotes, targetQty, defaultTargetQty, readPalletSticky]
+  )
 
   const handleToggleAutoComplete = (val: boolean) => {
     setAutoCompleteOnFull(val)
     try {
       localStorage.setItem('config_auto_complete_pallet_on_full', val ? 'true' : 'false')
     } catch {}
+  }
+
+  const handleToggleRememberPalletInfo = (val: boolean) => {
+    setRememberPalletInfo(val)
+    savePalletSticky({
+      enabled: val,
+      ...(val
+        ? {
+            targetQty: newTargetQtyInput || defaultTargetQty || 30,
+            tag: newTagInput.trim(),
+            notes: newNotesInput.trim(),
+          }
+        : {}),
+    })
   }
 
   // In-progress Pallet Startup Prompt Modal (Match Mobile App)
@@ -444,6 +594,19 @@ export default function WebScannerPage() {
       const savedAutoChot = localStorage.getItem('config_auto_complete_pallet_on_full')
       if (savedAutoChot !== null) {
         setAutoCompleteOnFull(savedAutoChot === 'true')
+      }
+
+      const savedSticky = readPalletSticky()
+      setRememberPalletInfo(savedSticky.enabled)
+      setLastSavedStt(savedSticky.lastStt || '')
+
+      const savedQuickMode = localStorage.getItem('config_quick_stamp_mode')
+      if (savedQuickMode === 'true') {
+        setQuickStampMode(true)
+      }
+      const savedPureVoice = localStorage.getItem('config_stamp_pure_voice_mode')
+      if (savedPureVoice === 'true') {
+        setStampPureVoiceMode(true)
       }
 
       const savedStampTime = localStorage.getItem('last_stamp_sync_time')
@@ -849,13 +1012,13 @@ export default function WebScannerPage() {
   }
 
   useEffect(() => {
-    if (userProfile && (activeTab === 'label' || activeTab === 'stamp')) {
+    if (userProfile && (activeTab === 'label' || (activeTab === 'stamp' && !stampPureVoiceMode))) {
       startCamera()
     } else {
       stopCamera()
     }
     return () => stopCamera()
-  }, [activeTab, userProfile])
+  }, [activeTab, userProfile, stampPureVoiceMode])
 
   // ── Flashlight Toggle ──────────────────────────────────────────
   const handleToggleTorch = async () => {
@@ -1086,14 +1249,126 @@ export default function WebScannerPage() {
     }
   }, [stampDictMap])
 
+  const handleQuickStampCapture = useCallback(async () => {
+    if (!activePalletStt) {
+      await scannerAlert({
+        title: 'Chưa có Pallet',
+        message: 'Vui lòng bấm [Chọn / Nhập STT Pallet] trước khi chụp nhanh.',
+        variant: 'warning',
+      })
+      openSwitchPalletModal('new')
+      return
+    }
+    if (quickStampShots.length >= 3) {
+      triggerToast('Đã đủ 3 ảnh cho Pallet này — bấm [Xong] để gửi AI tổng hợp!')
+      return
+    }
+    const fullBase64 = captureFrame('label')
+    if (!fullBase64) {
+      triggerToast('Không thể lấy khung hình Camera')
+      return
+    }
+    const cropBase64 = captureFrame('stamp')
+    playScanSound()
+    triggerHaptic()
+    const shotId = `qshot_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`
+    setQuickStampShots(prev => {
+      const next = [...prev, { id: shotId, fullBase64, cropBase64 }]
+      triggerToast(`📸 Đã chụp ảnh ${next.length}/3 cho Pallet ${activePalletStt}`)
+      return next
+    })
+  }, [activePalletStt, quickStampShots.length, captureFrame, openSwitchPalletModal])
+
+  const handleQuickFinishPallet = useCallback(async () => {
+    if (!activePalletStt || quickStampShots.length === 0 || quickSubmitting) return
+    setQuickSubmitting(true)
+    try {
+      const completedStt = activePalletStt.trim().toUpperCase()
+      const shots = [...quickStampShots]
+      const count = Math.max(1, targetQty || defaultTargetQty || 30)
+      const weight = 20
+      const tag = activePalletTag || null
+      const notes = activePalletNotes || null
+
+      const primary = shots[0]
+      const extras = shots.slice(1).map(s => ({
+        imageBase64: s.fullBase64,
+        croppedBase64: s.cropBase64 || s.fullBase64,
+      }))
+
+      const queueId = `offline_stamp_quick_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+      await saveOfflineStampQueueItem({
+        id: queueId,
+        pallet_stt: completedStt,
+        pallet_tag: tag,
+        pallet_notes: notes,
+        box_count: count,
+        box_weight: weight,
+        photo_base64: primary.fullBase64,
+        crop_base64: primary.cropBase64 || primary.fullBase64,
+        extra_images: extras.length > 0 ? extras : undefined,
+        system_code: systemCode || 'KHO_DONG_LANH',
+        created_at: new Date().toISOString(),
+        status: 'pending',
+      })
+
+      if (navigator.onLine) {
+        syncSingleOfflineStampQueueItem(queueId).catch(() => {})
+      }
+
+      // Lưu sticky & tự nhảy thẳng sang STT + 1 không qua modal
+      persistPalletStickyOnUse(completedStt, count, tag, notes)
+      const nextStt = getNextSTT(completedStt)
+      playScanSound()
+      triggerHaptic()
+      setQuickStampShots([])
+
+      if (nextStt && nextStt !== completedStt) {
+        setActivePalletStt(nextStt)
+        setTargetQty(count)
+        setQuickBoxCount(count)
+        setCurrentBoxes([])
+        localStorage.setItem('last_worked_pallet_stt', nextStt)
+        triggerToast(
+          `🚀 Đã gửi ${shots.length} ảnh Pallet ${completedStt} (${count} thùng) → Tự nhảy sang ${nextStt}!`
+        )
+      } else {
+        setActivePalletStt('')
+        setCurrentBoxes([])
+        localStorage.removeItem('last_worked_pallet_stt')
+        triggerToast(`🚀 Đã gửi ${shots.length} ảnh Pallet ${completedStt} (${count} thùng) cho AI!`)
+      }
+    } catch (e: any) {
+      triggerToast(`Lỗi gửi nhanh: ${e?.message || 'Không xác định'}`)
+    } finally {
+      setQuickSubmitting(false)
+    }
+  }, [
+    activePalletStt,
+    activePalletTag,
+    activePalletNotes,
+    quickStampShots,
+    quickSubmitting,
+    quickBoxCount,
+    quickBoxWeight,
+    targetQty,
+    defaultTargetQty,
+    systemCode,
+    persistPalletStickyOnUse,
+  ])
+
   const handleCaptureAndRecognize = useCallback(async () => {
+    if (activeTab === 'stamp' && quickStampMode) {
+      await handleQuickStampCapture()
+      return
+    }
     if (!activePalletStt) {
       await scannerAlert({
         title: 'Chưa có Pallet',
         message: 'Vui lòng bấm [Chọn / Nhập STT Pallet] trước khi quét tem thùng.',
         variant: 'warning',
       })
-      setIsSwitchPalletModal(true)
+      openSwitchPalletModal('new')
       return
     }
 
@@ -1105,7 +1380,7 @@ export default function WebScannerPage() {
     }
 
     await runOcrOnBase64(base64, mode)
-  }, [activePalletStt, activeTab, captureFrame, runOcrOnBase64])
+  }, [activePalletStt, activeTab, quickStampMode, handleQuickStampCapture, captureFrame, runOcrOnBase64, openSwitchPalletModal])
 
   // Cắt ảnh từ vùng tâm khung ngắm của modal upload
   const generateCroppedBase64 = useCallback((): Promise<string | null> => {
@@ -1330,6 +1605,153 @@ export default function WebScannerPage() {
     }
   }
 
+  const handleSavePureVoiceBoxesAndAdvance = async ({
+    line1,
+    line2,
+    count,
+    weight,
+    batches,
+    proofPhotoBase64,
+  }: {
+    line1: string
+    line2: string
+    count: number
+    weight: number
+    batches?: Array<{ line1: string; line2: string; count: number }>
+    proofPhotoBase64?: string | null
+  }) => {
+    if (!activePalletStt) return
+    const cleanStt = activePalletStt.trim().toUpperCase()
+    const batchList =
+      Array.isArray(batches) && batches.length > 0
+        ? batches
+        : [{ line1, line2, count }]
+
+    let startIdx = 1
+    if (currentBoxes.length > 0) {
+      const maxIdx = Math.max(...currentBoxes.map(b => parseInt(b.box_index, 10) || 0))
+      startIdx = maxIdx + 1
+    }
+
+    const rowsToInsert = []
+    let runningOffset = 0
+    let firstDec: any = null
+    let firstLine2 = line2
+
+    for (const b of batchList) {
+      if (!firstLine2 && b.line2) firstLine2 = b.line2
+      const dec = decodeStampBox(
+        { metadata: { scan_type: 'stamp', stamp_line1: b.line1, stamp_line2: b.line2 } },
+        stampDictMap
+      )
+      if (!firstDec) firstDec = dec
+
+      for (let i = 0; i < b.count; i++) {
+        const idx = startIdx + runningOffset
+        runningOffset++
+        const boxCode = `STAMP-${b.line1}-${b.line2}-${cleanStt}-${String(idx).padStart(3, '0')}`
+        rowsToInsert.push({
+          code: boxCode,
+          quantity: weight || 20,
+          unit: 'Kg',
+          semi_finished_lot_code: b.line2,
+          finished_lot_code: b.line2,
+          system_code: 'KHO_DONG_LANH',
+          status: 'printed',
+          metadata: {
+            pallet_stt: cleanStt,
+            pallet_tag: activePalletTag || undefined,
+            pallet_notes: activePalletNotes || undefined,
+            target_qty: targetQty || undefined,
+            scan_type: 'stamp',
+            stamp_line1: b.line1,
+            stamp_line2: b.line2,
+            box_index: idx,
+            sku: dec.isSpecial12 ? dec.special12Code : (dec.code || 'SKU'),
+            product_name: dec.productTitle || (dec.isSpecial12 ? dec.special12Name : 'Sản phẩm đóng dấu'),
+            spec: dec.spec || 'Ngoại lệ trọn gói',
+            shift_group: dec.factoryName,
+            region: dec.provinceName,
+            production_date: dec.rawMaterialDateStr,
+            raw_material_date: dec.rawMaterialDateStr,
+            packaging_date: dec.packagingDateStr,
+            supplier: dec.supplierCode,
+            is_special_12: dec.isSpecial12,
+            special_12_code: dec.special12Code,
+            special_12_name: dec.special12Name,
+          },
+        })
+      }
+    }
+
+    const totalAdded = rowsToInsert.length
+    const primaryDec =
+      firstDec ||
+      decodeStampBox(
+        { metadata: { scan_type: 'stamp', stamp_line1: line1, stamp_line2: line2 } },
+        stampDictMap
+      )
+
+    await saveBoxesOffline(
+      rowsToInsert,
+      cleanStt,
+      firstLine2,
+      primaryDec.productTitle || (primaryDec.isSpecial12 ? primaryDec.special12Name : 'Sản phẩm đóng dấu'),
+      primaryDec.isSpecial12 ? primaryDec.special12Code : (primaryDec.code || 'SKU'),
+      totalAdded,
+      'stamp',
+      proofPhotoBase64 || undefined
+    )
+
+    if (proofPhotoBase64) {
+      fetch('/api/stamp-queue/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'upload_only',
+          imageBase64: proofPhotoBase64,
+          palletStt: cleanStt,
+          systemCode: 'KHO_DONG_LANH',
+        }),
+      })
+        .then(res => res.json().catch(() => null))
+        .then(async data => {
+          if (data?.success && (data.fileId || data.viewUrl || data.imageUrl)) {
+            await attachStampDrivePhotoToPendingPallet(cleanStt, proofPhotoBase64, {
+              fileId: data.fileId || null,
+              viewUrl: data.viewUrl || null,
+              imageUrl: data.imageUrl || null,
+            })
+          }
+        })
+        .catch(e => console.warn('[PureVoiceProofWeb] Tải ảnh đối soát ngầm:', e))
+    }
+
+    const effectiveTarget = targetQty || defaultTargetQty || 30
+    const newTotal = currentBoxes.length + totalAdded
+    playScanSound()
+    triggerHaptic()
+
+    if (autoCompleteOnFull && newTotal >= effectiveTarget) {
+      persistPalletStickyOnUse(cleanStt, effectiveTarget, activePalletTag || null, activePalletNotes || null)
+      const nextStt = getNextSTT(cleanStt)
+      if (nextStt && nextStt !== cleanStt) {
+        setActivePalletStt(nextStt)
+        setCurrentBoxes([])
+        localStorage.setItem('last_worked_pallet_stt', nextStt)
+        triggerToast(`🎉 Đã chốt ${cleanStt} (${newTotal} thùng) → Tự nhảy sang ${nextStt}!`)
+      } else {
+        setActivePalletStt('')
+        setCurrentBoxes([])
+        localStorage.removeItem('last_worked_pallet_stt')
+        triggerToast(`🎉 Đã chốt hoàn thành Pallet ${cleanStt} (${newTotal} thùng)!`)
+      }
+    } else {
+      await loadCurrentPalletBoxes(cleanStt)
+      triggerToast(`✅ Đã lưu +${totalAdded} thùng vào ${cleanStt} (${newTotal}/${effectiveTarget})`)
+    }
+  }
+
   // ── Chụp ảnh con dấu gửi lên Server (Server Gemini AI xử lý) ──
   const handleCaptureStampPhotoForServer = async () => {
     if (!activePalletStt) {
@@ -1338,7 +1760,7 @@ export default function WebScannerPage() {
         message: 'Vui lòng chọn hoặc nhập STT Pallet trước khi chụp ảnh con dấu!',
         variant: 'warning',
       })
-      setIsSwitchPalletModal(true)
+      openSwitchPalletModal('new')
       return
     }
     const fullBase64 = captureFrame('label')
@@ -1592,6 +2014,9 @@ export default function WebScannerPage() {
         ? `🎉 ĐÃ CHỐT PALLET ${completedStt} & GỬI ${aiBoxes.length} THÙNG ĐI GIẢI MÃ AI!`
         : `🎉 ĐÃ CHỐT PALLET ${completedStt}! Đã chuyển vào Hàng chờ (Pallet Kho).`
     )
+    // Lưu lại STT & thông tin cho lần tạo kế tiếp (nếu bật ghi nhớ)
+    persistPalletStickyOnUse(completedStt, targetQty || defaultTargetQty || 30, targetTag, targetNotes)
+
     // Reset session
     setActivePalletStt('')
     setActivePalletTag('')
@@ -1600,11 +2025,7 @@ export default function WebScannerPage() {
     localStorage.removeItem('last_worked_pallet_stt')
 
     setTimeout(() => {
-      setNewSttInput('')
-      setNewTagInput('')
-      setNewNotesInput('')
-      setNewTargetQtyInput(defaultTargetQty || 30)
-      setIsSwitchPalletModal(true)
+      openSwitchPalletModal('new')
     }, 600)
   }
 
@@ -1801,11 +2222,15 @@ export default function WebScannerPage() {
 
       if (wantReset) {
         await handleResetActivePallet(cleanStt)
+        const finalTag = tagVal || existing.tag || ''
+        const finalNotes = notesVal || existing.notes || ''
+        const finalTarget = targetVal || defaultTargetQty || 30
         setActivePalletStt(cleanStt)
-        setActivePalletTag(tagVal || existing.tag || '')
-        setActivePalletNotes(notesVal || existing.notes || '')
-        setTargetQty(targetVal || 30)
+        setActivePalletTag(finalTag)
+        setActivePalletNotes(finalNotes)
+        setTargetQty(finalTarget)
         setCurrentBoxes([])
+        persistPalletStickyOnUse(cleanStt, finalTarget, finalTag, finalNotes)
         localStorage.setItem('last_worked_pallet_stt', cleanStt)
         setIsSwitchPalletModal(false)
         triggerToast(`Đã làm mới STT ${cleanStt} về 0 thùng để quét lại!`)
@@ -1813,10 +2238,14 @@ export default function WebScannerPage() {
       }
     }
 
+    const finalTag = tagVal || existing?.tag || ''
+    const finalNotes = notesVal || existing?.notes || ''
+    const finalTarget = targetVal || defaultTargetQty || 30
     setActivePalletStt(cleanStt)
-    setActivePalletTag(tagVal || existing?.tag || '')
-    setActivePalletNotes(notesVal || existing?.notes || '')
-    setTargetQty(targetVal || 30)
+    setActivePalletTag(finalTag)
+    setActivePalletNotes(finalNotes)
+    setTargetQty(finalTarget)
+    persistPalletStickyOnUse(cleanStt, finalTarget, finalTag, finalNotes)
     loadCurrentPalletBoxes(cleanStt)
     localStorage.setItem('last_worked_pallet_stt', cleanStt)
     setIsSwitchPalletModal(false)
@@ -2507,6 +2936,8 @@ export default function WebScannerPage() {
               setTargetQty={setTargetQty}
               autoCompleteOnFull={autoCompleteOnFull}
               setAutoCompleteOnFull={handleToggleAutoComplete}
+              stampPureVoiceMode={stampPureVoiceMode}
+              setStampPureVoiceMode={handleToggleStampPureVoiceMode}
               stampRulesCount={stampRulesCount}
               syncingStamp={syncingStamp}
               handleSyncStampRules={handleSyncStampRules}
@@ -2593,13 +3024,7 @@ export default function WebScannerPage() {
             {/* Pallet STT Selector Button */}
             {activePalletStt ? (
               <button
-                onClick={() => {
-                  setNewSttInput(activePalletStt)
-                  setNewTagInput(activePalletTag)
-                  setNewNotesInput(activePalletNotes)
-                  setNewTargetQtyInput(targetQty)
-                  setIsSwitchPalletModal(true)
-                }}
+                onClick={() => openSwitchPalletModal('edit')}
                 className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-left transition active:scale-[0.98] min-w-0 ${
                   activeTab === 'stamp' && !isDark
                     ? 'bg-emerald-50 hover:bg-emerald-100/80 border-emerald-200'
@@ -2639,13 +3064,7 @@ export default function WebScannerPage() {
                   STT PALLET HIỆN TẠI
                 </span>
                 <button
-                  onClick={() => {
-                    setNewSttInput('')
-                    setNewTagInput('')
-                    setNewNotesInput('')
-                    setNewTargetQtyInput(30)
-                    setIsSwitchPalletModal(true)
-                  }}
+                  onClick={() => openSwitchPalletModal('new')}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition active:scale-95 shadow-xs ${
                     activeTab === 'stamp' && !isDark
                       ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600'
@@ -2670,21 +3089,23 @@ export default function WebScannerPage() {
               </div>
 
               {/* Flash button */}
-              <button
-                onClick={handleToggleTorch}
-                className={`w-8 h-8 rounded-xl border flex items-center justify-center transition active:scale-95 ${
-                  torchActive 
-                    ? 'bg-amber-500/20 border-amber-500 text-amber-400' 
-                    : (activeTab === 'stamp' && !isDark ? 'bg-white border-emerald-200 text-emerald-700' : 'bg-slate-800/80 border-slate-700 text-slate-300')
-                }`}
-                title="Bật/tắt đèn Flash"
-              >
-                {torchActive ? <Zap size={15} /> : <ZapOff size={15} />}
-              </button>
+              {!(activeTab === 'stamp' && stampPureVoiceMode) && (
+                <button
+                  onClick={handleToggleTorch}
+                  className={`w-8 h-8 rounded-xl border flex items-center justify-center transition active:scale-95 ${
+                    torchActive 
+                      ? 'bg-amber-500/20 border-amber-500 text-amber-400' 
+                      : (activeTab === 'stamp' && !isDark ? 'bg-white border-emerald-200 text-emerald-700' : 'bg-slate-800/80 border-slate-700 text-slate-300')
+                  }`}
+                  title="Bật/tắt đèn Flash"
+                >
+                  {torchActive ? <Zap size={15} /> : <ZapOff size={15} />}
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Progress Bar (Matching Android app) or Tip Bar when no pallet */}
+          {/* Progress Bar (Matching Android app) */}
           {activePalletStt ? (
             <div className="mt-1.5 space-y-1">
               <div className="flex items-center justify-between text-[11px]">
@@ -2723,16 +3144,7 @@ export default function WebScannerPage() {
                 />
               </div>
             </div>
-          ) : (
-            <div className={`mt-1.5 flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] ${
-              activeTab === 'stamp' && !isDark
-                ? 'bg-emerald-50 border border-emerald-200 text-emerald-800 font-medium'
-                : 'bg-sky-500/10 border border-sky-500/25 text-sky-300'
-            }`}>
-              <Info size={13} className={`shrink-0 ${activeTab === 'stamp' && !isDark ? 'text-emerald-600' : 'text-sky-400'}`} />
-              <span>Bạn chưa chọn Pallet. Hãy bấm chọn Pallet để bắt đầu.</span>
-            </div>
-          )}
+          ) : null}
         </header>
       )}
 
@@ -2795,13 +3207,7 @@ export default function WebScannerPage() {
                     </p>
                   </div>
                   <button
-                    onClick={() => {
-                      setNewSttInput('')
-                      setNewTagInput('')
-                      setNewNotesInput('')
-                      setNewTargetQtyInput(30)
-                      setIsSwitchPalletModal(true)
-                    }}
+                    onClick={() => openSwitchPalletModal('new')}
                     className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-emerald-600/30 active:scale-95 transition"
                   >
                     <Plus size={15} />
@@ -2846,7 +3252,7 @@ export default function WebScannerPage() {
               <button
                 onClick={() => {
                   if (!activePalletStt) {
-                    setIsSwitchPalletModal(true)
+                    openSwitchPalletModal('new')
                     return
                   }
                   setIsManualLabelModal(true)
@@ -2913,13 +3319,7 @@ export default function WebScannerPage() {
                     <Boxes size={36} className="mx-auto text-slate-600 stroke-[1.5]" />
                     <p className="text-xs font-bold text-slate-400">Chưa có Pallet nào đang chọn</p>
                     <button
-                      onClick={() => {
-                        setNewSttInput('')
-                        setNewTagInput('')
-                        setNewNotesInput('')
-                        setNewTargetQtyInput(30)
-                        setIsSwitchPalletModal(true)
-                      }}
+                      onClick={() => openSwitchPalletModal('new')}
                       className="text-xs font-bold text-emerald-400 hover:text-emerald-300 transition"
                     >
                       + Bấm để chọn hoặc nhập Pallet mới
@@ -2993,6 +3393,23 @@ export default function WebScannerPage() {
             TAB 2: DẤU ĐÓNG (MATCH MOBILE STAMP SCANNER SCREEN LAYOUT)
            ═══════════════════════════════════════════════════════════ */}
         {activeTab === 'stamp' && (
+          stampPureVoiceMode ? (
+            <StampPureVoicePanel
+              isDark={isDark}
+              activePalletStt={activePalletStt}
+              targetQty={targetQty}
+              defaultTargetQty={defaultTargetQty}
+              autoCompleteOnFull={autoCompleteOnFull}
+              currentBoxes={currentBoxes}
+              stampDictMap={stampDictMap}
+              onOpenSelectPallet={() => openSwitchPalletModal('new')}
+              onSwitchBackToCamera={() => handleToggleStampPureVoiceMode(false)}
+              onSavePureBoxesAndAdvance={handleSavePureVoiceBoxesAndAdvance}
+              onCompletePalletManual={() => handleCompletePallet()}
+              onDeleteBox={handleDeleteBox}
+              onNavigateToPallets={() => setActiveTab('pallets')}
+            />
+          ) : (
           <div className={`flex-1 min-h-0 flex flex-col ${!isDark ? 'bg-white text-slate-800' : 'bg-[#090d16]'}`}>
             
             {/* 1. Compact Viewfinder Box (~210px matching Mobile App) */}
@@ -3068,13 +3485,7 @@ export default function WebScannerPage() {
                     </p>
                   </div>
                   <button
-                    onClick={() => {
-                      setNewSttInput('')
-                      setNewTagInput('')
-                      setNewNotesInput('')
-                      setNewTargetQtyInput(30)
-                      setIsSwitchPalletModal(true)
-                    }}
+                    onClick={() => openSwitchPalletModal('new')}
                     className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black flex items-center gap-1.5 shadow-md shadow-emerald-600/30 active:scale-95 transition"
                   >
                     <Plus size={15} />
@@ -3131,6 +3542,23 @@ export default function WebScannerPage() {
             <div className={`shrink-0 border-b px-2.5 py-2 flex items-center gap-1.5 justify-between z-10 shadow-xs overflow-x-auto scrollbar-none ${
               !isDark ? 'bg-white border-slate-200' : 'bg-[#0f172a] border-slate-800'
             }`}>
+              {/* Công tắc Quét Nhanh (giữ nguyên luồng cũ khi tắt) */}
+              <button
+                type="button"
+                onClick={handleToggleQuickStampMode}
+                className={`py-2 px-2.5 rounded-xl font-black text-xs flex items-center justify-center gap-1 whitespace-nowrap transition shrink-0 border ${
+                  quickStampMode
+                    ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-md shadow-amber-500/30'
+                    : !isDark
+                      ? 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+                      : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                }`}
+                title="Bật chế độ Quét Nhanh Kho Đông: chụp 2-3 tấm liên tiếp → 1 nút Xong gửi AI tổng hợp & tự nhảy STT+1"
+              >
+                <span>⚡</span>
+                <span>{quickStampMode ? 'Quét Nhanh: BẬT' : 'Quét Nhanh'}</span>
+              </button>
+
               {/* Nút 1: Chụp */}
               <button
                 onClick={handleCaptureAndRecognize}
@@ -3140,21 +3568,21 @@ export default function WebScannerPage() {
                     ? (!isDark ? 'bg-emerald-600/60 text-white' : 'bg-amber-500/50 text-slate-900/60')
                     : (!isDark ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-xs active:scale-[0.98]' : 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-md shadow-amber-500/30 active:scale-[0.98]')
                 }`}
-                title="Chụp con dấu mực"
+                title={quickStampMode ? 'Chụp thêm ảnh con dấu (tối đa 3 tấm)' : 'Chụp con dấu mực'}
               >
                 {isRecognizing ? (
                   <Loader2 size={15} className={`animate-spin ${!isDark ? 'text-white' : 'text-slate-950'}`} />
                 ) : (
                   <Camera size={15} className={!isDark ? 'text-white' : 'text-slate-950'} />
                 )}
-                <span>Chụp</span>
+                <span>{quickStampMode ? `Chụp (${quickStampShots.length}/3)` : 'Chụp'}</span>
               </button>
 
               {/* Nút 2: Tải Ảnh */}
               <button
                 onClick={() => {
                   if (!activePalletStt) {
-                    setIsSwitchPalletModal(true)
+                    openSwitchPalletModal('new')
                     return
                   }
                   uploadStampInputRef.current?.click()
@@ -3198,7 +3626,7 @@ export default function WebScannerPage() {
               <button
                 onClick={() => {
                   if (!activePalletStt) {
-                    setIsSwitchPalletModal(true)
+                    openSwitchPalletModal('new')
                     return
                   }
                   setManualStampLine1('')
@@ -3234,6 +3662,85 @@ export default function WebScannerPage() {
                 </button>
               )}
             </div>
+
+            {/* Khay Quét Nhanh Đa Ảnh (Chỉ hiện khi bật công tắc Quét Nhanh) */}
+            {quickStampMode && activePalletStt && (
+              <div className={`shrink-0 border-b px-3 py-2.5 space-y-2 ${
+                !isDark
+                  ? 'bg-amber-50/90 border-amber-200'
+                  : 'bg-amber-950/25 border-amber-500/30'
+              }`}>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className={`text-[11px] font-black uppercase ${!isDark ? 'text-amber-900' : 'text-amber-300'}`}>
+                    ⚡ Ảnh gom {activePalletStt} ({quickStampShots.length}/3)
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-md text-[10px] font-black font-mono ${
+                    !isDark ? 'bg-amber-200/80 text-amber-900' : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                  }`}>
+                    Mặc định x{targetQty || defaultTargetQty || 30} thùng
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {[0, 1, 2].map(idx => {
+                    const shot = quickStampShots[idx]
+                    return shot ? (
+                      <div key={shot.id} className="relative w-16 h-12 rounded-lg overflow-hidden border border-amber-400 shrink-0 bg-black">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={shot.cropBase64 || shot.fullBase64}
+                          alt={`Ảnh ${idx + 1}`}
+                          className="w-full h-full object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setQuickStampShots(prev => prev.filter(s => s.id !== shot.id))}
+                          className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-red-600 text-white flex items-center justify-center text-[10px] font-black"
+                          title="Xóa ảnh này"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={handleQuickStampCapture}
+                        className={`w-16 h-12 rounded-lg border border-dashed flex flex-col items-center justify-center text-[10px] font-bold shrink-0 transition ${
+                          !isDark
+                            ? 'border-amber-300 text-amber-700 bg-white/70 hover:bg-amber-100'
+                            : 'border-amber-500/40 text-amber-300/70 bg-slate-900/50 hover:bg-amber-500/10'
+                        }`}
+                      >
+                        <Camera size={12} />
+                        <span>+{idx + 1}</span>
+                      </button>
+                    )
+                  })}
+
+                  <button
+                    type="button"
+                    disabled={quickStampShots.length === 0 || quickSubmitting}
+                    onClick={handleQuickFinishPallet}
+                    className="flex-1 min-w-0 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-black text-xs shadow-md shadow-emerald-600/30 active:scale-[0.98] transition flex items-center justify-center gap-1.5"
+                  >
+                    {quickSubmitting ? (
+                      <Loader2 size={14} className="animate-spin shrink-0" />
+                    ) : (
+                      <CheckCheck size={15} className="shrink-0" />
+                    )}
+                    <span className="truncate">
+                      {(() => {
+                        const nextStt = getNextSTT(activePalletStt)
+                        return nextStt && nextStt !== activePalletStt
+                          ? `Xong ${activePalletStt} → Sang ${nextStt}`
+                          : `Xong ${activePalletStt} (Gửi AI)`
+                      })()}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* 3. Direct Scanned Boxes List (Matching Mobile App) */}
             <div className={`flex-1 min-h-0 flex flex-col overflow-hidden ${!isDark ? 'bg-white' : 'bg-[#090d16]'}`}>
@@ -3287,13 +3794,7 @@ export default function WebScannerPage() {
                     <Boxes size={36} className={`mx-auto stroke-[1.5] ${!isDark ? 'text-emerald-600' : 'text-slate-600'}`} />
                     <p className={`text-xs font-bold ${!isDark ? 'text-slate-800' : 'text-slate-400'}`}>Chưa có Pallet nào đang chọn</p>
                     <button
-                      onClick={() => {
-                        setNewSttInput('')
-                        setNewTagInput('')
-                        setNewNotesInput('')
-                        setNewTargetQtyInput(30)
-                        setIsSwitchPalletModal(true)
-                      }}
+                      onClick={() => openSwitchPalletModal('new')}
                       className={`text-xs font-bold transition ${!isDark ? 'text-emerald-700 hover:text-emerald-800' : 'text-amber-400 hover:text-amber-300'}`}
                     >
                       + Bấm để chọn hoặc nhập Pallet mới
@@ -3407,6 +3908,7 @@ export default function WebScannerPage() {
               </div>
             </div>
           </div>
+          )
         )}
 
         {/* ═══════════════════════════════════════════════════════════
@@ -3499,6 +4001,8 @@ export default function WebScannerPage() {
           setTargetQty={setTargetQty}
           autoCompleteOnFull={autoCompleteOnFull}
           setAutoCompleteOnFull={handleToggleAutoComplete}
+          stampPureVoiceMode={stampPureVoiceMode}
+          setStampPureVoiceMode={handleToggleStampPureVoiceMode}
           stampRulesCount={stampRulesCount}
           syncingStamp={syncingStamp}
           handleSyncStampRules={handleSyncStampRules}
@@ -3888,6 +4392,9 @@ export default function WebScannerPage() {
         defaultTargetQty={defaultTargetQty}
         autoCompleteOnFull={autoCompleteOnFull}
         setAutoCompleteOnFull={handleToggleAutoComplete}
+        rememberPalletInfo={rememberPalletInfo}
+        setRememberPalletInfo={handleToggleRememberPalletInfo}
+        lastSavedStt={lastSavedStt}
         palletsList={palletsList}
         handleSwitchToStt={handleSwitchToStt}
       />

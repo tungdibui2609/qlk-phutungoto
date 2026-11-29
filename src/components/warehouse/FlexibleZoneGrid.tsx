@@ -4,7 +4,7 @@ import { Loader2, Printer, Download, Search, Check, ChevronDown, ChevronRight, M
 import { Database } from '@/lib/database.types'
 import { TagDisplay } from '@/components/lots/TagDisplay'
 import { InView } from 'react-intersection-observer'
-import { sortPositionsByBinPriority } from '@/lib/warehouseUtils'
+import { sortPositionsByBinPriority, formatShortPositionCode } from '@/lib/warehouseUtils'
 import { canonicalizeUnit } from '@/lib/unitConversion'
 
 type Position = Database['public']['Tables']['positions']['Row']
@@ -62,9 +62,11 @@ interface FlexibleZoneGridProps {
     selectedCategoryId?: string | null
     markedPositionIds?: Set<string>
     markedNotes?: Record<string, string>
+    positionNotes?: Record<string, string>
     lockedPositionIds?: Set<string>
     loosePositions?: Record<string, any>
     onEditMarkNote?: (pos: any) => void
+    onEditPositionNote?: (pos: any) => void
     visualReviewItemsMap?: Map<string, ProposalItem>
     visualReviewTargetMap?: Map<string, ProposalItem>
     zoneProposalCounts?: Map<string, number>
@@ -107,9 +109,11 @@ export default function FlexibleZoneGrid({
     selectedCategoryId = null,
     markedPositionIds = new Set(),
     markedNotes = {},
+    positionNotes = {},
     lockedPositionIds = new Set(),
     loosePositions = {},
     onEditMarkNote,
+    onEditPositionNote,
     visualReviewItemsMap,
     visualReviewTargetMap,
     zoneProposalCounts,
@@ -502,6 +506,7 @@ export default function FlexibleZoneGrid({
         const isMarked = isPosMarked(pos)
         const isLocked = isPosLocked(pos)
         const markNote = markedNotes ? (markedNotes[pos.id] || (realIds && realIds.map((id: string) => markedNotes[id]).filter(Boolean).join('; '))) : undefined
+        const positionNote = !isOccupied && !pos.lot_id && positionNotes ? (positionNotes[pos.id] || '') : ''
 
         // Render merged big cell for virtual positions
         if (pos.isVirtual && pos.mergedCount > 1) {
@@ -509,6 +514,22 @@ export default function FlexibleZoneGrid({
                 const p = positions.find(posItem => posItem.id === id)
                 return p?.lot_id ? lotInfo[p.lot_id] : null
             }).filter(Boolean)
+
+            const emptyPosNotesMap = new Map<string, string[]>()
+            realIds.forEach((id: string) => {
+                const p = positions.find(posItem => posItem.id === id)
+                if (!p || p.lot_id || occupiedIds.has(id)) return
+                const note = (positionNotes[id] || '').trim()
+                if (!note) return
+                const shortCode = formatShortPositionCode(p.code)
+                const list = emptyPosNotesMap.get(note) || []
+                list.push(shortCode)
+                emptyPosNotesMap.set(note, list)
+            })
+            const emptyPositionNotes = Array.from(emptyPosNotesMap.entries()).map(([note, codes]) => ({
+                code: codes.join('; '),
+                note
+            }))
 
             return (
                 <MergedBigCell
@@ -520,6 +541,7 @@ export default function FlexibleZoneGrid({
                     isTargetLot={isTargetLot}
                     isMarked={isMarked}
                     markNote={markNote}
+                    emptyPositionNotes={emptyPositionNotes}
                     isLocked={isLocked}
                     aggregatedItems={pos.lot_id && lotInfo[pos.lot_id]?.items ? lotInfo[pos.lot_id].items : []}
                     isAssignmentMode={isAssignmentMode}
@@ -556,6 +578,7 @@ export default function FlexibleZoneGrid({
                 isTargetLot={isTargetLot}
                 isMarked={isMarked}
                 markNote={markNote}
+                positionNote={positionNote}
                 isLocked={isLocked}
                 looseConfig={looseConfig}
                 lotDetail={pos.lot_id ? lotInfo[pos.lot_id] : null}
@@ -566,6 +589,7 @@ export default function FlexibleZoneGrid({
                 onViewDetails={onViewDetails}
                 onPositionMenu={onPositionMenu}
                 onEditMarkNote={onEditMarkNote}
+                onEditPositionNote={onEditPositionNote}
                 isPrintPage={isPrintPage}
                 isGrouped={isGrouped}
                 isSanh={isSanh}
@@ -638,15 +662,16 @@ export default function FlexibleZoneGrid({
 
         if (isMerged) {
             const levelNames: string[] = []
-            const levelGroups: Array<{ name: string, items: any[] }> = []
+            const levelGroups: Array<{ name: string, items: any[], emptyNotes?: Array<{ code: string; note: string }> }> = []
 
             if (isBinMerged && isBigBin) {
                 const collectFromChildren = (node: ZoneTreeNode) => {
                     node.children.forEach((child: ZoneTreeNode) => {
                         levelNames.push(child.name)
                         
-                        // Collect items for this level
+                        // Collect items & empty position notes for this level
                         const levelItemMap = new Map<string, any>()
+                        const levelNoteMap = new Map<string, string[]>()
                         child.positions.forEach((p: PositionWithZone) => {
                             const lot = p.lot_id ? lotInfo[p.lot_id] : null
                             if (lot?.items) {
@@ -662,14 +687,27 @@ export default function FlexibleZoneGrid({
                                         levelItemMap.set(key, { ...item, quantity: item.quantity || 0, lotCodes: lot.code ? [lot.code] : [] })
                                     }
                                 })
+                            } else if (!occupiedIds.has(p.id)) {
+                                const note = (positionNotes[p.id] || '').trim()
+                                if (note) {
+                                    const shortCode = formatShortPositionCode(p.code)
+                                    const list = levelNoteMap.get(note) || []
+                                    list.push(shortCode)
+                                    levelNoteMap.set(note, list)
+                                }
                             }
                         })
+                        const emptyNotes = Array.from(levelNoteMap.entries()).map(([note, codes]) => ({
+                            code: codes.join('; '),
+                            note
+                        }))
                         
                         // Always push level, if size is 0 and it's print page, it will show "Trống"
-                        if (levelItemMap.size > 0 || isPrintPage) {
+                        if (levelItemMap.size > 0 || emptyNotes.length > 0 || isPrintPage) {
                             levelGroups.push({
                                 name: child.name,
-                                items: Array.from(levelItemMap.values())
+                                items: Array.from(levelItemMap.values()),
+                                emptyNotes
                             })
                         }
 
@@ -711,6 +749,20 @@ export default function FlexibleZoneGrid({
             })
             const aggregatedItems = Array.from(itemMap.values())
             const cellLots = targetPositions.map((p: any) => p.lot_id ? lotInfo[p.lot_id] : null).filter(Boolean)
+            const mergedNoteMap = new Map<string, string[]>()
+            targetPositions.forEach((p: PositionWithZone) => {
+                if (p.lot_id || occupiedIds.has(p.id)) return
+                const note = (positionNotes[p.id] || '').trim()
+                if (!note) return
+                const shortCode = formatShortPositionCode(p.code, levelNames.length > 1)
+                const list = mergedNoteMap.get(note) || []
+                list.push(shortCode)
+                mergedNoteMap.set(note, list)
+            })
+            const mergedEmptyNotes = Array.from(mergedNoteMap.entries()).map(([note, codes]) => ({
+                code: codes.join('; '),
+                note
+            }))
 
             return (
                 <div className="flex flex-col flex-1 h-full min-h-0 gap-1.5 print:gap-1">
@@ -722,6 +774,7 @@ export default function FlexibleZoneGrid({
                         isSelected={isSelected}
                         isTargetLot={isTargetLot}
                         isMarked={isPosMarked(mergedPos)}
+                        emptyPositionNotes={mergedEmptyNotes}
                         aggregatedItems={aggregatedItems}
                         isAssignmentMode={isAssignmentMode}
                         isHighlightBlinking={isHighlightBlinking}

@@ -251,6 +251,29 @@ export function extractSubPosition(code?: string | null): string {
 }
 
 /**
+ * Rút gọn mã vị trí để hiển thị trong ô lưới Excel (đã có cột Ô và hàng Tầng).
+ * Ví dụ:
+ * - K1D1A05T502 -> A2
+ * - K1D1B05T502 -> B2
+ * - K1D1C05T501 -> C1
+ * - K1D1A05T510 -> A10
+ * Nếu không khớp mẫu chuẩn, trả về mã gốc.
+ */
+export function formatShortPositionCode(code?: string | null, includeLevel = false): string {
+    if (!code) return '';
+    const trimmed = code.trim();
+    const match = trimmed.match(/^K\d+D\d+([A-Z]+)\d+T(\d)(\d+)$/i);
+    if (match) {
+        const letter = match[1].toUpperCase();
+        const levelDigit = match[2];
+        const slotNum = parseInt(match[3], 10);
+        const shortSlot = `${letter}${isNaN(slotNum) ? match[3] : slotNum}`;
+        return includeLevel ? `T${levelDigit}-${shortSlot}` : shortSlot;
+    }
+    return trimmed;
+}
+
+/**
  * Sorts positions by Bin-priority (Tier -> Bin -> Row).
  * Pattern: K1S1A01T101
  * Priority: 1. Tier (T101), 2. Bin (01), 3. Row (A)

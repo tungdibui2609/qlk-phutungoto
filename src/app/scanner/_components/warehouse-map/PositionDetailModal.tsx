@@ -1,17 +1,28 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
-import { MapPin, Package, X, CheckCircle2, ClipboardEdit } from 'lucide-react'
+import { MapPin, Package, X, CheckCircle2, ClipboardEdit, StickyNote, Check, Trash2 } from 'lucide-react'
 import type { PositionItem } from './types'
 import { formatDateVN, formatPositionQtyUnit } from './mapHelpers'
 import { formatMaterialZoneList } from '@/lib/provinces'
 import { supabase } from '@/lib/supabaseClient'
+
+const QUICK_POSITION_NOTES = [
+  'Chừa lối đi',
+  'Quạt gió / dàn lạnh',
+  'Kệ hư / chờ sửa',
+  'Để pallet rỗng',
+  'Chờ nhập hàng',
+]
 
 interface PositionDetailModalProps {
   selectedPosDetail: PositionItem | null
   setSelectedPosDetail: React.Dispatch<React.SetStateAction<PositionItem | null>>
   hasDraftItem?: boolean
   onOpenDraftForPosition?: (pos: PositionItem) => void
+  positionNote?: string
+  onSavePositionNote?: (posId: string, note: string) => Promise<void> | void
+  onRemovePositionNote?: (posId: string) => Promise<void> | void
 }
 
 export function PositionDetailModal({
@@ -19,7 +30,16 @@ export function PositionDetailModal({
   setSelectedPosDetail,
   hasDraftItem = false,
   onOpenDraftForPosition,
+  positionNote = '',
+  onSavePositionNote,
+  onRemovePositionNote,
 }: PositionDetailModalProps) {
+  const [noteInput, setNoteInput] = useState(positionNote)
+  const [savingNote, setSavingNote] = useState(false)
+
+  useEffect(() => {
+    setNoteInput(positionNote || '')
+  }, [selectedPosDetail?.id, positionNote])
   const [modalLotItemsMap, setModalLotItemsMap] = useState<
     Record<
       string,
@@ -118,9 +138,86 @@ export function PositionDetailModal({
             )}
           </div>
         ) : (
-          <div className="p-2.5 rounded-xl bg-emerald-950/60 border border-emerald-500/50 flex items-center gap-2 text-emerald-300 text-xs font-bold">
-            <CheckCircle2 size={18} className="text-emerald-400" />
-            <span>Vị trí hiện đang TRỐNG · Sẵn sàng để xếp Pallet mới</span>
+          <div className="space-y-2.5">
+            <div className="p-2.5 rounded-xl bg-emerald-950/60 border border-emerald-500/50 flex items-center gap-2 text-emerald-300 text-xs font-bold">
+              <CheckCircle2 size={18} className="text-emerald-400 shrink-0" />
+              <span>Vị trí hiện đang TRỐNG · Sẵn sàng để xếp Pallet mới</span>
+            </div>
+
+            {onSavePositionNote && (
+              <div className="p-3 rounded-xl bg-sky-950/35 border border-sky-500/40 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-sky-300 text-xs font-black uppercase tracking-wide">
+                    <StickyNote size={14} className="text-sky-400 shrink-0" />
+                    <span>Ghi chú vị trí trống</span>
+                  </div>
+                  {positionNote && onRemovePositionNote && (
+                    <button
+                      type="button"
+                      disabled={savingNote}
+                      onClick={async () => {
+                        setSavingNote(true)
+                        try {
+                          await onRemovePositionNote(selectedPosDetail.id)
+                          setNoteInput('')
+                        } finally {
+                          setSavingNote(false)
+                        }
+                      }}
+                      className="px-2 py-0.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-300 text-[10px] font-bold flex items-center gap-1 transition"
+                    >
+                      <Trash2 size={11} />
+                      <span>Xóa</span>
+                    </button>
+                  )}
+                </div>
+
+                <textarea
+                  value={noteInput}
+                  onChange={e => setNoteInput(e.target.value)}
+                  rows={2}
+                  placeholder="Nhập ghi chú cho ô trống (VD: Chừa lối đi, Kệ hư, Quạt dàn lạnh...)"
+                  className="w-full px-2.5 py-2 rounded-xl bg-slate-900/90 border border-slate-700 focus:border-sky-400 focus:outline-none text-xs text-white placeholder-slate-500 resize-none"
+                />
+
+                <div className="flex flex-wrap gap-1">
+                  {QUICK_POSITION_NOTES.map(item => (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => {
+                        setNoteInput(prev => {
+                          const trimmed = prev.trim()
+                          if (!trimmed) return item
+                          if (trimmed.includes(item)) return trimmed
+                          return `${trimmed}; ${item}`
+                        })
+                      }}
+                      className="px-2 py-0.5 rounded-lg bg-slate-800/90 hover:bg-sky-900/60 border border-slate-700 text-[10px] font-semibold text-slate-300 hover:text-sky-200 transition"
+                    >
+                      + {item}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={savingNote || noteInput.trim() === (positionNote || '').trim()}
+                  onClick={async () => {
+                    setSavingNote(true)
+                    try {
+                      await onSavePositionNote(selectedPosDetail.id, noteInput.trim())
+                    } finally {
+                      setSavingNote(false)
+                    }
+                  }}
+                  className="w-full py-2 rounded-xl bg-sky-500 hover:bg-sky-600 disabled:opacity-45 disabled:hover:bg-sky-500 text-slate-950 text-xs font-black flex items-center justify-center gap-1.5 transition active:scale-[0.99]"
+                >
+                  <Check size={14} />
+                  <span>{savingNote ? 'Đang lưu...' : 'Lưu ghi chú vị trí'}</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
 

@@ -35,6 +35,7 @@ interface ExcelPosition {
     kgQuantity?: number | null;
     tags?: string;
     notes?: string;
+    isMapPositionNote?: boolean;
     inboundDate?: string | null;
 }
 
@@ -180,6 +181,8 @@ export async function exportWarehouseToExcel(data: ExportWarehouseData) {
         row.getCell(15).value = pos.tags || '';
         row.getCell(16).value = pos.notes || '';
 
+        const isMapNoteRow = Boolean(pos.isMapPositionNote && !pos.lotCode && pos.notes);
+
         // Định dạng style cho row dữ liệu
         for (let i = 1; i <= 16; i++) {
             const cell = row.getCell(i);
@@ -204,8 +207,24 @@ export async function exportWarehouseToExcel(data: ExportWarehouseData) {
                     }
                 }
             }
-            if (!pos.lotCode) {
+            if (isMapNoteRow) {
+                cell.fill = {
+                    type: 'pattern',
+                    pattern: 'solid',
+                    fgColor: { argb: 'FEE2E2' } // Red-100: tô đỏ nổi bật hàng có ghi chú trên sơ đồ
+                };
+                cell.font = {
+                    bold: i === 7 || i === 16,
+                    italic: i === 9,
+                    color: { argb: 'B91C1C' } // Red-700
+                };
+                if (i === 16) {
+                    cell.alignment = { wrapText: true, vertical: 'middle', horizontal: 'left' };
+                }
+            } else if (!pos.lotCode) {
                 cell.font = { italic: true, color: { argb: '9CA3AF' } }; // Gray-400
+            } else if (i === 16 && pos.notes) {
+                cell.alignment = { wrapText: true, vertical: 'middle', horizontal: 'left' };
             }
         }
 
@@ -363,6 +382,11 @@ export async function exportWarehouseToExcel(data: ExportWarehouseData) {
     saveAs(new Blob([buffer]), fileName);
 }
 
+interface GridCellNote {
+    positions: string;
+    note: string;
+}
+
 interface GridCellData {
     binIndex: number;
     levelIndex: number;
@@ -375,6 +399,7 @@ interface GridCellData {
         lotCode?: string;
         lotCodes?: string[];
     }>;
+    notes?: GridCellNote[];
     isMerged?: boolean;
     rowSpan?: number;
 }
@@ -486,7 +511,11 @@ export async function exportWarehouseGridToExcel(data: ExportWarehouseGridData) 
         row.getCell(1).border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
 
         const allSanhItems: any[] = [];
-        grid.cells.forEach((c: any) => allSanhItems.push(...c.items));
+        const allSanhNotes: GridCellNote[] = [];
+        grid.cells.forEach((c: any) => {
+            if (Array.isArray(c.items)) allSanhItems.push(...c.items);
+            if (Array.isArray(c.notes)) allSanhNotes.push(...c.notes);
+        });
 
         if (totalCols >= 2) {
             try {
@@ -498,7 +527,7 @@ export async function exportWarehouseGridToExcel(data: ExportWarehouseGridData) 
 
         let estimatedTextLen = 0;
 
-        if (allSanhItems.length > 0) {
+        if (allSanhItems.length > 0 || allSanhNotes.length > 0) {
             const richText: any[] = [];
             const summary: Record<string, { name: string, qty: number, unit: string, lotCodes: Set<string> }> = {};
             allSanhItems.forEach(it => {
@@ -529,6 +558,23 @@ export async function exportWarehouseGridToExcel(data: ExportWarehouseGridData) 
                 richText.push({ text: part2, font: { size: itemFontSize, bold: true, color: { argb: '0000FF' } } });
                 if (sep) richText.push({ text: sep, font: { size: itemFontSize, color: { argb: '888888' } } });
             });
+
+            if (allSanhNotes.length > 0) {
+                if (summaryEntries.length > 0) {
+                    richText.push({ text: '    |    ', font: { size: itemFontSize, color: { argb: '888888' } } });
+                    estimatedTextLen += 9;
+                }
+                allSanhNotes.forEach((n, nIdx) => {
+                    const prefix = `• [${n.positions}] `;
+                    const noteText = n.note;
+                    const sep = nIdx < allSanhNotes.length - 1 ? '    |    ' : '';
+                    estimatedTextLen += prefix.length + noteText.length + sep.length;
+
+                    richText.push({ text: prefix, font: { size: itemFontSize, bold: true, color: { argb: '0369A1' } } });
+                    richText.push({ text: noteText, font: { size: itemFontSize, italic: true, color: { argb: '0369A1' } } });
+                    if (sep) richText.push({ text: sep, font: { size: itemFontSize, color: { argb: '888888' } } });
+                });
+            }
 
             row.getCell(2).value = { richText };
             row.getCell(2).alignment = { wrapText: true, vertical: 'middle', horizontal: 'left' };
@@ -665,25 +711,38 @@ export async function exportWarehouseGridToExcel(data: ExportWarehouseGridData) 
                             const levelIdxInOriginal = grid.levels.indexOf(lvlName);
                             const cellData = grid.cells.find((c: any) => c.binIndex === origBinIdx && c.levelIndex === levelIdxInOriginal);
 
-                            if (cellData && cellData.items.length > 0) {
-                                if (cellData.items.length > maxItems) maxItems = cellData.items.length;
+                            const hasItems = cellData && cellData.items && cellData.items.length > 0;
+                            const cellNotes: GridCellNote[] = (cellData && Array.isArray(cellData.notes)) ? cellData.notes : [];
+
+                            if (hasItems || cellNotes.length > 0) {
+                                const totalEntries = (hasItems ? cellData.items.length : 0) + cellNotes.length;
+                                if (totalEntries > maxItems) maxItems = totalEntries;
                                 const richText: any[] = [];
-                                cellData.items.forEach((it: any, itIdx: number) => {
-                                    const roundedQty = Math.round((Number(it.quantity) || 0) * 1000) / 1000;
-                                    const sttPrefix = it.batchCode ? `[${it.batchCode}] ` : '';
+                                if (hasItems) {
+                                    cellData.items.forEach((it: any, itIdx: number) => {
+                                        const roundedQty = Math.round((Number(it.quantity) || 0) * 1000) / 1000;
+                                        const sttPrefix = it.batchCode ? `[${it.batchCode}] ` : '';
 
-                                    let plSuffix = '';
-                                    if (it.lotCodes && it.lotCodes.length > 0) {
-                                        const uniquePLs = Array.from(new Set(it.lotCodes)) as string[];
-                                        plSuffix = ` (${uniquePLs.length} PL)`;
-                                    } else if (it.lotCode) {
-                                        plSuffix = ` (1 PL)`;
-                                    }
+                                        let plSuffix = '';
+                                        if (it.lotCodes && it.lotCodes.length > 0) {
+                                            const uniquePLs = Array.from(new Set(it.lotCodes)) as string[];
+                                            plSuffix = ` (${uniquePLs.length} PL)`;
+                                        } else if (it.lotCode) {
+                                            plSuffix = ` (1 PL)`;
+                                        }
 
-                                    richText.push({ text: `• ${sttPrefix}${it.productName}`, font: { bold: true, size: itemFontSize } });
-                                    richText.push({ text: ` : ${roundedQty} ${it.unit}${plSuffix}`, font: { size: itemFontSize, bold: true, color: { argb: '0000FF' } } });
+                                        richText.push({ text: `• ${sttPrefix}${it.productName}`, font: { bold: true, size: itemFontSize } });
+                                        richText.push({ text: ` : ${roundedQty} ${it.unit}${plSuffix}`, font: { size: itemFontSize, bold: true, color: { argb: '0000FF' } } });
 
-                                    if (itIdx < cellData.items.length - 1) {
+                                        if (itIdx < cellData.items.length - 1 || cellNotes.length > 0) {
+                                            richText.push({ text: '\n', font: { size: itemFontSize } });
+                                        }
+                                    });
+                                }
+                                cellNotes.forEach((n, nIdx) => {
+                                    richText.push({ text: `• [${n.positions}] `, font: { bold: true, size: itemFontSize, color: { argb: '0369A1' } } });
+                                    richText.push({ text: n.note, font: { italic: true, size: itemFontSize, color: { argb: '0369A1' } } });
+                                    if (nIdx < cellNotes.length - 1) {
                                         richText.push({ text: '\n', font: { size: itemFontSize } });
                                     }
                                 });
@@ -870,28 +929,41 @@ export async function exportWarehouseGridToExcel(data: ExportWarehouseGridData) 
                             const levelIdxInOriginal = grid.levels.indexOf(lvlName);
                             const cellData = grid.cells.find((c: any) => c.binIndex === bIdx && c.levelIndex === levelIdxInOriginal);
 
-                            if (cellData && cellData.items.length > 0) {
-                                if (cellData.items.length > maxItems) maxItems = cellData.items.length;
+                            const hasItems = cellData && cellData.items && cellData.items.length > 0;
+                            const cellNotes: GridCellNote[] = (cellData && Array.isArray(cellData.notes)) ? cellData.notes : [];
+
+                            if (hasItems || cellNotes.length > 0) {
+                                const totalEntries = (hasItems ? cellData.items.length : 0) + cellNotes.length;
+                                if (totalEntries > maxItems) maxItems = totalEntries;
                                 const richText: any[] = [];
-                                cellData.items.forEach((it: any, itIdx: number) => {
-                                    const roundedQty = Math.round((Number(it.quantity) || 0) * 1000) / 1000;
-                                    const sttPrefix = it.batchCode ? `[${it.batchCode}] ` : '';
+                                if (hasItems) {
+                                    cellData.items.forEach((it: any, itIdx: number) => {
+                                        const roundedQty = Math.round((Number(it.quantity) || 0) * 1000) / 1000;
+                                        const sttPrefix = it.batchCode ? `[${it.batchCode}] ` : '';
 
-                                    let plSuffix = '';
-                                    if (it.lotCodes && it.lotCodes.length > 0) {
-                                        const uniquePLs = Array.from(new Set(it.lotCodes)) as string[];
-                                        plSuffix = ` (${uniquePLs.length} PL)`;
-                                    } else if (it.lotCode) {
-                                        plSuffix = ` (1 PL)`;
-                                    }
+                                        let plSuffix = '';
+                                        if (it.lotCodes && it.lotCodes.length > 0) {
+                                            const uniquePLs = Array.from(new Set(it.lotCodes)) as string[];
+                                            plSuffix = ` (${uniquePLs.length} PL)`;
+                                        } else if (it.lotCode) {
+                                            plSuffix = ` (1 PL)`;
+                                        }
 
-                                    richText.push({ text: `• ${sttPrefix}${it.productName}`, font: { bold: true, size: 9 } });
-                                    richText.push({ text: ` : ${roundedQty} ${it.unit}${plSuffix}`, font: { size: 9, bold: true, color: { argb: '0000FF' } } });
+                                        richText.push({ text: `• ${sttPrefix}${it.productName}`, font: { bold: true, size: 9 } });
+                                        richText.push({ text: ` : ${roundedQty} ${it.unit}${plSuffix}`, font: { size: 9, bold: true, color: { argb: '0000FF' } } });
 
-                                    if (itIdx < cellData.items.length - 1) {
-                                        richText.push({ text: '\n', font: { size: 2 } });
-                                        richText.push({ text: '----------------------------------', font: { size: 4, color: { argb: 'BBBBBB' } } });
-                                        richText.push({ text: '\n', font: { size: 2 } });
+                                        if (itIdx < cellData.items.length - 1 || cellNotes.length > 0) {
+                                            richText.push({ text: '\n', font: { size: 2 } });
+                                            richText.push({ text: '----------------------------------', font: { size: 4, color: { argb: 'BBBBBB' } } });
+                                            richText.push({ text: '\n', font: { size: 2 } });
+                                        }
+                                    });
+                                }
+                                cellNotes.forEach((n, nIdx) => {
+                                    richText.push({ text: `• [${n.positions}] `, font: { bold: true, size: 9, color: { argb: '0369A1' } } });
+                                    richText.push({ text: n.note, font: { italic: true, size: 9, color: { argb: '0369A1' } } });
+                                    if (nIdx < cellNotes.length - 1) {
+                                        richText.push({ text: '\n', font: { size: 9 } });
                                     }
                                 });
                                 cell.value = { richText };
@@ -1048,6 +1120,7 @@ export interface ExportWarehouseLobbyData {
             x: number;
             y: number;
             code: string;
+            note?: string;
             items: Array<{
                 productName: string;
                 sku: string;
@@ -1148,6 +1221,14 @@ export async function exportWarehouseLobbyDetailToExcel(data: ExportWarehouseLob
                         });
                         contentCell.value = { richText };
                         contentCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'F0FDF4' } }; // Light green
+                    } else if (pos.note) {
+                        contentCell.value = {
+                            richText: [
+                                { text: 'Ghi chú: ', font: { bold: true, size: 8.5, color: { argb: '0369A1' } } },
+                                { text: pos.note, font: { italic: true, size: 8.5, color: { argb: '0369A1' } } }
+                            ]
+                        };
+                        contentCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'F0F9FF' } }; // Light sky
                     } else {
                         contentCell.value = { richText: [{ text: '(Trống)', font: { italic: true, size: 8, color: { argb: '9CA3AF' } } }] };
                     }

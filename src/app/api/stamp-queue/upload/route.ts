@@ -19,6 +19,7 @@ export async function POST(req: NextRequest) {
       webhookUrl: inputWebhookUrl,
       imageBase64,
       croppedBase64,
+      extraImages,
       palletStt,
       palletTag,
       palletNotes,
@@ -161,6 +162,77 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Lưu các ảnh phụ (chế độ Quét Nhanh Đa Ảnh 2-3 tấm) để AI tổng hợp và Web duyệt đối chiếu
+    const multiImageUrls: string[] = [finalImageUrl]
+    const multiCroppedUrls: string[] = [finalCropUrl || finalImageUrl]
+    const ocrImagesPayload: Array<{ base64: string; mimeType: string }> = [
+      {
+        base64: (croppedBase64 || imageBase64).replace(/^data:image\/\w+;base64,/, ''),
+        mimeType: 'image/jpeg',
+      },
+    ]
+
+    if (Array.isArray(extraImages) && extraImages.length > 0) {
+      const safeExtras = extraImages.slice(0, 4)
+      for (let idx = 0; idx < safeExtras.length; idx++) {
+        const ex = safeExtras[idx]
+        const exFull = typeof ex?.imageBase64 === 'string' ? ex.imageBase64 : ''
+        const exCrop = typeof ex?.croppedBase64 === 'string' ? ex.croppedBase64 : ''
+        if (!exFull && !exCrop) continue
+
+        let exUrl = ''
+        try {
+          const cleanEx = (exFull || exCrop).replace(/^data:image\/\w+;base64,/, '')
+          const exBuf = Buffer.from(cleanEx, 'base64')
+          const exPath = `stamp-queue/${cleanStt}_${Date.now()}_p${idx + 2}.jpg`
+          const { error: exErr } = await admin.storage
+            .from('operation-images')
+            .upload(exPath, exBuf, { contentType: 'image/jpeg', upsert: true })
+          if (!exErr) {
+            const { data: exPub } = admin.storage.from('operation-images').getPublicUrl(exPath)
+            exUrl = exPub?.publicUrl || ''
+          }
+        } catch (exSaveErr) {
+          console.warn('[StampQueue] Lỗi lưu ảnh phụ:', exSaveErr)
+        }
+
+        let exCropUrl = ''
+        if (exCrop) {
+          try {
+            const cleanExCrop = exCrop.replace(/^data:image\/\w+;base64,/, '')
+            const exCropBuf = Buffer.from(cleanExCrop, 'base64')
+            const exCropPath = `stamp-queue/crops/${cleanStt}_${Date.now()}_p${idx + 2}.jpg`
+            const { error: exCropErr } = await admin.storage
+              .from('operation-images')
+              .upload(exCropPath, exCropBuf, { contentType: 'image/jpeg', upsert: true })
+            if (!exCropErr) {
+              const { data: exCropPub } = admin.storage.from('operation-images').getPublicUrl(exCropPath)
+              exCropUrl = exCropPub?.publicUrl || ''
+            }
+          } catch {}
+        }
+
+        if (exUrl) multiImageUrls.push(exUrl)
+        if (exCropUrl || exUrl) multiCroppedUrls.push(exCropUrl || exUrl)
+
+        ocrImagesPayload.push({
+          base64: (exCrop || exFull).replace(/^data:image\/\w+;base64,/, ''),
+          mimeType: 'image/jpeg',
+        })
+      }
+    }
+
+    const initialMultiImagesMeta =
+      multiImageUrls.length > 1 || multiCroppedUrls.length > 1
+        ? {
+            multi_images: {
+              image_urls: multiImageUrls,
+              cropped_urls: multiCroppedUrls,
+            },
+            ai_image_count: ocrImagesPayload.length,
+          }
+        : null
+
     // 3. Thêm bản ghi vào bảng stamp_scan_queue (Dành cho chế độ AI Web Mẹ duyệt)
     const insertPayload: any = {
       system_code: systemCode,
@@ -176,6 +248,7 @@ export async function POST(req: NextRequest) {
       status: 'pending',
       created_by: createdBy || null,
       created_by_name: createdByName || 'Kho',
+      ...(initialMultiImagesMeta ? { decoded_json: initialMultiImagesMeta } : {}),
     }
 
     let resolvedCompanyId = companyId || null
@@ -221,21 +294,39 @@ export async function POST(req: NextRequest) {
           const geminiCfg = await resolveGeminiConfig(resolvedCompanyId)
           if (!geminiCfg) return
           const dict = await fetchServerStampDictionary(resolvedCompanyId)
-          const base64ForOcr = (croppedBase64 || imageBase64).replace(/^data:image\/\w+;base64,/, '')
           const gemRes = await recognizeStampWithGemini({
-            imageBase64: base64ForOcr,
-            mimeType: 'image/jpeg',
+            images: ocrImagesPayload,
             apiKey: geminiCfg.apiKey,
             apiKeys: geminiCfg.apiKeys,
             model: geminiCfg.model,
           })
           const decoded = buildDecodedStampPayload(gemRes.line1, gemRes.line2, dict)
+          const multiLine2List =
+            gemRes.allLine2 && gemRes.allLine2.length > 1
+              ? gemRes.allLine2.map(l2 => {
+                  const d2 = buildDecodedStampPayload(gemRes.line1, l2, dict)
+                  return {
+                    line2: l2,
+                    packagingDateStr: d2.packagingDateStr || '',
+                    rawMaterialDateStr: d2.rawMaterialDateStr || '',
+                    supplierName: d2.supplierName || '',
+                    provinceName: d2.provinceName || '',
+                  }
+                })
+              : undefined
           await admin
             .from('stamp_scan_queue')
             .update({
               stamp_line1: gemRes.line1,
               stamp_line2: gemRes.line2,
-              decoded_json: decoded,
+              decoded_json: {
+                ...(decoded as any),
+                ...(initialMultiImagesMeta || {}),
+                ...(multiLine2List ? { multi_line2_list: multiLine2List } : {}),
+                ai_confidence: gemRes.confidence ?? null,
+                ai_uncertain_notes: gemRes.uncertainNotes || null,
+                ai_image_count: gemRes.imageCount,
+              },
               status: 'decoded',
               error_message: null,
             })

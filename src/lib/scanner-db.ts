@@ -77,6 +77,7 @@ export interface OfflineStampQueueItem {
     box_weight: number
     photo_base64: string
     crop_base64?: string | null
+    extra_images?: Array<{ imageBase64?: string; croppedBase64?: string }>
     system_code?: string
     stamp_line1?: string | null
     stamp_line2?: string | null
@@ -569,6 +570,7 @@ export async function syncSingleOfflineStampQueueItem(id: string): Promise<boole
             body: JSON.stringify({
                 imageBase64: target.photo_base64,
                 croppedBase64: target.crop_base64 || target.photo_base64,
+                extraImages: target.extra_images && target.extra_images.length > 0 ? target.extra_images : undefined,
                 palletStt: target.pallet_stt,
                 palletTag: target.pallet_tag || null,
                 palletNotes: target.pallet_notes || null,

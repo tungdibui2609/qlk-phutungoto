@@ -105,14 +105,46 @@ export async function fetchServerStampDictionary(
 }
 
 export async function recognizeStampWithGemini(params: {
-  imageBase64: string
+  imageBase64?: string
   mimeType?: string
+  images?: Array<{ base64: string; mimeType?: string }>
   apiKey?: string
   apiKeys?: string[]
   model?: string
-}): Promise<{ line1: string; line2: string; rawText: string; usedKeyIndex: number; usedModel: string }> {
-  const { imageBase64, mimeType = 'image/jpeg', apiKey, apiKeys, model = 'gemini-3.5-flash' } = params
-  const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, '')
+}): Promise<{
+  line1: string
+  line2: string
+  allLine2?: string[]
+  rawText: string
+  usedKeyIndex: number
+  usedModel: string
+  confidence?: number
+  uncertainNotes?: string
+  imageCount: number
+}> {
+  const { imageBase64, mimeType = 'image/jpeg', images, apiKey, apiKeys, model = 'gemini-3.5-flash' } = params
+
+  const imageList: Array<{ base64: string; mimeType: string }> =
+    images && images.length > 0
+      ? images
+          .filter(img => !!img?.base64)
+          .slice(0, 5)
+          .map(img => ({
+            base64: img.base64.replace(/^data:image\/\w+;base64,/, ''),
+            mimeType: img.mimeType || 'image/jpeg',
+          }))
+      : imageBase64
+        ? [
+            {
+              base64: imageBase64.replace(/^data:image\/\w+;base64,/, ''),
+              mimeType,
+            },
+          ]
+        : []
+
+  if (imageList.length === 0) {
+    throw new Error('Thiếu dữ liệu ảnh để gửi Gemini AI.')
+  }
 
   const candidateKeys: string[] = (apiKeys && apiKeys.length > 0)
     ? apiKeys
@@ -134,14 +166,35 @@ export async function recognizeStampWithGemini(params: {
     'gemini-pro-latest',
   ])).filter(Boolean)
 
-  const prompt = [
-    'Bạn là hệ thống OCR công nghiệp chuyên đọc dấu mực đóng trên thùng carton.',
-    'Trong ảnh có 2 dòng chữ số đóng dấu mực gần nhau:',
-    '- Dòng 1 (mã sản phẩm): thường gồm 12 chữ số, dấu gạch ngang "-", và 1 chữ số cuối (ví dụ: 102020301001-0 hoặc 102010402001-0).',
-    '- Dòng 2 (dãy số truy xuất nguồn gốc): gồm 16 chữ số liền nhau (ví dụ: 2031103112600066 hoặc 2281021102600066).',
-    'Hãy bỏ qua hoàn toàn các chữ/số watermark thời gian camera (như Timemark 09:46, ngày tháng năm chữ Việt) hoặc ký tự không thuộc dấu mực.',
-    'Trả về JSON thuần theo đúng schema: {"line1": "...", "line2": "..."} (chỉ chứa chữ số 0-9 và dấu "-" ở line1, không giải thích thêm). Nếu không thấy dòng nào thì để chuỗi rỗng "".',
-  ].join('\n')
+  const isMultiShot = imageList.length > 1
+  const prompt = isMultiShot
+    ? [
+        `Bạn là hệ thống OCR công nghiệp chuyên đọc dấu mực đóng trên thùng carton trong kho đông lạnh.`,
+        `Bạn được cung cấp ${imageList.length} ảnh chụp từ các thùng trên CÙNG MỘT PALLET (ảnh có thể bị bọc màng co, hơi lóa, nghiêng hoặc nhòe ở một vài đoạn khác nhau).`,
+        'Quy tắc cực kỳ quan trọng:',
+        '1) DÒNG 1 (mã sản phẩm, 12 chữ số + "-" + 1 chữ số cuối, vd: 102020301001-0): Đa số các thùng trên cùng pallet là CÙNG 1 SẢN PHẨM → hãy đối chiếu chéo từng chữ số giữa tất cả các ảnh để ghép ra 1 mã Dòng 1 chính xác nhất.',
+        '2) DÒNG 2 (dãy 16 chữ số truy xuất nguồn gốc chứa ngày đóng gói & ngày nhập NL, vd: 2031103112600066): CÁC THÙNG KHÁC NHAU CÓ THỂ CÓ NGÀY THÁNG KHÁC NHAU! TUYỆT ĐỐI KHÔNG trộn chữ số ngày tháng giữa 2 ảnh có ngày khác nhau. Hãy đọc Dòng 2 của từng ảnh:',
+        '   - Đưa Dòng 2 rõ nhất / xuất hiện nhiều nhất vào trường "line2".',
+        '   - Liệt kê TẤT CẢ các Dòng 2 hợp lệ (đã loại trùng) đọc được từ các ảnh vào mảng "allLine2".',
+        'Hãy bỏ qua hoàn toàn watermark thời gian camera (Timemark, ngày giờ chữ Việt) hoặc ký tự không thuộc dấu mực.',
+        'Trả về JSON thuần theo đúng schema: {"line1": "...", "line2": "...", "allLine2": ["...", "..."], "confidence": 95, "uncertainNotes": ""}.',
+        'Trong đó: confidence là số nguyên 0-100; uncertainNotes nêu ngắn gọn nếu phát hiện nhiều ngày khác nhau hoặc chữ số còn mờ (để "" nếu rõ 100% và cùng 1 ngày).',
+      ].join('\n')
+    : [
+        'Bạn là hệ thống OCR công nghiệp chuyên đọc dấu mực đóng trên thùng carton.',
+        'Trong ảnh có 2 dòng chữ số đóng dấu mực gần nhau:',
+        '- Dòng 1 (mã sản phẩm): thường gồm 12 chữ số, dấu gạch ngang "-", và 1 chữ số cuối (ví dụ: 102020301001-0 hoặc 102010402001-0).',
+        '- Dòng 2 (dãy số truy xuất nguồn gốc): gồm 16 chữ số liền nhau (ví dụ: 2031103112600066 hoặc 2281021102600066).',
+        'Hãy bỏ qua hoàn toàn các chữ/số watermark thời gian camera (như Timemark 09:46, ngày tháng năm chữ Việt) hoặc ký tự không thuộc dấu mực.',
+        'Trả về JSON thuần theo đúng schema: {"line1": "...", "line2": "...", "confidence": 95, "uncertainNotes": ""} (chỉ chứa chữ số 0-9 và dấu "-" ở line1, không giải thích thêm). Nếu không thấy dòng nào thì để chuỗi rỗng "".',
+      ].join('\n')
+
+  const imageParts = imageList.map(img => ({
+    inlineData: {
+      mimeType: img.mimeType,
+      data: img.base64,
+    },
+  }))
 
   let lastError: any = null
 
@@ -159,15 +212,7 @@ export async function recognizeStampWithGemini(params: {
           body: JSON.stringify({
             contents: [
               {
-                parts: [
-                  { text: prompt },
-                  {
-                    inlineData: {
-                      mimeType,
-                      data: cleanBase64,
-                    },
-                  },
-                ],
+                parts: [{ text: prompt }, ...imageParts],
               },
             ],
             generationConfig: {
@@ -222,13 +267,26 @@ export async function recognizeStampWithGemini(params: {
 
         const line1 = cleanStampNumericString(String(parsed?.line1 || ''))
         const line2 = cleanStampNumericString(String(parsed?.line2 || '')).replace(/-/g, '')
+        const rawAllLine2: string[] = Array.isArray(parsed?.allLine2)
+          ? parsed.allLine2
+              .map((v: any) => cleanStampNumericString(String(v || '')).replace(/-/g, ''))
+              .filter((s: string) => s.length >= 10)
+          : []
+        const allLine2 = Array.from(new Set([line2, ...rawAllLine2].filter(Boolean)))
+        const rawConf = Number(parsed?.confidence)
+        const confidence = !isNaN(rawConf) ? Math.max(0, Math.min(100, Math.round(rawConf))) : undefined
+        const uncertainNotes = typeof parsed?.uncertainNotes === 'string' ? parsed.uncertainNotes.trim() : undefined
 
         return {
           line1,
           line2,
+          allLine2: allLine2.length > 0 ? allLine2 : undefined,
           rawText: `${line1}\n${line2}`.trim(),
           usedKeyIndex: keyIdx,
           usedModel: activeModel,
+          confidence,
+          uncertainNotes: uncertainNotes || undefined,
+          imageCount: imageList.length,
         }
       } catch (fetchErr: any) {
         lastError = fetchErr

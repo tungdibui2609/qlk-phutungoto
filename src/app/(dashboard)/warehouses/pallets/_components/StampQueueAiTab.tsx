@@ -92,7 +92,16 @@ export function StampQueueAiTab({
   const [approvingAll, setApprovingAll] = useState(false)
   const [autoApproveOnDecode, setAutoApproveOnDecode] = useState(false)
   const [zoomImageUrl, setZoomImageUrl] = useState<string | null>(null)
+  const [zoomImageList, setZoomImageList] = useState<string[]>([])
   const [toastMsg, setToastMsg] = useState<string | null>(null)
+
+  const openZoomImages = (primaryUrl: string, allUrls?: string[]) => {
+    const cleanList = Array.from(
+      new Set([primaryUrl, ...(allUrls || [])].filter((u): u is string => typeof u === 'string' && !!u.trim()))
+    )
+    setZoomImageUrl(primaryUrl)
+    setZoomImageList(cleanList)
+  }
 
   // Khôi phục cờ Tự Động Duyệt từ localStorage
   useEffect(() => {
@@ -918,6 +927,17 @@ export function StampQueueAiTab({
                 )
 
               const isGoogleDriveImage = !!item.drive_file_id || item.image_url?.includes('drive.google.com')
+              const multiImgs: string[] = Array.isArray(item.decoded_json?.multi_images?.cropped_urls) && item.decoded_json.multi_images.cropped_urls.length > 1
+                ? item.decoded_json.multi_images.cropped_urls
+                : Array.isArray(item.decoded_json?.multi_images?.image_urls) && item.decoded_json.multi_images.image_urls.length > 1
+                  ? item.decoded_json.multi_images.image_urls
+                  : []
+              const aiConfidence: number | null =
+                typeof item.decoded_json?.ai_confidence === 'number' ? item.decoded_json.ai_confidence : null
+              const aiUncertainNotes: string | null =
+                typeof item.decoded_json?.ai_uncertain_notes === 'string' && item.decoded_json.ai_uncertain_notes.trim()
+                  ? item.decoded_json.ai_uncertain_notes.trim()
+                  : null
 
               return (
                 <div
@@ -925,9 +945,10 @@ export function StampQueueAiTab({
                   className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm flex flex-col justify-between gap-3"
                 >
                   <div className="flex gap-3">
-                    {/* Thumbnail ảnh */}
+                    {/* Thumbnail ảnh (hỗ trợ đa ảnh Multi-Shot) */}
+                    <div className="flex flex-col gap-1.5 shrink-0">
                     <div
-                      onClick={() => setZoomImageUrl(item.image_url)}
+                      onClick={() => openZoomImages(item.image_url, multiImgs)}
                       className="w-28 h-28 rounded-xl bg-slate-100 dark:bg-slate-800 overflow-hidden relative cursor-zoom-in shrink-0 border border-slate-200 dark:border-slate-700 group"
                     >
                       {item.image_url ? (
@@ -967,11 +988,16 @@ export function StampQueueAiTab({
                           <span>Drive</span>
                         </div>
                       )}
+                      {multiImgs.length > 1 && (
+                        <div className="absolute top-1 right-1 px-1.5 py-0.5 rounded-md bg-amber-500 text-slate-950 text-[9px] font-black shadow-xs">
+                          📷 {multiImgs.length} ảnh
+                        </div>
+                      )}
                       {item.cropped_image_url && (
                         <div
                           onClick={(e) => {
                             e.stopPropagation()
-                            setZoomImageUrl(item.cropped_image_url!)
+                            openZoomImages(item.cropped_image_url!, multiImgs)
                           }}
                           className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded-md bg-emerald-600/90 hover:bg-emerald-700 text-white text-[9px] font-bold flex items-center gap-0.5 cursor-pointer shadow-xs z-10"
                           title="Bấm để xem ảnh cắt khung ngắm (vùng AI đọc)"
@@ -979,6 +1005,23 @@ export function StampQueueAiTab({
                           <span>✂️ Crop AI</span>
                         </div>
                       )}
+                    </div>
+                    {multiImgs.length > 1 && (
+                      <div className="flex items-center gap-1 w-28">
+                        {multiImgs.slice(0, 3).map((mUrl, mIdx) => (
+                          <button
+                            key={mIdx}
+                            type="button"
+                            onClick={() => openZoomImages(mUrl, multiImgs)}
+                            className="flex-1 h-7 rounded-md overflow-hidden border border-amber-400/70 hover:border-amber-500 bg-black"
+                            title={`Xem ảnh ${mIdx + 1}/${multiImgs.length}`}
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={mUrl} alt={`Ảnh ${mIdx + 1}`} className="w-full h-full object-cover" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     </div>
 
                     {/* Thông tin pallet & con dấu */}
@@ -988,9 +1031,26 @@ export function StampQueueAiTab({
                           <span className="px-2 py-0.5 rounded-lg bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400 text-xs font-black">
                             STT: {item.pallet_stt}
                           </span>
+                          {aiConfidence !== null && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded-md text-[10px] font-black ${
+                                aiConfidence >= 90
+                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                              }`}
+                              title="Độ tin cậy tổng hợp của AI"
+                            >
+                              AI {aiConfidence}%
+                            </span>
+                          )}
                           {item.pallet_tag && (
                             <span className="px-2 py-0.5 rounded-lg bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 text-[11px] font-bold">
                               {item.pallet_tag}
+                            </span>
+                          )}
+                          {aiUncertainNotes && (
+                            <span className="px-2 py-0.5 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-[10px] font-bold">
+                              ⚠️ {aiUncertainNotes}
                             </span>
                           )}
                           <span className="text-[11px] text-slate-500">
@@ -1044,6 +1104,33 @@ export function StampQueueAiTab({
                             className="flex-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono text-slate-900 dark:text-white"
                           />
                         </div>
+                        {Array.isArray(item.decoded_json?.multi_line2_list) &&
+                          item.decoded_json.multi_line2_list.length > 1 && (
+                            <div className="pt-1 flex flex-wrap items-center gap-1">
+                              <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                                📅 Phát hiện {item.decoded_json.multi_line2_list.length} ngày khác nhau:
+                              </span>
+                              {item.decoded_json.multi_line2_list.map((opt: any, oIdx: number) => {
+                                const isSelected = (item.stamp_line2 || '') === opt.line2
+                                return (
+                                  <button
+                                    key={oIdx}
+                                    type="button"
+                                    onClick={() => handleUpdateItemLines(item.id, item.stamp_line1 || '', opt.line2)}
+                                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition ${
+                                      isSelected
+                                        ? 'bg-amber-500 text-slate-950 border-amber-500'
+                                        : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-700 hover:bg-amber-100'
+                                    }`}
+                                    title={`Chọn Dòng 2: ${opt.line2}`}
+                                  >
+                                    {opt.packagingDateStr ? `ĐG ${opt.packagingDateStr}` : opt.line2}
+                                    {opt.rawMaterialDateStr ? ` · NL ${opt.rawMaterialDateStr}` : ''}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          )}
                       </div>
                     </div>
                   </div>
@@ -1452,18 +1539,21 @@ export function StampQueueAiTab({
       {/* Modal Phóng to ảnh đối chiếu */}
       {zoomImageUrl && (
         <div
-          onClick={() => setZoomImageUrl(null)}
+          onClick={() => { setZoomImageUrl(null); setZoomImageList([]) }}
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div
             onClick={e => e.stopPropagation()}
             className="relative max-w-3xl max-h-[90vh] bg-slate-900 rounded-2xl overflow-hidden shadow-2xl flex flex-col"
           >
-            <div className="flex items-center justify-between p-3 border-b border-slate-800 text-white">
-              <span className="text-xs font-bold">Ảnh con dấu gốc đối chiếu</span>
+            <div className="flex items-center justify-between p-3 border-b border-slate-800 text-white gap-3">
+              <span className="text-xs font-bold">
+                Ảnh con dấu gốc đối chiếu
+                {zoomImageList.length > 1 && ` (${zoomImageList.indexOf(zoomImageUrl) + 1}/${zoomImageList.length})`}
+              </span>
               <button
                 type="button"
-                onClick={() => setZoomImageUrl(null)}
+                onClick={() => { setZoomImageUrl(null); setZoomImageList([]) }}
                 className="p-1 text-slate-400 hover:text-white"
               >
                 <X size={18} />
@@ -1486,9 +1576,27 @@ export function StampQueueAiTab({
                     target.src = zoomImageUrl
                   }
                 }}
-                className="max-h-[75vh] w-auto object-contain rounded-lg"
+                className="max-h-[70vh] w-auto object-contain rounded-lg"
               />
             </div>
+            {zoomImageList.length > 1 && (
+              <div className="flex items-center justify-center gap-2 p-2.5 border-t border-slate-800 bg-slate-950/70">
+                {zoomImageList.map((u, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setZoomImageUrl(u)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition ${
+                      u === zoomImageUrl
+                        ? 'bg-amber-500 text-slate-950 border-amber-400'
+                        : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                    }`}
+                  >
+                    Ảnh {idx + 1}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

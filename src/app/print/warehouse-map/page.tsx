@@ -11,7 +11,7 @@ import { PrintHeader } from '@/components/print/PrintHeader'
 import { EditableText } from '@/components/print/PrintHelpers'
 import FlexibleZoneGrid from '@/components/warehouse/FlexibleZoneGrid'
 import { Database } from '@/lib/database.types'
-import { groupWarehouseData, parsePositionCodeFallback, sortPositionsByBinPriority, extractSubPosition, comparePositionsByBinAndLevel } from '@/lib/warehouseUtils'
+import { groupWarehouseData, parsePositionCodeFallback, sortPositionsByBinPriority, extractSubPosition, comparePositionsByBinAndLevel, formatShortPositionCode } from '@/lib/warehouseUtils'
 import { exportWarehouseToExcel, exportWarehouseGridToExcel, exportWarehouseLobbyDetailToExcel, ExportWarehouseLobbyData, exportMarkedPositionsToExcel } from '@/lib/warehouseExcelExport'
 import { advancedMatchSearch } from '@/lib/searchUtils'
 import { FileSpreadsheet } from 'lucide-react'
@@ -62,6 +62,7 @@ export default function WarehouseMapPrintPage() {
     const [onlyMarked, setOnlyMarked] = useState(onlyMarkedParam)
     const [markedPositionIds, setMarkedPositionIds] = useState<Set<string>>(new Set())
     const [markedNotes, setMarkedNotes] = useState<Record<string, string>>({})
+    const [positionNotes, setPositionNotes] = useState<Record<string, string>>({})
     const [lockedPositionIds, setLockedPositionIds] = useState<Set<string>>(new Set())
     const [localSearchTerm, setLocalSearchTerm] = useState(searchTerm)
 
@@ -109,6 +110,29 @@ export default function WarehouseMapPrintPage() {
         } catch (err) {
             console.error('Error loading locked positions in print page:', err)
         }
+
+        try {
+            const noteKey = `warehouse_position_notes_${systemType}`
+            const rawNotes = localStorage.getItem(noteKey)
+            if (rawNotes) {
+                const parsedNotes = JSON.parse(rawNotes)
+                if (parsedNotes && typeof parsedNotes === 'object' && !Array.isArray(parsedNotes)) {
+                    setPositionNotes(parsedNotes)
+                }
+            }
+        } catch (err) {
+            console.error('Error loading position notes in print page:', err)
+        }
+
+        // Sync latest position notes from backend API
+        fetch(`/api/warehouses/positions/note?systemCode=${encodeURIComponent(systemType)}`)
+            .then(res => res.ok ? res.json() : null)
+            .then(data => {
+                if (data?.positionNotes && typeof data.positionNotes === 'object') {
+                    setPositionNotes(data.positionNotes)
+                }
+            })
+            .catch(err => console.warn('Could not sync position notes in print page:', err))
     }, [systemType])
 
     useEffect(() => {
@@ -776,7 +800,10 @@ export default function WarehouseMapPrintPage() {
             const level = path[3]?.name || (path.length > 4 ? path[path.length - 1].name : (parsed?.level || '-'))
             const subPosition = extractSubPosition(p.code) || parsed?.subPosition || ''
 
-            if (!lot) return [{ code: p.code, warehouse, row, bin, level, subPosition, notes: '', inboundDate: null }]
+            if (!lot) {
+                const mapNote = !occupiedIds.has(p.id) ? (positionNotes[p.id] || '').trim() : ''
+                return [{ code: p.code, warehouse, row, bin, level, subPosition, notes: mapNote, isMapPositionNote: Boolean(mapNote), inboundDate: null }]
+            }
             return lot.items.map((item: any) => ({
                 code: p.code, warehouse, row, bin, level, subPosition,
                 inboundDate: lot.inbound_date || null,
@@ -806,20 +833,41 @@ export default function WarehouseMapPrintPage() {
             return current.name;
         }
 
+        const collectEmptyNotes = (posList: PositionWithZone[], includeLevel = false) => {
+            const grouped = new Map<string, string[]>()
+            const sorted = sortPositionsByBinPriority(posList)
+            sorted.forEach(p => {
+                if (p.lot_id || occupiedIds.has(p.id)) return
+                const note = (positionNotes[p.id] || '').trim()
+                if (!note) return
+                const shortCode = formatShortPositionCode(p.code, includeLevel)
+                const list = grouped.get(note) || []
+                if (!list.includes(shortCode)) list.push(shortCode)
+                grouped.set(note, list)
+            })
+            return Array.from(grouped.entries()).map(([note, codes]) => ({
+                positions: codes.join('; '),
+                note
+            }))
+        }
+
         roots.forEach(root => {
             const parentName = getTopParentName(root);
             const bins = filteredZones.filter(z => z.parent_id === root.id)
             if (bins.length === 0) {
                 const items: any[] = []
+                const sanhPositions: PositionWithZone[] = []
                 const collect = (zoneId: string) => {
                     filteredPositions.filter(p => p.zone_id === zoneId).forEach(p => {
+                        sanhPositions.push(p)
                         const lot = p.lot_id ? lotInfo[p.lot_id] : null
                         if (lot?.items) lot.items.forEach((it: any) => items.push({ productName: displayInternalCode && it.internal_name ? it.internal_name : it.product_name, sku: displayInternalCode && it.internal_code ? it.internal_code : it.sku, unit: it.unit, quantity: it.quantity, lotCode: lot.code, lotCodes: lot.code ? [lot.code] : [], batchCode: lot.batch_code, lotTags: it.tags }))
                     })
                     filteredZones.filter(z => z.parent_id === zoneId).forEach(child => collect(child.id))
                 }
                 collect(root.id)
-                if (items.length > 0 || /S[ẢảÀà]nh/i.test(root.name)) grids.push({ name: root.name, parentName, bins: [], levels: [], cells: [{ binIndex: 0, levelIndex: 0, items }] })
+                const notes = collectEmptyNotes(sanhPositions, false)
+                if (items.length > 0 || notes.length > 0 || /S[ẢảÀà]nh/i.test(root.name)) grids.push({ name: root.name, parentName, bins: [], levels: [], cells: [{ binIndex: 0, levelIndex: 0, items, notes }] })
                 return
             }
             bins.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
@@ -835,8 +883,10 @@ export default function WarehouseMapPrintPage() {
             bins.forEach((bin, binIdx) => {
                 if (mergedZones.has(bin.id) && sortedLevels.length > 0) {
                     const aggregated = new Map<string, any>()
+                    const mergedPosList: PositionWithZone[] = []
                     const collect = (zoneId: string) => {
                         filteredPositions.filter(p => p.zone_id === zoneId).forEach(p => {
+                            mergedPosList.push(p)
                             const lot = p.lot_id ? lotInfo[p.lot_id] : null
                             if (lot?.items) lot.items.forEach((it: any) => { 
                                 const key = `${canonicalizeUnit(it.sku || it.product_id)}_${canonicalizeUnit(it.unit)}`;
@@ -861,13 +911,15 @@ export default function WarehouseMapPrintPage() {
                         filteredZones.filter(z => z.parent_id === zoneId).forEach(child => collect(child.id))
                     }
                     collect(bin.id)
-                    cells.push({ binIndex: binIdx, levelIndex: 0, items: Array.from(aggregated.values()), isMerged: true, rowSpan: sortedLevels.length })
+                    const notes = collectEmptyNotes(mergedPosList, sortedLevels.length > 1)
+                    cells.push({ binIndex: binIdx, levelIndex: 0, items: Array.from(aggregated.values()), notes, isMerged: true, rowSpan: sortedLevels.length })
                 } else {
                     sortedLevels.forEach((lvlName, lvlIdx) => {
                         const levelZone = filteredZones.find(z => z.parent_id === bin.id && z.name === lvlName)
                         const aggregated = new Map<string, any>()
                         const targetZoneId = levelZone ? levelZone.id : (lvlName === 'DỮ LIỆU' ? bin.id : null)
-                        if (targetZoneId) filteredPositions.filter(p => p.zone_id === targetZoneId).forEach(p => { 
+                        const cellPositions = targetZoneId ? filteredPositions.filter(p => p.zone_id === targetZoneId) : []
+                        cellPositions.forEach(p => { 
                             const lot = p.lot_id ? lotInfo[p.lot_id] : null; 
                             if (lot?.items) lot.items.forEach((it: any) => { 
                                 const key = `${canonicalizeUnit(it.sku || it.product_id)}_${canonicalizeUnit(it.unit)}`;
@@ -889,7 +941,8 @@ export default function WarehouseMapPrintPage() {
                                 }
                             }) 
                         })
-                        cells.push({ binIndex: binIdx, levelIndex: lvlIdx, items: Array.from(aggregated.values()) })
+                        const notes = collectEmptyNotes(cellPositions, false)
+                        cells.push({ binIndex: binIdx, levelIndex: lvlIdx, items: Array.from(aggregated.values()), notes })
                     })
                 }
             })
@@ -907,6 +960,7 @@ export default function WarehouseMapPrintPage() {
             const sortedPos = sortPositionsByBinPriority(filteredPositions.filter(p => p.zone_id === lobby.id));
             const excelPositions = sortedPos.map((p, idx) => ({
                 x: idx % columns, y: Math.floor(idx / columns), code: p.code,
+                note: (!p.lot_id && !occupiedIds.has(p.id)) ? (positionNotes[p.id] || '') : '',
                 items: (p.lot_id ? lotInfo[p.lot_id] : null)?.items?.map((it: any) => ({ productName: displayInternalCode && it.internal_name ? it.internal_name : it.product_name, sku: displayInternalCode && it.internal_code ? it.internal_code : it.sku, unit: it.unit, quantity: it.quantity, lotCode: (p.lot_id ? lotInfo[p.lot_id] : null).code, batchCode: (p.lot_id ? lotInfo[p.lot_id] : null).batch_code, lotTags: it.tags })) || []
             }));
             return { name: lobby.name, parentName: filteredZones.find(z => z.id === lobby.parent_id)?.name, columns, positions: excelPositions };
@@ -1556,6 +1610,7 @@ export default function WarehouseMapPrintPage() {
                                     onToggleCheckedZone={handleToggleCheckedZone}
                                     markedPositionIds={markedPositionIds}
                                     markedNotes={markedNotes}
+                                    positionNotes={positionNotes}
                                     lockedPositionIds={lockedPositionIds}
                                 />
                             </div>
@@ -1621,13 +1676,20 @@ export default function WarehouseMapPrintPage() {
 
                                                 // Case 2: Empty position
                                                 const markNote = markedNotes[p.id]
+                                                const posNote = !occupiedIds.has(p.id) ? (positionNotes[p.id] || '').trim() : ''
                                                 return (
-                                                    <tr key={p.id} className="text-[12px] hover:bg-gray-50/50 transition-colors italic text-gray-400 bg-gray-50/5">
-                                                        <td className="px-3 py-2 border-r border-gray-300 font-bold not-italic text-gray-600">
+                                                    <tr key={p.id} className={`text-[12px] transition-colors ${posNote ? 'bg-red-100/90 hover:bg-red-100 text-red-700' : 'hover:bg-gray-50/50 italic text-gray-400 bg-gray-50/5'}`}>
+                                                        <td className={`px-3 py-2 border-r border-gray-300 font-bold not-italic ${posNote ? 'text-red-700' : 'text-gray-600'}`}>
                                                             {p.code}
                                                         </td>
                                                         <td className="px-3 py-2 border-r border-gray-300" colSpan={6}>
-                                                            (Vị trí trống){markNote ? ` - [Đánh dấu: ${markNote}]` : (markedPositionIds.has(p.id) ? ' - [Đã đánh dấu kiểm tra]' : '')}
+                                                            <span className="italic">(Vị trí trống)</span>
+                                                            {posNote && (
+                                                                <span className="not-italic font-bold text-red-700 ml-1.5">
+                                                                    — Ghi chú: {posNote}
+                                                                </span>
+                                                            )}
+                                                            {markNote ? ` - [Đánh dấu: ${markNote}]` : (markedPositionIds.has(p.id) ? ' - [Đã đánh dấu kiểm tra]' : '')}
                                                         </td>
                                                     </tr>
                                                 )

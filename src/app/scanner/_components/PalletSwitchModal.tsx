@@ -5,6 +5,7 @@ import { RotateCw, X, Search, ArrowRightLeft, MapPin, Check, Loader2, ArrowRight
 import type { PalletItem } from './types'
 import { normalizeText } from './scannerUtils'
 import { supabase } from '@/lib/supabaseClient'
+import { getNextSTT } from '@/lib/numberUtils'
 
 interface PalletSwitchModalProps {
   isSwitchPalletModal: boolean
@@ -21,6 +22,9 @@ interface PalletSwitchModalProps {
   defaultTargetQty?: number
   autoCompleteOnFull?: boolean
   setAutoCompleteOnFull?: (val: boolean) => void
+  rememberPalletInfo?: boolean
+  setRememberPalletInfo?: (val: boolean) => void
+  lastSavedStt?: string
   palletsList: PalletItem[]
   handleSwitchToStt: (
     cleanStt: string,
@@ -45,6 +49,9 @@ export function PalletSwitchModal({
   defaultTargetQty = 30,
   autoCompleteOnFull = true,
   setAutoCompleteOnFull,
+  rememberPalletInfo = false,
+  setRememberPalletInfo,
+  lastSavedStt = '',
   palletsList,
   handleSwitchToStt,
 }: PalletSwitchModalProps) {
@@ -58,6 +65,12 @@ export function PalletSwitchModal({
   const [viewportHeight, setViewportHeight] = useState<number | null>(null)
   const [viewportOffsetTop, setViewportOffsetTop] = useState<number>(0)
   const [showExtraFields, setShowExtraFields] = useState<boolean>(() => !!(newTagInput.trim() || newNotesInput.trim()))
+
+  useEffect(() => {
+    if (isSwitchPalletModal && (newTagInput.trim() || newNotesInput.trim())) {
+      setShowExtraFields(true)
+    }
+  }, [isSwitchPalletModal, newTagInput, newNotesInput])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -214,9 +227,26 @@ export function PalletSwitchModal({
             {/* Hàng 1: STT PALLET & CHỈ TIÊU SỐ THÙNG & NÚT VÀO QUÉT NHANH */}
             <div className="flex gap-2 items-end">
               <div className="flex-1 min-w-0">
-                <label className="text-[10px] text-slate-400 font-bold block mb-1">
-                  MÃ STT PALLET *:
-                </label>
+                <div className="flex items-center justify-between gap-1 mb-1">
+                  <label className="text-[10px] text-slate-400 font-bold block">
+                    MÃ STT PALLET *:
+                  </label>
+                  {(() => {
+                    const baseStt = (activePalletStt || lastSavedStt || '').trim()
+                    const nextSuggestion = baseStt ? getNextSTT(baseStt) : ''
+                    if (!nextSuggestion || nextSuggestion === newSttInput.trim().toUpperCase()) return null
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setNewSttInput(nextSuggestion)}
+                        className="px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-[10px] font-black text-amber-300 hover:bg-amber-500/30 transition cursor-pointer shrink-0"
+                        title={`Điền nhanh STT tiếp theo: ${nextSuggestion}`}
+                      >
+                        ⚡ +1 ({nextSuggestion})
+                      </button>
+                    )
+                  })()}
+                </div>
                 <div className="relative flex items-center">
                   <input
                     type="text"
@@ -295,6 +325,23 @@ export function PalletSwitchModal({
                 </span>
               </div>
             </label>
+
+            {/* Hàng 2B: Dấu tích lưu thông tin cho lần sau & tự tăng STT +1 */}
+            {setRememberPalletInfo && (
+              <label className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-amber-950/20 border border-amber-700/40 cursor-pointer hover:bg-amber-950/35 transition select-none">
+                <input
+                  type="checkbox"
+                  checked={rememberPalletInfo}
+                  onChange={e => setRememberPalletInfo(e.target.checked)}
+                  className="rounded accent-amber-500 w-3.5 h-3.5 cursor-pointer shrink-0"
+                />
+                <div className="flex-1 min-w-0">
+                  <span className="text-[11px] font-bold text-amber-300 block truncate">
+                    Lưu thông tin cho lần sau (tự tăng STT +1)
+                  </span>
+                </div>
+              </label>
+            )}
 
             {/* Thu gọn / mở rộng Mã Phụ (Tag) & Ghi chú để form thoáng đãng */}
             <div className="pt-0.5">

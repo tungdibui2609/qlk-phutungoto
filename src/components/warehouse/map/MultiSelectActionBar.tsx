@@ -1,6 +1,6 @@
 'use client'
 import { useMemo, useState, useRef, useEffect } from 'react'
-import { FileOutput, ArrowDownToLine, ArrowRightLeft, PackageMinus, X, Tag, Trash2, ChevronDown, Printer, Zap, MapPinOff, MapPin, Layers, Copy, Bookmark, FileSpreadsheet, Briefcase, Wrench, Lock, Unlock, Calendar, PackageOpen, Scale } from 'lucide-react'
+import { FileOutput, ArrowDownToLine, ArrowRightLeft, PackageMinus, X, Tag, Trash2, ChevronDown, Printer, Zap, MapPinOff, MapPin, Layers, Copy, Bookmark, FileSpreadsheet, Briefcase, Wrench, Lock, Unlock, Calendar, PackageOpen, Scale, StickyNote } from 'lucide-react'
 import { Database } from '@/lib/database.types'
 import { canonicalizeUnit } from '@/lib/unitConversion'
 
@@ -36,6 +36,7 @@ interface MultiSelectActionBarProps {
     onOpenMarkModal?: (posIds: string[]) => void
     onUnmarkPositions?: (posIds: string[]) => void
     isMarked?: (posId: string) => boolean
+    onOpenPositionNoteModal?: (posIds: string[]) => void
     onToggleLock?: (posIds: string[]) => void
     isLocked?: (posId: string) => boolean
     onOpenLooseModal?: (posIds: string[]) => void
@@ -66,6 +67,7 @@ export default function MultiSelectActionBar({
     onOpenMarkModal,
     onUnmarkPositions,
     isMarked,
+    onOpenPositionNoteModal,
     onToggleLock,
     isLocked,
     onOpenLooseModal,
@@ -183,6 +185,10 @@ export default function MultiSelectActionBar({
             if (p.lot_id) lotIds.add(p.lot_id)
         })
         return lotIds
+    }, [selectedPositions])
+
+    const selectedEmptyPositionIds = useMemo(() => {
+        return selectedPositions.filter(p => !p.lot_id).map(p => p.id)
     }, [selectedPositions])
 
     const allSelectedMarked = useMemo(() => {
@@ -455,6 +461,29 @@ export default function MultiSelectActionBar({
 
                                             {/* Cột 2: Đánh dấu, Khóa, Hàng lẻ & Gỡ vị trí */}
                                             <div className="space-y-0.5 sm:border-l sm:border-gray-100 sm:dark:border-gray-700/70 sm:pl-1.5 border-t sm:border-t-0 border-gray-100 dark:border-gray-700/70 pt-1 sm:pt-0">
+                                                {/* Ghi chú vị trí trống */}
+                                                {onOpenPositionNoteModal && (
+                                                    <button
+                                                        onClick={() => {
+                                                            onOpenPositionNoteModal(Array.from(selectedPositionIds))
+                                                            setIsLocationMenuOpen(false)
+                                                        }}
+                                                        disabled={selectedEmptyPositionIds.length === 0}
+                                                        className="w-full flex items-center gap-2.5 px-2.5 py-2 text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-sky-50 dark:hover:bg-sky-900/40 rounded-xl transition-colors text-left disabled:opacity-45 disabled:cursor-not-allowed group cursor-pointer"
+                                                        title={selectedEmptyPositionIds.length === 0 ? 'Chỉ áp dụng cho vị trí trống (không có hàng)' : `Ghi chú cho ${selectedEmptyPositionIds.length} vị trí trống`}
+                                                    >
+                                                        <StickyNote size={15} className="text-sky-600 dark:text-sky-400 group-hover:scale-110 transition-transform shrink-0" />
+                                                        <div className="flex flex-col min-w-0">
+                                                            <span className="font-bold text-sky-700 dark:text-sky-300 truncate">
+                                                                Ghi chú vị trí ({selectedEmptyPositionIds.length} trống)
+                                                            </span>
+                                                            <span className="text-[10px] text-gray-400 font-normal truncate">
+                                                                Chỉ áp dụng ô không có hàng
+                                                            </span>
+                                                        </div>
+                                                    </button>
+                                                )}
+
                                                 {/* Đánh dấu kiểm tra */}
                                                 {(onToggleMark || onOpenMarkModal) && (
                                                     <>

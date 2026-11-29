@@ -24,6 +24,7 @@ import {
   Moon,
   Palette,
   ChevronRight,
+  Fingerprint,
 } from 'lucide-react'
 import { useScannerTheme, SCANNER_THEME_TAB_META } from './ScannerThemeContext'
 import type { ScannerTab, ScannerUserProfile } from './types'
@@ -52,6 +53,8 @@ interface ScannerSettingsTabProps {
   setTargetQty: React.Dispatch<React.SetStateAction<number>>
   autoCompleteOnFull?: boolean
   setAutoCompleteOnFull?: (val: boolean) => void
+  stampPureVoiceMode?: boolean
+  setStampPureVoiceMode?: (val: boolean) => void
   stampRulesCount: number
   syncingStamp: boolean
   handleSyncStampRules: () => Promise<void>
@@ -91,6 +94,8 @@ export function ScannerSettingsTab({
   setTargetQty,
   autoCompleteOnFull = true,
   setAutoCompleteOnFull,
+  stampPureVoiceMode = false,
+  setStampPureVoiceMode,
   stampRulesCount,
   syncingStamp,
   handleSyncStampRules,
@@ -123,6 +128,9 @@ export function ScannerSettingsTab({
   // Thời gian cập nhật lần cuối
   const [lastStampSync, setLastStampSync] = useState<string | null>(null)
   const [lastLotsSync, setLastLotsSync] = useState<string | null>(null)
+  const [stampCorpusCount, setStampCorpusCount] = useState<number>(0)
+  const [lastStampCorpusSync, setLastStampCorpusSync] = useState<string | null>(null)
+  const [syncingStampCorpus, setSyncingStampCorpus] = useState<boolean>(false)
   const [autoSyncEnabled, setAutoSyncEnabled] = useState<boolean>(true)
   const [autoTranscribeVoice, setAutoTranscribeVoice] = useState<boolean>(false)
 
@@ -142,6 +150,16 @@ export function ScannerSettingsTab({
       setMapOfflineInfo(await getWarehouseMapOfflineInfoAsync())
       const sSync = localStorage.getItem('last_stamp_sync_time')
       if (sSync) setLastStampSync(sSync)
+
+      const cSync = localStorage.getItem('last_stamp_corpus_sync_time')
+      if (cSync) setLastStampCorpusSync(cSync)
+      const rawCorpus = localStorage.getItem('stamp_corpus_cache_v1')
+      if (rawCorpus) {
+        const parsedCorpus = JSON.parse(rawCorpus)
+        const l1 = Array.isArray(parsedCorpus?.line1List) ? parsedCorpus.line1List.length : 0
+        const l2 = Array.isArray(parsedCorpus?.line2List) ? parsedCorpus.line2List.length : 0
+        setStampCorpusCount(l1 + l2)
+      }
 
       const lSync = await getOfflineMeta('lots_last_synced_at')
       if (lSync) setLastLotsSync(lSync)
@@ -207,6 +225,87 @@ export function ScannerSettingsTab({
     }
   }
 
+  const syncStampCorpusWeb = async (silent = false) => {
+    setSyncingStampCorpus(true)
+    try {
+      const l1Map = new Map<string, { line1: string; productTitle?: string }>()
+      const l2Set = new Set<string>()
+
+      try {
+        const existing = localStorage.getItem('stamp_corpus_cache_v1')
+        if (existing) {
+          const parsed = JSON.parse(existing)
+          if (Array.isArray(parsed?.line1List)) {
+            parsed.line1List.forEach((x: any) => {
+              if (x?.line1) l1Map.set(x.line1, x)
+            })
+          }
+          if (Array.isArray(parsed?.line2List)) {
+            parsed.line2List.forEach((x: any) => {
+              if (typeof x === 'string' && x.length === 16) l2Set.add(x)
+            })
+          }
+        }
+      } catch {}
+
+      const rpcRes = await (supabase as any).rpc('get_distinct_stamp_corpus', {
+        p_system_code: systemCode || 'KHO_DONG_LANH',
+      })
+
+      if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === 'object') {
+        const dataObj = rpcRes.data as any
+        if (Array.isArray(dataObj.line1List)) {
+          dataObj.line1List.forEach((x: any) => {
+            if (x?.line1 && !l1Map.has(x.line1)) {
+              l1Map.set(x.line1, { line1: String(x.line1), productTitle: x.productTitle || undefined })
+            }
+          })
+        }
+        if (Array.isArray(dataObj.line2List)) {
+          dataObj.line2List.forEach((x: any) => {
+            const d2 = String(x || '').replace(/[^0-9]/g, '')
+            if (d2.length === 16) l2Set.add(d2)
+          })
+        }
+      } else {
+        throw new Error(rpcRes.error?.message || 'Không thể tải dữ liệu con dấu từ máy chủ')
+      }
+
+      const merged = {
+        line1List: Array.from(l1Map.values()).slice(0, 500),
+        line2List: Array.from(l2Set).slice(0, 1000),
+      }
+      const nowIso = new Date().toISOString()
+      localStorage.setItem('stamp_corpus_cache_v1', JSON.stringify(merged))
+      localStorage.setItem('last_stamp_corpus_sync_time', nowIso)
+
+      const total = merged.line1List.length + merged.line2List.length
+      setStampCorpusCount(total)
+      setLastStampCorpusSync(nowIso)
+
+      if (!silent) {
+        playScanSound()
+        triggerHaptic()
+        setSyncAllStatus(
+          `✅ Đã tải ${merged.line1List.length} mã sản phẩm & ${merged.line2List.length} dãy nguồn gốc con dấu về máy!`
+        )
+        setTimeout(() => setSyncAllStatus(null), 4000)
+      }
+      return total
+    } catch (err: any) {
+      if (!silent) {
+        await scannerAlert({
+          title: 'Lỗi tải dữ liệu con dấu',
+          message: err?.message || 'Không thể tải dữ liệu con dấu',
+          variant: 'danger',
+        })
+      }
+      return 0
+    } finally {
+      setSyncingStampCorpus(false)
+    }
+  }
+
   const handleSyncAllOffline = async () => {
     if (!navigator.onLine) {
       await scannerAlert({
@@ -224,6 +323,7 @@ export function ScannerSettingsTab({
         handleSyncLotsOffline(),
         syncWarehouseMapOfflineWeb(systemCode || 'KHO_DONG_LANH'),
         ensureProductsCatalogLoaded(true),
+        syncStampCorpusWeb(true),
       ])
       await refreshMetadata()
       if (!mapRes.success) {
@@ -591,6 +691,33 @@ export function ScannerSettingsTab({
               />
             </button>
           </div>
+
+          {setStampPureVoiceMode && (
+            <div className={`pt-2.5 border-t flex items-center justify-between gap-3 ${dividerCls}`}>
+              <div className="min-w-0">
+                <div className={`text-[13px] font-extrabold flex items-center gap-1.5 ${textPrimary}`}>
+                  <span className="text-amber-500">🎙️</span>
+                  <span>Đóng dấu thuần đọc mã số</span>
+                </div>
+                <div className={`text-[11px] mt-0.5 leading-snug ${textMuted}`}>
+                  Tắt hẳn Camera ở tab Đóng Dấu, chuyển sang màn hình chuyên đọc giọng nói 2 dòng số, gợi ý sửa lỗi & chốt nhảy STT+1 siêu tốc
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStampPureVoiceMode(!stampPureVoiceMode)}
+                className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                  stampPureVoiceMode ? 'bg-amber-500' : isDark ? 'bg-slate-700' : 'bg-stone-300'
+                }`}
+              >
+                <div
+                  className={`w-5 h-5 rounded-full bg-white shadow-xs transition-transform ${
+                    stampPureVoiceMode ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -696,6 +823,28 @@ export function ScannerSettingsTab({
               className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${subSurface} ${textPrimary}`}
             >
               {syncingStamp ? <Loader2 size={14} className="animate-spin" /> : <CloudDownload size={14} />}
+            </button>
+          </div>
+
+          {/* Dữ liệu con dấu đã quét (Gợi ý thông minh) */}
+          <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Fingerprint size={17} className="text-amber-500 shrink-0" />
+              <div className="min-w-0">
+                <div className={`text-[12.5px] font-bold truncate ${textPrimary}`}>
+                  Dữ liệu con dấu · {stampCorpusCount.toLocaleString('vi-VN')} mẫu
+                </div>
+                <div className={`text-[10.5px] ${textMuted}`}>{formatTimeVi(lastStampCorpusSync)}</div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => syncStampCorpusWeb(false)}
+              disabled={syncingStampCorpus || syncingAll}
+              title="Tải kho dữ liệu con dấu đã quét để gợi ý thông minh"
+              className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${subSurface} ${textPrimary}`}
+            >
+              {syncingStampCorpus ? <Loader2 size={14} className="animate-spin" /> : <CloudDownload size={14} />}
             </button>
           </div>
 

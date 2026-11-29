@@ -1,6 +1,6 @@
 'use client'
 import React from 'react'
-import { Maximize2, Eye, Package, MoreHorizontal, Layers, Bookmark, Lock } from 'lucide-react'
+import { Maximize2, Eye, Package, MoreHorizontal, Layers, Bookmark, Lock, StickyNote } from 'lucide-react'
 import { advancedMatchSearch } from '@/lib/searchUtils'
 import { canonicalizeUnit } from '@/lib/unitConversion'
 
@@ -12,6 +12,7 @@ const MergedBigCell = React.memo<{
     isTargetLot: boolean,
     isMarked?: boolean,
     markNote?: string,
+    emptyPositionNotes?: Array<{ code: string; note: string }>,
     isLocked?: boolean,
     aggregatedItems: Array<{ product_name: string, sku: string, unit: string, quantity: number, internal_name?: string, internal_code?: string, production_name?: string, production_code?: string, production_lot_code?: string, lotCodes?: string[] }>,
     isAssignmentMode: boolean,
@@ -23,7 +24,7 @@ const MergedBigCell = React.memo<{
     onPositionMenu?: (pos: any, event: React.MouseEvent) => void,
     onEditMarkNote?: (pos: any) => void,
     mergedLevels?: string[],
-    levelGroups?: Array<{ name: string, items: Array<{ product_name: string, sku: string, unit: string, quantity: number, internal_name?: string, internal_code?: string, production_name?: string, production_code?: string, production_lot_code?: string, lotCodes?: string[] }> }>,
+    levelGroups?: Array<{ name: string, items: Array<{ product_name: string, sku: string, unit: string, quantity: number, internal_name?: string, internal_code?: string, production_name?: string, production_code?: string, production_lot_code?: string, lotCodes?: string[] }>, emptyNotes?: Array<{ code: string; note: string }> }>,
     isPrintPage?: boolean,
     isGrouped?: boolean,
     isSanh?: boolean,
@@ -31,7 +32,7 @@ const MergedBigCell = React.memo<{
     isEmptyMode?: boolean,
     searchTerm?: string,
     lots?: any[]
-}>(({ pos, isMobile, isOccupied, isSelected, isTargetLot, isMarked, markNote, isLocked, aggregatedItems, isAssignmentMode, isHighlightBlinking, displayInternalCode, zoneBreadcrumb, onPositionSelect, onViewDetails, onPositionMenu, onEditMarkNote, mergedLevels, levelGroups, isPrintPage, isGrouped, isSanh, isManualMerge, isEmptyMode, searchTerm = '', lots = [] }) => {
+}>(({ pos, isMobile, isOccupied, isSelected, isTargetLot, isMarked, markNote, emptyPositionNotes = [], isLocked, aggregatedItems, isAssignmentMode, isHighlightBlinking, displayInternalCode, zoneBreadcrumb, onPositionSelect, onViewDetails, onPositionMenu, onEditMarkNote, mergedLevels, levelGroups, isPrintPage, isGrouped, isSanh, isManualMerge, isEmptyMode, searchTerm = '', lots = [] }) => {
     const ids = pos.realIds || [pos.id]
     const mergedCount = pos.mergedCount || ids.length
     const originalCodes = pos.originalCodes || [pos.code]
@@ -323,7 +324,28 @@ const MergedBigCell = React.memo<{
                                                 )
                                             })
                                         ) : (
-                                            <span className={`text-[10px] text-gray-400 dark:text-gray-500 italic col-span-2 ${isPrintPage ? 'not-italic font-mono uppercase' : ''}`}>Trống</span>
+                                            group.emptyNotes && group.emptyNotes.length > 0 ? (
+                                                <div className="col-span-2 flex flex-col gap-0.5 text-[9.5px] text-sky-800 dark:text-sky-300 font-medium">
+                                                    {group.emptyNotes.map((en, enIdx) => (
+                                                        <div key={enIdx} className="flex items-start gap-1">
+                                                            <StickyNote size={10} className="shrink-0 mt-0.5 text-sky-600" />
+                                                            <span><strong>{en.code}:</strong> {en.note}</span>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            ) : (
+                                                <span className={`text-[10px] text-gray-400 dark:text-gray-500 italic col-span-2 ${isPrintPage ? 'not-italic font-mono uppercase' : ''}`}>Trống</span>
+                                            )
+                                        )}
+                                        {group.items.length > 0 && group.emptyNotes && group.emptyNotes.length > 0 && (
+                                            <div className="col-span-2 mt-0.5 pt-0.5 border-t border-sky-200/70 dark:border-sky-800/60 flex flex-col gap-0.5 text-[9px] text-sky-800 dark:text-sky-300 font-medium">
+                                                {group.emptyNotes.map((en, enIdx) => (
+                                                    <div key={enIdx} className="flex items-start gap-1">
+                                                        <StickyNote size={9} className="shrink-0 mt-0.5 text-sky-600" />
+                                                        <span><strong>{en.code}:</strong> {en.note}</span>
+                                                    </div>
+                                                ))}
+                                            </div>
                                         )}
                                     </div>
                                 </div>
@@ -382,11 +404,22 @@ const MergedBigCell = React.memo<{
                 </div>
             ) : (
                 !isEmptyMode && (
-                    <div className="flex-1 flex items-center justify-center">
-                        <span className={`text-[10px] text-gray-400 font-medium ${isPrintPage ? 'font-mono uppercase not-italic' : 'italic'}`}>
-                            {isPrintPage ? 'Trống' : 'Ô lớn trống — gán LOT để sử dụng'}
-                        </span>
-                    </div>
+                    emptyPositionNotes.length > 0 ? (
+                        <div className="flex-1 flex flex-col items-start justify-center gap-1 px-1 py-0.5">
+                            {emptyPositionNotes.map((en, enIdx) => (
+                                <div key={enIdx} className="flex items-start gap-1 text-[9.5px] font-medium text-sky-800 dark:text-sky-200">
+                                    <StickyNote size={10} className="shrink-0 mt-0.5 text-sky-600 dark:text-sky-400" />
+                                    <span><strong>{en.code}:</strong> {en.note}</span>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <div className="flex-1 flex items-center justify-center">
+                            <span className={`text-[10px] text-gray-400 font-medium ${isPrintPage ? 'font-mono uppercase not-italic' : 'italic'}`}>
+                                {isPrintPage ? 'Trống' : 'Ô lớn trống — gán LOT để sử dụng'}
+                            </span>
+                        </div>
+                    )
                 )
             )}
  
@@ -413,6 +446,9 @@ const MergedBigCell = React.memo<{
         prev.isSelected === next.isSelected &&
         prev.isTargetLot === next.isTargetLot &&
         prev.isMarked === next.isMarked &&
+        prev.markNote === next.markNote &&
+        prev.emptyPositionNotes === next.emptyPositionNotes &&
+        prev.levelGroups === next.levelGroups &&
         prev.isLocked === next.isLocked &&
         prev.aggregatedItems === next.aggregatedItems &&
         prev.isAssignmentMode === next.isAssignmentMode &&

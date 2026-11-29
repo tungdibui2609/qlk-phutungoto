@@ -1,6 +1,6 @@
 'use client'
 import React from 'react'
-import { Eye, MoreHorizontal, Package, Bookmark, Lock, PackageOpen, Plus, Calendar, X } from 'lucide-react'
+import { Eye, MoreHorizontal, Package, Bookmark, Lock, PackageOpen, Plus, Calendar, X, StickyNote } from 'lucide-react'
 import { Database } from '@/lib/database.types'
 import { TagDisplay } from '@/components/lots/TagDisplay'
 import { advancedMatchSearch } from '@/lib/searchUtils'
@@ -24,6 +24,7 @@ const PositionCell = React.memo<{
     isTargetLot: boolean,
     isMarked?: boolean,
     markNote?: string,
+    positionNote?: string,
     isLocked?: boolean,
     looseConfig?: LoosePositionConfig | null,
     lotDetail: any,
@@ -35,6 +36,7 @@ const PositionCell = React.memo<{
     onViewDetails?: (lotId: string) => void,
     onPositionMenu?: (pos: any, event: React.MouseEvent) => void,
     onEditMarkNote?: (pos: any) => void,
+    onEditPositionNote?: (pos: any) => void,
     isPrintPage?: boolean,
     isSanh?: boolean,
     isEmptyMode?: boolean,
@@ -45,8 +47,8 @@ const PositionCell = React.memo<{
     onSelectVisualReviewItem?: (posId: string) => void
 }>(({
     pos, cellHeight, cellWidth, isMobile, isOccupied, isSelected,
-    isTargetLot, isMarked, markNote, isLocked, looseConfig, lotDetail, isAssignmentMode, isHighlightBlinking, displayInternalCode, isGrouped,
-    onPositionSelect, onViewDetails, onPositionMenu, onEditMarkNote, isPrintPage, isSanh, isEmptyMode, searchTerm = '',
+    isTargetLot, isMarked, markNote, positionNote, isLocked, looseConfig, lotDetail, isAssignmentMode, isHighlightBlinking, displayInternalCode, isGrouped,
+    onPositionSelect, onViewDetails, onPositionMenu, onEditMarkNote, onEditPositionNote, isPrintPage, isSanh, isEmptyMode, searchTerm = '',
     visualReviewItem, visualReviewTargetItem, isCurrentActiveReview, onSelectVisualReviewItem
 }) => {
     const ids = (pos as any).realIds || [pos.id]
@@ -137,6 +139,8 @@ const PositionCell = React.memo<{
     let ringClass = ''
     let opacityClass = ''
 
+    const effectivePositionNote = !isOccupied && !pos.lot_id ? (positionNote || '').trim() : ''
+
     if (isSelected) {
         bgClass = 'bg-blue-50 dark:bg-blue-900/30'
         borderClass = 'border-blue-500'
@@ -151,6 +155,9 @@ const PositionCell = React.memo<{
     } else if (isOccupied) {
         bgClass = 'bg-amber-50 dark:bg-amber-900/10'
         borderClass = 'border-amber-200 dark:border-amber-800'
+    } else if (effectivePositionNote) {
+        bgClass = 'bg-sky-50/75 dark:bg-sky-950/30'
+        borderClass = 'border-sky-300 dark:border-sky-700'
     }
 
     if (isMarked) {
@@ -609,7 +616,7 @@ const PositionCell = React.memo<{
                     })()}
                 </div>
             ) : (
-                !isEmptyMode && (
+                !isEmptyMode ? (
                     looseConfig ? (
                         <div className="flex-1 shrink-0 flex flex-col items-center justify-center p-1 text-center w-full min-h-[50px]">
                             <div className="text-[8.5px] font-black text-amber-800 dark:text-amber-300 uppercase tracking-tight flex items-center gap-1">
@@ -628,12 +635,54 @@ const PositionCell = React.memo<{
                                     {looseConfig.isClosed ? '⏸️ Tồn tạm ẩn' : '🟢 Đang tính tồn'}
                                 </span>
                             </div>
+                            {effectivePositionNote && (
+                                <div
+                                    onClick={(e) => {
+                                        if (onEditPositionNote && !isPrintPage && !isAssignmentMode) {
+                                            e.stopPropagation()
+                                            onEditPositionNote(pos)
+                                        }
+                                    }}
+                                    title={`Ghi chú vị trí: ${effectivePositionNote}${onEditPositionNote && !isPrintPage ? ' (Bấm để sửa)' : ''}`}
+                                    className={`mt-1 px-1.5 py-0.5 rounded bg-sky-100/90 dark:bg-sky-900/40 border border-sky-300/80 dark:border-sky-700 text-[8.5px] font-semibold text-sky-900 dark:text-sky-200 line-clamp-2 break-words max-w-full ${onEditPositionNote && !isPrintPage && !isAssignmentMode ? 'cursor-pointer hover:bg-sky-200/80' : ''}`}
+                                >
+                                    {effectivePositionNote}
+                                </div>
+                            )}
+                        </div>
+                    ) : effectivePositionNote ? (
+                        <div
+                            onClick={(e) => {
+                                if (onEditPositionNote && !isPrintPage && !isAssignmentMode) {
+                                    e.stopPropagation()
+                                    onEditPositionNote(pos)
+                                }
+                            }}
+                            title={`Ghi chú vị trí: ${effectivePositionNote}${onEditPositionNote && !isPrintPage ? ' (Bấm để sửa)' : ''}`}
+                            className={`flex-1 shrink-0 flex flex-col items-center justify-center p-1 text-center w-full gap-1 ${onEditPositionNote && !isPrintPage && !isAssignmentMode ? 'cursor-pointer group/note' : ''}`}
+                        >
+                            <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300 text-[8px] font-bold uppercase tracking-wider shrink-0">
+                                <StickyNote size={9} className="shrink-0" />
+                                <span>Ghi chú</span>
+                            </div>
+                            <div className={`text-[9.5px] font-semibold text-sky-900 dark:text-sky-100 leading-snug break-words w-full px-1 ${isPrintPage ? '' : 'line-clamp-4'} group-hover/note:underline`}>
+                                {effectivePositionNote}
+                            </div>
                         </div>
                     ) : (
                         <div className={`flex-1 shrink-0 flex items-center justify-center ${isPrintPage ? 'opacity-100' : 'opacity-0 hover:opacity-100'} transition-opacity`}>
                             <span className="text-[10px] text-gray-400 font-medium font-mono uppercase">Trống</span>
                         </div>
                     )
+                ) : (
+                    effectivePositionNote ? (
+                        <div
+                            title={`Ghi chú vị trí: ${effectivePositionNote}`}
+                            className="w-full px-1 pb-0.5 text-[8px] font-semibold text-sky-800 dark:text-sky-300 leading-tight break-words text-center line-clamp-2"
+                        >
+                            {effectivePositionNote}
+                        </div>
+                    ) : null
                 )
             )}
 
@@ -733,6 +782,8 @@ const PositionCell = React.memo<{
         prev.isSelected === next.isSelected &&
         prev.isTargetLot === next.isTargetLot &&
         prev.isMarked === next.isMarked &&
+        prev.markNote === next.markNote &&
+        prev.positionNote === next.positionNote &&
         prev.isLocked === next.isLocked &&
         prev.looseConfig === next.looseConfig &&
         prev.lotDetail === next.lotDetail &&
