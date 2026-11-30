@@ -92,18 +92,28 @@ Hệ thống sẽ mở rộng thêm một bậc phân tầng nữa là **Khách 
 2. **Bắt buộc có Gợi ý khi gõ (Search Suggestions / Autocomplete)**:
    - Mọi ô tìm kiếm sản phẩm/công việc khi người dùng gõ từ khóa PHẢI hiển thị danh sách **gợi ý trực tiếp bên dưới ô tìm kiếm** (hiển thị rõ **tên gõ tắt** nếu có, **tên đầy đủ**, **mã SKU**) để người dùng chọn nhanh chính xác mục cần tìm.
 
-# 🛑 QUY TẮC BẮT BUỘC: ĐIỀU KIỆN BUILD FILE APK (EAS BUILD POLICY)
+# 🛑 QUY TẮC BẮT BUỘC: ĐIỀU KIỆN & QUY TRÌNH BUILD FILE APK (GITHUB ACTIONS)
 
-**NGHIÊM CẤM TỰ ĐỘNG CHẠY LỆNH BUILD APK (eas build, eas-cli build) KHI CHƯA CÓ LỆNH RÕ RÀNG TỪ NGƯỜI DÙNG.**
+**NGHIÊM CẤM TỰ ĐỘNG BUILD APK KHI CHƯA CÓ LỆNH RÕ RÀNG TỪ NGƯỜI DÙNG. DỰ ÁN KHÔNG CÒN BUILD QUA EXPO / `eas build` NỮA — LUÔN BUILD QUA GITHUB ACTIONS.**
 
-1. **CHỈ ĐƯỢC PHÉP CHẠY LỆNH BUILD KHI VÀ CHỈ KHI:**
-   - Người dùng trực tiếp đưa ra yêu cầu bằng câu lệnh rõ ràng trong tin nhắn (ví dụ: *"hãy build apk"*, *"xuất file apk"*, *"chạy build"*).
-   - Tuyệt đối KHÔNG tự ý suy đoán hoặc tự động chạy eas build sau khi sửa code, sau khi fix bug hoặc sau khi trả lời câu hỏi nếu người dùng không yêu cầu build.
+1. **CHỈ ĐƯỢC PHÉP BUILD APK KHI VÀ CHỈ KHI:**
+   - Người dùng trực tiếp đưa ra yêu cầu bằng câu lệnh rõ ràng trong tin nhắn (ví dụ: *"build file apk"*, *"hãy build apk"*, *"xuất file apk"*).
+   - Tuyệt đối KHÔNG tự ý chạy build hoặc đẩy tag build sau khi sửa code, fix bug nếu người dùng chưa yêu cầu.
 
-2. **KHI SỬA CODE HOẶC PHÁT TRIỂN TÍNH NĂNG MỚI:**
+2. **QUY TRÌNH BUILD APK CHUẨN (QUA GITHUB ACTIONS — KHÔNG DÙNG `eas build`):**
+   - Repo App Android: `d:\chanh thu\pallet-box-scanner` (remote `origin`: `https://github.com/tungdibui2609/pallet-box-scanner.git`).
+   - Workflow: `.github/workflows/build-android-apk.yml` (tự động chạy khi push tag `apk-*` hoặc bấm `Run workflow` trên GitHub Actions).
+   - Các bước khi có lệnh build APK:
+     1. Kiểm tra `tsc --noEmit` trong `d:\chanh thu\pallet-box-scanner` sạch lỗi.
+     2. Tăng `version` và `android.versionCode` trong `app.json` + `package.json`.
+     3. Commit toàn bộ thay đổi liên quan và `git push origin master`.
+     4. Tạo và đẩy tag `apk-v<version>` (ví dụ: `git tag apk-v1.0.91 && git push origin apk-v1.0.91`) để GitHub Actions tự động build và xuất artifact `Anywarehouse-v<version>-b<versionCode>-apk`.
+     5. Gửi link theo dõi GitHub Actions cho người dùng.
+
+3. **KHI SỬA CODE HOẶC PHÁT TRIỂN TÍNH NĂNG MỚI (CHƯA CÓ LỆNH BUILD):**
    - Agent chỉ được phép:
      - Viết mã nguồn, sửa code, refactor.
-     - Kiểm tra lỗi cú pháp và kiểu dữ liệu bằng npx tsc --noEmit.
+     - Kiểm tra lỗi cú pháp và kiểu dữ liệu bằng `npx tsc --noEmit`.
      - Báo cáo rõ ràng các thay đổi đã thực hiện và chờ lệnh từ người dùng.
 
 # 🛡️ QUY CHUẨN BẮT BUỘC: SQL & SUPABASE (RLS, POLICY, VIEW, FUNCTION)

@@ -1,8 +1,10 @@
 'use client'
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
-import { ClipboardCheck, Plus, Loader2, ChevronRight, ChevronDown, ChevronUp, Layers, Check, Trash2, X, Calendar, User, Users, BarChart3, CheckCircle2, LayoutGrid, Eye, Package, MessageSquare, Lock, Unlock, AlertTriangle, Edit, ShieldCheck, RefreshCw, HardDrive } from 'lucide-react'
+import { ClipboardCheck, Plus, Loader2, ChevronRight, ChevronDown, ChevronUp, Layers, Check, Trash2, X, Calendar, User, Users, BarChart3, CheckCircle2, LayoutGrid, Eye, Package, MessageSquare, Lock, Unlock, AlertTriangle, Edit, ShieldCheck, RefreshCw, HardDrive, StickyNote } from 'lucide-react'
 import InventoryVoiceDriveModal from './_components/InventoryVoiceDriveModal'
+import { usePositionNotes } from '@/app/(dashboard)/warehouses/map/_hooks/usePositionNotes'
+import { PositionNoteModal, type PositionNoteTarget } from '@/components/warehouse/map/PositionNoteModal'
 import { supabase } from '@/lib/supabaseClient'
 import { groupWarehouseData } from '@/lib/warehouseUtils'
 import { buildHallStats, HALL_ALL_TAB_ID, type HallScope } from '@/lib/hallInventoryStats'
@@ -11,6 +13,7 @@ import { useUser } from '@/contexts/UserContext'
 import { useToast } from '@/components/ui/ToastProvider'
 import { format } from 'date-fns'
 import { LotForm } from '@/app/(dashboard)/warehouses/lots/_components/LotForm'
+import { LotExportModal } from '@/components/warehouse/lots/LotExportModal'
 import { Lot, Product, Supplier, QCInfo, Unit, ProductUnit } from '@/app/(dashboard)/warehouses/lots/_hooks/useLotManagement'
 import { normalizeSearchString } from '@/lib/searchUtils'
 import { decodeSTT } from '@/lib/numberUtils'
@@ -147,6 +150,21 @@ export default function InternalInventoryPage() {
     const [sessions, setSessions] = useState<Session[]>([])
     const [sessionStatusFilter, setSessionStatusFilter] = useState<'all' | 'active' | 'completed'>('all')
     const [selectedSession, setSelectedSession] = useState<Session | null>(null)
+
+    // Ghi chú vị trí trống (đồng bộ trực tiếp với Sơ đồ kho qua systems.modules.position_notes)
+    const {
+        getPositionNote,
+        hasPositionNote,
+        setPositionNote,
+        removePositionNote,
+        refreshPositionNotes
+    } = usePositionNotes({
+        systemType: selectedSession?.system_code || systemType,
+        initialModules: currentSystem?.modules
+    })
+    const [positionNoteTarget, setPositionNoteTarget] = useState<PositionNoteTarget | null>(null)
+    const [exportingLot, setExportingLot] = useState<Lot | null>(null)
+    const [exportingPosition, setExportingPosition] = useState<any | null>(null)
 
     const sessionCounts = useMemo(() => {
         let active = 0
@@ -1124,6 +1142,7 @@ export default function InternalInventoryPage() {
                     }))
                 }
             }
+            void refreshPositionNotes()
             showToast(`Đã tải lại ô ${fresh.code}`, 'success')
         } catch (e: any) {
             showToast('Lỗi tải lại ô: ' + e.message, 'error')
@@ -1230,10 +1249,39 @@ export default function InternalInventoryPage() {
         }
     }
 
-    const handleExportLotAtPosition = (pos: any) => {
-        if (!pos.lot_id) return
+    const handleExportLotAtPosition = async (pos: any) => {
+        if (!pos.lot_id || isQuickActionBusy) return
         setQuickActionPosId(null)
-        router.push(`/work/export-order?posIds=${pos.id}&lotIds=${pos.lot_id}`)
+        setIsQuickActionBusy(true)
+        try {
+            const { data, error } = await (supabase as any)
+                .from('lots')
+                .select(`
+                    *,
+                    positions(id, code),
+                    lot_items(id, quantity, product_id, unit, products(id, name, sku, unit, internal_code, internal_name)),
+                    lot_tags(tag, lot_item_id)
+                `)
+                .eq('id', pos.lot_id)
+                .single()
+
+            if (error || !data) {
+                showToast('Lỗi tải thông tin LOT để xuất kho: ' + (error?.message || 'Không tìm thấy LOT'), 'error')
+                return
+            }
+
+            const normalizedLot = {
+                ...data,
+                positions: data.positions?.length ? data.positions : [{ id: pos.id, code: pos.code }]
+            } as Lot
+
+            setExportingPosition(pos)
+            setExportingLot(normalizedLot)
+        } catch (e: any) {
+            showToast('Lỗi mở form xuất LOT: ' + (e?.message || 'không xác định'), 'error')
+        } finally {
+            setIsQuickActionBusy(false)
+        }
     }
 
     const renderInventoryPosition = (pos: any, isHall: boolean = false) => {
@@ -1246,6 +1294,7 @@ export default function InternalInventoryPage() {
         const isDiscrepancy = (hasNote || hasVoice) && !isResolved
         const isModified = !!item?.is_modified
         const locked = selectedSession?.status === 'completed'
+        const emptyPosNote = !lot ? getPositionNote(pos.id) : ''
 
         const tone = locked
             ? 'bg-stone-50 border-stone-200 opacity-70'
@@ -1319,6 +1368,18 @@ export default function InternalInventoryPage() {
                                 <RefreshCw size={12} className={refreshingPosId === pos.id ? 'animate-spin' : ''} />
                             </button>
                         )}
+                        {!locked && !lot && (
+                            <button
+                                onClick={(e) => {
+                                    e.stopPropagation()
+                                    setPositionNoteTarget({ id: pos.id, code: pos.code, lot_id: pos.lot_id })
+                                }}
+                                className={`p-0.5 rounded transition-all ${emptyPosNote ? 'text-sky-600 bg-sky-100/80 hover:bg-sky-200/80' : 'text-stone-300 hover:text-sky-600 hover:bg-sky-100/60'}`}
+                                title={emptyPosNote ? `Sửa ghi chú vị trí trống: ${emptyPosNote}` : 'Ghi chú vị trí trống (đồng bộ Sơ đồ kho)'}
+                            >
+                                <StickyNote size={12} />
+                            </button>
+                        )}
                         {!locked && (
                             <button
                                 onClick={(e) => {
@@ -1364,8 +1425,8 @@ export default function InternalInventoryPage() {
                             onClick={() => handleExportLotAtPosition(pos)}
                             disabled={isQuickActionBusy}
                             className="px-1.5 py-0.5 rounded border border-blue-300 text-blue-700 hover:bg-blue-50 text-[9px] font-bold uppercase tracking-tight transition-all disabled:opacity-40"
-                            title="Lập phiếu xuất cho LOT này"
-                        >Xuất kho</button>
+                            title="Xuất kho trực tiếp LOT này"
+                        >Xuất LOT</button>
                         <button
                             onClick={() => handleDeleteLotAtPosition(pos)}
                             disabled={isQuickActionBusy}
@@ -1399,7 +1460,23 @@ export default function InternalInventoryPage() {
                         ))}
                     </div>
                 ) : (
-                    <p className="mt-0.5 pl-3 text-[10px] italic text-stone-300">Vị trí trống</p>
+                    <div className="mt-0.5 pl-3 space-y-1">
+                        <p className="text-[10px] italic text-stone-300">Vị trí trống</p>
+                        {emptyPosNote && (
+                            <div
+                                onClick={(e) => {
+                                    if (locked) return
+                                    e.stopPropagation()
+                                    setPositionNoteTarget({ id: pos.id, code: pos.code, lot_id: pos.lot_id })
+                                }}
+                                title={locked ? `Ghi chú vị trí: ${emptyPosNote}` : `Ghi chú vị trí: ${emptyPosNote} (Bấm để sửa)`}
+                                className={`inline-flex items-start gap-1 max-w-full rounded-md bg-sky-50 border border-sky-200/90 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800 leading-snug break-words ${locked ? '' : 'cursor-pointer hover:bg-sky-100 transition-colors'}`}
+                            >
+                                <StickyNote size={11} className="shrink-0 mt-0.5 text-sky-600" />
+                                <span className="break-words">{emptyPosNote}</span>
+                            </div>
+                        )}
+                    </div>
                 )}
 
                 {/* Ghi chú sai lệch & file ghi âm: hiện khi có note, có ghi âm, hoặc hover */}
@@ -2262,6 +2339,48 @@ export default function InternalInventoryPage() {
                     </div>
                 </div>
             )}
+
+            {exportingLot && (
+                <LotExportModal
+                    lot={exportingLot}
+                    onClose={() => {
+                        setExportingLot(null)
+                        setExportingPosition(null)
+                    }}
+                    onSuccess={async () => {
+                        const targetPos = exportingPosition
+                        setExportingLot(null)
+                        setExportingPosition(null)
+                        if (targetPos) {
+                            await markPositionHandled(targetPos)
+                        }
+                        if (selectedSession) {
+                            loadDetail(selectedSession, true)
+                        }
+                    }}
+                    units={commonData.units}
+                    productUnits={commonData.productUnits}
+                    isUtilityEnabled={hasModule}
+                />
+            )}
+
+            <PositionNoteModal
+                isOpen={!!positionNoteTarget}
+                onClose={() => setPositionNoteTarget(null)}
+                positions={positionNoteTarget ? [positionNoteTarget] : []}
+                currentNote={positionNoteTarget ? getPositionNote(positionNoteTarget.id) : ''}
+                hasExistingNote={positionNoteTarget ? hasPositionNote(positionNoteTarget.id) : false}
+                onConfirm={(note) => {
+                    if (positionNoteTarget) {
+                        setPositionNote(positionNoteTarget.id, note)
+                    }
+                }}
+                onRemove={() => {
+                    if (positionNoteTarget) {
+                        removePositionNote(positionNoteTarget.id)
+                    }
+                }}
+            />
         </div>
     )
 }

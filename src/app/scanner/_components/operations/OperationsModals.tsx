@@ -41,8 +41,7 @@ import {
   ShiftProductItem,
   JournalRecord,
   SubShiftRecord,
-  ReconcileSession,
-  ReconcileBatchRow,
+  ReconcileEntry,
   InterimCloseStatus,
   ConfirmInterimCloseResult,
   extractCleanUserNote,
@@ -2786,167 +2785,153 @@ export function PastShiftDetailModal({
   )
 }
 
-// ── 10. RECONCILE TAB VIEW (THAM CHIẾU SỐ ĐẦU - SỐ ĐUÔI / ĐẾM TỒN) ──
+// Helper chuẩn hóa nhãn đơn vị giống App Android
+function standardizeReconcileUnitLabel(u?: string | null): string {
+  if (!u) return 'Thùng (20kg)'
+  const norm = u.trim().toLowerCase()
+  if (norm === 'thùng' || norm === 'thung') return 'Thùng (20kg)'
+  return u.trim() || 'Thùng (20kg)'
+}
+
+// ── 10. RECONCILE TAB VIEW (THAM CHIẾU SỐ ĐẦU – SỐ ĐUÔI — CHUẨN APP ANDROID) ──
 export function ReconcileTabView({
-  productStats,
-  unitStats,
-  sessions,
-  onSaveSessions,
+  allJournals,
+  pinnedProducts,
+  reconcileMap,
+  setReconcileMap,
+  reconcileImagesMap,
+  savingReconcile,
+  expandedReconcileKeys,
+  setExpandedReconcileKeys,
+  onSaveReconcile,
   shift,
   user,
   onImagesChanged,
 }: {
-  productStats: { name: string; unit: string; inQty: number; outQty: number; count: number }[]
-  unitStats: { unit: string; inQty: number; outQty: number; count: number }[]
-  sessions: ReconcileSession[]
-  onSaveSessions: (next: ReconcileSession[]) => void
+  allJournals: JournalRecord[]
+  pinnedProducts: ShiftProductItem[]
+  reconcileMap: Record<string, ReconcileEntry>
+  setReconcileMap: React.Dispatch<React.SetStateAction<Record<string, ReconcileEntry>>>
+  reconcileImagesMap: Record<string, { start: OperationImageRecord[]; end: OperationImageRecord[] }>
+  savingReconcile: boolean
+  expandedReconcileKeys: Record<string, boolean>
+  setExpandedReconcileKeys: React.Dispatch<React.SetStateAction<Record<string, boolean>>>
+  onSaveReconcile: () => void | Promise<void>
   shift?: DeliveryShift | null
   user?: any
   onImagesChanged?: () => void
 }) {
   const { isDark } = useScannerTheme()
-  const [selectedKey, setSelectedKey] = useState<string>('')
-  const [shiftImages, setShiftImages] = useState<OperationImageRecord[]>([])
-  const [uploadingPhase, setUploadingPhase] = useState<'start' | 'end' | null>(null)
+  const [uploadingKey, setUploadingKey] = useState<string | null>(null)
+  const [photoMenuTarget, setPhotoMenuTarget] = useState<{
+    reconcileKey: string
+    phase: 'start' | 'end'
+    itemName: string
+    unit: string
+  } | null>(null)
+  const [previewImg, setPreviewImg] = useState<OperationImageRecord | null>(null)
 
-  const targets = useMemo(() => {
-    const list: {
-      key: string
-      label: string
-      product_name: string
-      unit: string
-      inQty: number
-      outQty: number
-    }[] = []
+  const rows = useMemo(() => {
+    const prodMap: Record<string, { name: string; unit: string; inQty: number; outQty: number }> = {}
 
-    if (unitStats.length > 0) {
-      for (const u of unitStats) {
-        list.push({
-          key: `UNIT___${u.unit}`,
-          label: `📦 Tổng ĐVT: ${u.unit}`,
-          product_name: `Tổng ${u.unit}`,
-          unit: u.unit,
-          inQty: u.inQty,
-          outQty: u.outQty,
-        })
+    // 1. Tổng hợp từ tất cả nhật ký trong ca
+    for (const j of allJournals) {
+      const name = (j.item_name || '').trim()
+      if (!name) continue
+      const u = standardizeReconcileUnitLabel(j.unit || 'Thùng (20kg)')
+      const k = `${name}___${u}`
+      if (!prodMap[k]) prodMap[k] = { name, unit: u, inQty: 0, outQty: 0 }
+      const qty = Number(j.quantity_sent || 0)
+      const isImport = j.to_department === 'Kho' || j.direction === 'in'
+      if (isImport) prodMap[k].inQty = Math.round((prodMap[k].inQty + qty) * 1000) / 1000
+      else prodMap[k].outQty = Math.round((prodMap[k].outQty + qty) * 1000) / 1000
+    }
+
+    // 2. Bổ sung toàn bộ sản phẩm đã ghim (kể cả chưa phát sinh nhập/xuất)
+    const existingNames = new Set(Object.values(prodMap).map(r => r.name.trim().toLowerCase()))
+    for (const p of pinnedProducts) {
+      const name = (p.name || '').trim()
+      if (!name || existingNames.has(name.toLowerCase())) continue
+      const u = standardizeReconcileUnitLabel(p.defaultUnit || p.unit || 'Thùng (20kg)')
+      const k = `${name}___${u}`
+      if (!prodMap[k]) {
+        prodMap[k] = { name, unit: u, inQty: 0, outQty: 0 }
+        existingNames.add(name.toLowerCase())
       }
     }
-    for (const p of productStats) {
-      list.push({
-        key: `${p.name}___${p.unit}`,
-        label: `${p.name} (${p.unit})`,
-        product_name: p.name,
-        unit: p.unit,
-        inQty: p.inQty,
-        outQty: p.outQty,
-      })
+
+    // 3. Bổ sung các sản phẩm đã có dữ liệu tham chiếu hoặc đã có ảnh tham chiếu
+    const extraKeys = new Set<string>([
+      ...Object.keys(reconcileMap || {}),
+      ...Object.keys(reconcileImagesMap || {}),
+    ])
+    for (const k of extraKeys) {
+      if (k !== '__TOTAL__' && !prodMap[k] && k.includes('___')) {
+        const [name, unit] = k.split('___')
+        if (name) {
+          prodMap[k] = { name, unit: unit || 'Thùng (20kg)', inQty: 0, outQty: 0 }
+        }
+      }
     }
+
+    const prodRows = Object.values(prodMap)
+    const totalIn = Math.round(prodRows.reduce((s, r) => s + r.inQty, 0) * 1000) / 1000
+    const totalOut = Math.round(prodRows.reduce((s, r) => s + r.outQty, 0) * 1000) / 1000
+
+    const list: { name: string; unit: string; inQty: number; outQty: number; isTotal?: boolean }[] = [
+      {
+        name: 'Tổng tất cả sản phẩm (Tham chiếu tổng)',
+        unit: 'Tổng cả việc',
+        inQty: totalIn,
+        outQty: totalOut,
+        isTotal: true,
+      },
+      ...prodRows,
+    ]
     return list
-  }, [productStats, unitStats])
+  }, [allJournals, pinnedProducts, reconcileMap, reconcileImagesMap])
 
-  useEffect(() => {
-    if (!selectedKey && targets.length > 0) {
-      setSelectedKey(targets[0].key)
-    }
-  }, [targets, selectedKey])
-
-  useEffect(() => {
-    if (!shift?.id) return
-    getShiftOperationImages(shift.id)
-      .then(setShiftImages)
-      .catch(() => {})
-  }, [shift?.id])
-
-  const currentTarget = targets.find(t => t.key === selectedKey) || targets[0]
-
-  const currentSession: ReconcileSession = useMemo(() => {
-    if (!currentTarget) {
-      return {
-        key: 'default',
-        product_name: '',
-        unit: 'Thùng',
-        calcType: 'range',
-        mode: 'in',
-        batches: [{ id: '1', startSeq: '', endSeq: '' }],
+  const updateEntry = (
+    k: string,
+    defaultTarget: 'in' | 'out' | 'net',
+    patch: Partial<ReconcileEntry>
+  ) => {
+    setReconcileMap(prev => {
+      const cur = prev[k] || {
+        startStr: '',
+        endStr: '',
+        calcType: 'diff' as const,
+        targetType: defaultTarget,
+        note: '',
       }
-    }
-    const found = sessions.find(s => s.key === currentTarget.key)
-    if (found) return found
-    return {
-      key: currentTarget.key,
-      product_name: currentTarget.product_name,
-      unit: currentTarget.unit,
-      calcType: 'range',
-      mode: currentTarget.inQty >= currentTarget.outQty ? 'in' : 'out',
-      batches: [{ id: '1', startSeq: '', endSeq: '' }],
-      countExisting: '',
-      countStt: '',
-    }
-  }, [currentTarget, sessions])
-
-  const updateCurrentSession = (patch: Partial<ReconcileSession>) => {
-    if (!currentTarget) return
-    const updated: ReconcileSession = {
-      ...currentSession,
-      ...patch,
-      updated_at: new Date().toISOString(),
-    }
-    const others = sessions.filter(s => s.key !== currentTarget.key)
-    onSaveSessions([...others, updated])
+      return { ...prev, [k]: { ...cur, ...patch } }
+    })
   }
 
-  if (targets.length === 0) {
-    return (
-      <div className="p-4 text-center text-xs text-slate-400 italic">
-        Chưa có phát sinh nhập/xuất để đối chiếu tham chiếu.
-      </div>
-    )
-  }
-
-  // Tính tổng số tham chiếu
-  const refTotal = (() => {
-    if (currentSession.calcType === 'count') {
-      const a = parseFloat(currentSession.countExisting || '0') || 0
-      const b = parseFloat(currentSession.countStt || '0') || 0
-      return a + b
-    }
-    return (currentSession.batches || []).reduce((sum, b) => {
-      const s = parseInt(b.startSeq, 10)
-      const e = parseInt(b.endSeq, 10)
-      if (!isNaN(s) && !isNaN(e) && e >= s) {
-        return sum + (e - s + 1)
-      }
-      return sum
-    }, 0)
-  })()
-
-  const actualTotal =
-    currentSession.mode === 'in'
-      ? currentTarget?.inQty || 0
-      : currentSession.mode === 'out'
-        ? currentTarget?.outQty || 0
-        : Math.abs((currentTarget?.inQty || 0) - (currentTarget?.outQty || 0))
-
-  const diff = Number((actualTotal - refTotal).toFixed(2))
-
-  const refTagPrefix = `[THAM_CHIEU:${currentSession.key}`
-  const startPhotos = shiftImages.filter(i => i.notes?.startsWith(`${refTagPrefix}:start]`))
-  const endPhotos = shiftImages.filter(i => i.notes?.startsWith(`${refTagPrefix}:end]`))
-
-  const handleAddRefPhoto = async (phase: 'start' | 'end', fromCamera: boolean) => {
+  const handleUploadRefPhoto = async (
+    reconcileKey: string,
+    phase: 'start' | 'end',
+    itemName: string,
+    unit: string,
+    fromCamera: boolean
+  ) => {
     if (!shift) return
-    setUploadingPhase(phase)
+    setPhotoMenuTarget(null)
+    setUploadingKey(`${reconcileKey}:${phase}`)
     try {
       const refWmMeta = {
         systemCode: shift.system_code,
         jobName: shift.summary_data?.job_name || shift.notes || 'Công việc',
-        itemName: `${currentTarget?.product_name || 'Tham chiếu'} (${phase === 'start' ? 'ĐẦU' : 'CUỐI'})`,
-        unit: currentTarget?.unit || null,
+        itemName:
+          reconcileKey === '__TOTAL__'
+            ? `Tham chiếu tổng (${phase === 'start' ? 'ĐẦU' : 'CUỐI'})`
+            : `${itemName} (${phase === 'start' ? 'ĐẦU' : 'CUỐI'})`,
+        unit: reconcileKey === '__TOTAL__' ? 'Tổng cả việc' : unit,
         userName: user?.full_name || user?.email || null,
       }
       const picked = fromCamera
         ? await capturePhotoWithCamera(refWmMeta).then(p => (p ? [p] : []))
-        : await pickPhotosFromLibrary(4, refWmMeta)
+        : await pickPhotosFromLibrary(6, refWmMeta)
       if (picked.length === 0) return
       await uploadOperationImages({
         images: picked,
@@ -2954,293 +2939,556 @@ export function ReconcileTabView({
         companyId: shift.company_id || user?.company_id || null,
         shiftId: shift.id,
         scope: 'shift',
-        jobName: shift.summary_data?.job_name || shift.notes || 'Công việc',
-        itemName: currentTarget?.product_name || 'Tham chiếu',
-        unit: currentTarget?.unit || null,
-        notes: `[THAM_CHIEU:${currentSession.key}:${phase}] Ảnh tham chiếu ${phase === 'start' ? 'ĐẦU' : 'CUỐI'}`,
+        jobName: shift.summary_data?.job_name || shift.notes || '',
+        itemName: reconcileKey === '__TOTAL__' ? 'Tham chiếu tổng' : itemName,
+        unit,
+        notes: `[THAM_CHIEU:${reconcileKey}:${phase}]`,
         user,
       })
-      const refreshed = await getShiftOperationImages(shift.id)
-      setShiftImages(refreshed)
       onImagesChanged?.()
     } finally {
-      setUploadingPhase(null)
+      setUploadingKey(null)
     }
   }
 
   return (
-    <div className="p-3 space-y-3">
-      {/* Chọn mặt hàng / ĐVT đối chiếu */}
-      <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-        {targets.map(t => {
-          const active = t.key === currentTarget?.key
+    <div className="p-3 space-y-2.5 overflow-x-hidden">
+      {/* Header: Tiêu đề + Mô tả + Nút Lưu màu cam (giống 100% App Android) */}
+      <div className="flex items-center justify-between gap-2.5 py-0.5">
+        <div className="flex-1 min-w-0">
+          <div
+            className={`text-[14px] font-extrabold leading-tight ${
+              isDark ? 'text-slate-100' : 'text-slate-900'
+            }`}
+          >
+            Tham chiếu Số đầu – Số đuôi
+          </div>
+          <div
+            className={`text-[11px] mt-0.5 leading-snug ${
+              isDark ? 'text-slate-400' : 'text-slate-500'
+            }`}
+          >
+            Dữ liệu tham chiếu độc lập, không cộng vào số liệu nhập xuất.
+          </div>
+        </div>
+        <button
+          type="button"
+          disabled={savingReconcile}
+          onClick={() => void onSaveReconcile()}
+          className="shrink-0 bg-amber-600 hover:bg-amber-700 active:scale-95 disabled:opacity-60 text-white text-xs font-extrabold px-3.5 py-2 rounded-[10px] transition"
+        >
+          {savingReconcile ? 'Đang lưu...' : 'Lưu'}
+        </button>
+      </div>
+
+      {/* Danh sách các thẻ Accordion: Tổng cả việc + từng sản phẩm */}
+      <div className="space-y-2.5">
+        {rows.map(row => {
+          const k = row.isTotal ? '__TOTAL__' : `${row.name}___${row.unit}`
+          const defaultTarget: 'in' | 'out' | 'net' =
+            row.inQty > 0 && row.outQty > 0
+              ? 'net'
+              : row.outQty > 0 && row.inQty === 0
+                ? 'out'
+                : 'in'
+          const rawEntry = reconcileMap[k]
+          const entry: ReconcileEntry = rawEntry
+            ? {
+                ...rawEntry,
+                targetType: rawEntry.isManualTarget ? rawEntry.targetType : defaultTarget,
+              }
+            : {
+                startStr: '',
+                endStr: '',
+                calcType: 'diff',
+                targetType: defaultTarget,
+                note: '',
+              }
+
+          const s = parseFloat((entry.startStr || '').replace(',', '.'))
+          const e = parseFloat((entry.endStr || '').replace(',', '.'))
+          const hasNums =
+            (entry.startStr || '').trim() !== '' &&
+            (entry.endStr || '').trim() !== '' &&
+            !Number.isNaN(s) &&
+            !Number.isNaN(e)
+          const rawDiff = hasNums ? Math.abs(e - s) : 0
+          const calcQty = hasNums
+            ? Math.round((entry.calcType === 'inclusive' ? rawDiff + 1 : rawDiff) * 1000) / 1000
+            : 0
+          const sysQty =
+            entry.targetType === 'in'
+              ? row.inQty
+              : entry.targetType === 'out'
+                ? row.outQty
+                : Math.abs(row.inQty - row.outQty)
+          const delta = hasNums ? Math.round((calcQty - sysQty) * 1000) / 1000 : 0
+          const isMatched = hasNums && delta === 0
+          const isExpanded = !!expandedReconcileKeys[k]
+          const startImgs = reconcileImagesMap[k]?.start || []
+          const endImgs = reconcileImagesMap[k]?.end || []
+          const hasAnyStr =
+            (entry.startStr || '').trim() !== '' || (entry.endStr || '').trim() !== ''
+          const hasAnyImg = startImgs.length > 0 || endImgs.length > 0
+
           return (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => setSelectedKey(t.key)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap border transition ${
-                active
-                  ? 'bg-indigo-600 border-indigo-400 text-white'
-                  : 'bg-[#0f172a] border-slate-700 text-slate-300'
+            <div
+              key={k}
+              className={`rounded-[14px] border p-3 transition ${
+                row.isTotal
+                  ? isDark
+                    ? 'border-indigo-500 bg-indigo-500/10'
+                    : 'border-indigo-500 bg-[#eef2ff]'
+                  : isDark
+                    ? 'border-slate-700/80 bg-slate-900/70'
+                    : 'border-slate-200 bg-white'
               }`}
             >
-              {t.label}
-            </button>
+              {/* Header bấm mở rộng / thu gọn */}
+              <button
+                type="button"
+                onClick={() =>
+                  setExpandedReconcileKeys(prev => ({ ...prev, [k]: !prev[k] }))
+                }
+                className="w-full flex items-center justify-between gap-2 text-left"
+              >
+                <div className="flex-1 min-w-0">
+                  <div
+                    className={`text-[13px] font-extrabold leading-snug break-words ${
+                      isDark ? 'text-slate-100' : 'text-slate-900'
+                    }`}
+                  >
+                    {row.isTotal ? '🌐 ' : ''}
+                    {row.name}{' '}
+                    {!row.isTotal && (
+                      <span className={isDark ? 'text-slate-400' : 'text-slate-500'}>
+                        ({row.unit})
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    className={`text-[11px] mt-0.5 leading-relaxed flex flex-wrap items-center gap-x-1 ${
+                      isDark ? 'text-slate-400' : 'text-slate-500'
+                    }`}
+                  >
+                    <span>
+                      HT Nhập:{' '}
+                      <b className={isDark ? 'text-emerald-400' : 'text-emerald-600'}>
+                        +{row.inQty}
+                      </b>
+                    </span>
+                    <span>•</span>
+                    <span>
+                      Xuất:{' '}
+                      <b className={isDark ? 'text-rose-400' : 'text-rose-600'}>
+                        -{row.outQty}
+                      </b>
+                    </span>
+                    {hasAnyStr && (
+                      <>
+                        <span>•</span>
+                        <span
+                          className={`font-bold ${
+                            isDark ? 'text-amber-300' : 'text-amber-700'
+                          }`}
+                        >
+                          Đầu: {entry.startStr || '—'} / Đuôi: {entry.endStr || '—'}
+                        </span>
+                      </>
+                    )}
+                    {hasAnyImg && (
+                      <>
+                        <span>•</span>
+                        <span
+                          className={`font-bold ${
+                            isDark ? 'text-indigo-300' : 'text-indigo-700'
+                          }`}
+                        >
+                          📷 Đầu: {startImgs.length} / Cuối: {endImgs.length}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {hasNums && (
+                    <span
+                      className={`px-2 py-1 rounded-full text-[11px] font-extrabold whitespace-nowrap ${
+                        isMatched
+                          ? isDark
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-emerald-100 text-emerald-700'
+                          : isDark
+                            ? 'bg-rose-500/20 text-rose-300'
+                            : 'bg-rose-100 text-rose-700'
+                      }`}
+                    >
+                      {isMatched
+                        ? `✓ Khớp (${calcQty})`
+                        : `⚠ Lệch ${delta > 0 ? `+${delta}` : delta}`}
+                    </span>
+                  )}
+                  {isExpanded ? (
+                    <ChevronUp
+                      className={`w-4 h-4 shrink-0 ${
+                        isDark ? 'text-slate-400' : 'text-slate-500'
+                      }`}
+                    />
+                  ) : (
+                    <ChevronDown
+                      className={`w-4 h-4 shrink-0 ${
+                        isDark ? 'text-slate-400' : 'text-slate-500'
+                      }`}
+                    />
+                  )}
+                </div>
+              </button>
+
+              {/* Nội dung chi tiết khi mở rộng */}
+              {isExpanded && (
+                <div
+                  className={`mt-2.5 pt-2.5 border-t space-y-2 ${
+                    isDark ? 'border-slate-700/70' : 'border-slate-200/80'
+                  }`}
+                >
+                  {row.isTotal && (
+                    <div
+                      className={`text-[10px] ${
+                        isDark ? 'text-indigo-300' : 'text-indigo-700'
+                      }`}
+                    >
+                      VD: Đầu ca 3 pallet không, cuối ca 10 → 7 để so với tổng cả việc.
+                    </div>
+                  )}
+
+                  {/* 3 chip đối tượng so sánh */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { key: 'in' as const, label: `So Nhập (+${row.inQty})` },
+                      { key: 'out' as const, label: `So Xuất (-${row.outQty})` },
+                      {
+                        key: 'net' as const,
+                        label: `Cân đối (${Math.round(Math.abs(row.inQty - row.outQty) * 1000) / 1000})`,
+                      },
+                    ].map(opt => {
+                      const active = entry.targetType === opt.key
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() =>
+                            updateEntry(k, defaultTarget, {
+                              targetType: opt.key,
+                              isManualTarget: true,
+                            })
+                          }
+                          className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition ${
+                            active
+                              ? isDark
+                                ? 'border-sky-400 bg-sky-400/15 text-sky-300'
+                                : 'border-sky-600 bg-sky-100 text-sky-700'
+                              : isDark
+                                ? 'border-slate-700 bg-slate-800/80 text-slate-300'
+                                : 'border-slate-200 bg-slate-50 text-slate-600'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  {/* 2 ô nhập Số đầu / Số đuôi */}
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="min-w-0">
+                      <label
+                        className={`block text-[11px] font-bold mb-1 ${
+                          isDark ? 'text-slate-400' : 'text-slate-500'
+                        }`}
+                      >
+                        Số đầu
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="VD: 6"
+                        value={entry.startStr}
+                        onChange={ev =>
+                          updateEntry(k, defaultTarget, { startStr: ev.target.value })
+                        }
+                        className={`w-full px-2.5 py-2 rounded-[10px] border text-[15px] font-extrabold outline-none focus:ring-2 focus:ring-indigo-500/40 ${
+                          isDark
+                            ? 'bg-slate-950/70 border-slate-700 text-white placeholder:text-slate-500'
+                            : 'bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400'
+                        }`}
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <label
+                        className={`block text-[11px] font-bold mb-1 ${
+                          isDark ? 'text-slate-400' : 'text-slate-500'
+                        }`}
+                      >
+                        Số đuôi
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="VD: 12"
+                        value={entry.endStr}
+                        onChange={ev =>
+                          updateEntry(k, defaultTarget, { endStr: ev.target.value })
+                        }
+                        className={`w-full px-2.5 py-2 rounded-[10px] border text-[15px] font-extrabold outline-none focus:ring-2 focus:ring-indigo-500/40 ${
+                          isDark
+                            ? 'bg-slate-950/70 border-slate-700 text-white placeholder:text-slate-500'
+                            : 'bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400'
+                        }`}
+                      />
+                    </div>
+                  </div>
+
+                  {/* 2 chip chọn công thức Đếm Tồn / Đếm STT */}
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => updateEntry(k, defaultTarget, { calcType: 'diff' })}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition ${
+                        entry.calcType === 'diff'
+                          ? isDark
+                            ? 'border-amber-400 bg-amber-500/15 text-amber-300'
+                            : 'border-amber-600 bg-amber-50 text-amber-700'
+                          : isDark
+                            ? 'border-slate-700 bg-slate-800/80 text-slate-300'
+                            : 'border-slate-200 bg-slate-50 text-slate-600'
+                      }`}
+                    >
+                      Đếm Tồn (Đuôi - Đầu)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateEntry(k, defaultTarget, { calcType: 'inclusive' })
+                      }
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition ${
+                        entry.calcType === 'inclusive'
+                          ? isDark
+                            ? 'border-amber-400 bg-amber-500/15 text-amber-300'
+                            : 'border-amber-600 bg-amber-50 text-amber-700'
+                          : isDark
+                            ? 'border-slate-700 bg-slate-800/80 text-slate-300'
+                            : 'border-slate-200 bg-slate-50 text-slate-600'
+                      }`}
+                    >
+                      Đếm STT (Đuôi - Đầu + 1)
+                    </button>
+                  </div>
+                  <div
+                    className={`text-[10px] italic ${
+                      isDark ? 'text-slate-400' : 'text-slate-500'
+                    }`}
+                  >
+                    {entry.calcType === 'diff'
+                      ? '💡 VD: Đầu ca có 6, cuối ca đếm được 12 → Phát sinh 6.'
+                      : '💡 VD: Làm từ số 6 đến số 12 (tính cả 2 đầu) → Tổng 7.'}
+                  </div>
+
+                  {/* Ảnh tham chiếu ĐẦU / CUỐI */}
+                  {shift && (
+                    <div className="pt-1 space-y-1.5">
+                      {(
+                        [
+                          {
+                            phase: 'start' as const,
+                            label: 'Ảnh tham chiếu ĐẦU',
+                            btnClass: isDark
+                              ? 'border-sky-400 text-sky-300 bg-slate-900/90'
+                              : 'border-sky-600 text-sky-700 bg-white',
+                            thumbBorder: isDark ? 'border-sky-400' : 'border-sky-600',
+                          },
+                          {
+                            phase: 'end' as const,
+                            label: 'Ảnh tham chiếu CUỐI',
+                            btnClass: isDark
+                              ? 'border-amber-400 text-amber-300 bg-slate-900/90'
+                              : 'border-amber-600 text-amber-700 bg-white',
+                            thumbBorder: isDark ? 'border-amber-400' : 'border-amber-600',
+                          },
+                        ] as const
+                      ).map(cfg => {
+                        const imgs = cfg.phase === 'start' ? startImgs : endImgs
+                        const isUp = uploadingKey === `${k}:${cfg.phase}`
+                        return (
+                          <div
+                            key={cfg.phase}
+                            className={`p-2 rounded-[10px] border space-y-1.5 ${
+                              isDark
+                                ? 'bg-slate-950/60 border-slate-700/80'
+                                : 'bg-slate-50 border-slate-200'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`text-[11px] font-bold ${
+                                  isDark ? 'text-slate-300' : 'text-slate-600'
+                                }`}
+                              >
+                                📷 {cfg.label} ({imgs.length})
+                              </span>
+                              <button
+                                type="button"
+                                disabled={isUp}
+                                onClick={() =>
+                                  setPhotoMenuTarget({
+                                    reconcileKey: k,
+                                    phase: cfg.phase,
+                                    itemName: row.name,
+                                    unit: row.unit,
+                                  })
+                                }
+                                className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition disabled:opacity-50 ${cfg.btnClass}`}
+                              >
+                                {isUp ? 'Đang tải...' : '+ Thêm'}
+                              </button>
+                            </div>
+                            {imgs.length > 0 && (
+                              <div className="flex gap-2 overflow-x-auto no-scrollbar pt-0.5">
+                                {imgs.map(img => (
+                                  <div
+                                    key={img.id}
+                                    className={`relative w-[52px] h-[52px] rounded-lg overflow-hidden border shrink-0 ${cfg.thumbBorder}`}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewImg(img)}
+                                      className="w-full h-full block"
+                                    >
+                                      <img
+                                        src={getOperationImageDisplayUrl(img)}
+                                        alt={cfg.label}
+                                        className="w-full h-full object-cover"
+                                      />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={async ev => {
+                                        ev.stopPropagation()
+                                        await deleteOperationImage(img)
+                                        onImagesChanged?.()
+                                      }}
+                                      className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/75 text-rose-300 flex items-center justify-center"
+                                    >
+                                      <X className="w-2.5 h-2.5" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           )
         })}
       </div>
 
-      {/* Kiểu tính & Chiều đối chiếu */}
-      <div className="grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          onClick={() => updateCurrentSession({ calcType: 'range' })}
-          className={`py-2 rounded-xl text-xs font-extrabold border ${
-            currentSession.calcType === 'range'
-              ? 'bg-sky-600 border-sky-400 text-white'
-              : 'bg-[#0f172a] border-slate-700 text-slate-400'
-          }`}
+      {/* Action sheet chọn nguồn ảnh (Chụp ảnh mới / Chọn từ thư viện) */}
+      {photoMenuTarget && (
+        <div
+          className="fixed inset-0 z-[120] bg-black/60 flex items-end sm:items-center justify-center p-3"
+          onClick={() => setPhotoMenuTarget(null)}
         >
-          Số đầu → Số đuôi
-        </button>
-        <button
-          type="button"
-          onClick={() => updateCurrentSession({ calcType: 'count' })}
-          className={`py-2 rounded-xl text-xs font-extrabold border ${
-            currentSession.calcType === 'count'
-              ? 'bg-sky-600 border-sky-400 text-white'
-              : 'bg-[#0f172a] border-slate-700 text-slate-400'
-          }`}
-        >
-          Đếm Tồn + Đếm STT
-        </button>
-      </div>
-
-      <div className="grid grid-cols-3 gap-1.5">
-        {[
-          { k: 'in', label: `So Nhập (+${currentTarget?.inQty || 0})` },
-          { k: 'out', label: `So Xuất (-${currentTarget?.outQty || 0})` },
-          { k: 'net', label: 'Cân đối' },
-        ].map(m => (
-          <button
-            key={m.k}
-            type="button"
-            onClick={() => updateCurrentSession({ mode: m.k as any })}
-            className={`py-1.5 rounded-lg text-[11px] font-bold border ${
-              currentSession.mode === m.k
-                ? 'bg-indigo-600 border-indigo-400 text-white'
-                : 'bg-[#0f172a] border-slate-700 text-slate-400'
+          <div
+            className={`w-full max-w-sm rounded-2xl border p-4 space-y-2.5 shadow-2xl ${
+              isDark
+                ? 'bg-[#1e293b] border-slate-700 text-slate-100'
+                : 'bg-white border-slate-200 text-slate-900'
             }`}
+            onClick={e => e.stopPropagation()}
           >
-            {m.label}
-          </button>
-        ))}
-      </div>
-
-      {/* Ô nhập Số đầu - Số đuôi hoặc Đếm Tồn */}
-      {currentSession.calcType === 'range' ? (
-        <div className="space-y-2">
-          {(currentSession.batches || []).map((b, idx) => {
-            const s = parseInt(b.startSeq, 10)
-            const e = parseInt(b.endSeq, 10)
-            const count = !isNaN(s) && !isNaN(e) && e >= s ? e - s + 1 : 0
-            return (
-              <div key={b.id} className="flex items-center gap-2 bg-[#0f172a] p-2 rounded-xl border border-slate-700">
-                <span className="text-[11px] font-bold text-slate-400 w-10">Lô #{idx + 1}</span>
-                <input
-                  type="number"
-                  placeholder="Số đầu"
-                  value={b.startSeq}
-                  onChange={ev => {
-                    const next = currentSession.batches.map(r =>
-                      r.id === b.id ? { ...r, startSeq: ev.target.value } : r
-                    )
-                    updateCurrentSession({ batches: next })
-                  }}
-                  className="w-20 px-2 py-1.5 rounded-lg bg-[#1e293b] border border-slate-700 text-xs font-bold text-white text-center"
-                />
-                <span className="text-slate-500">→</span>
-                <input
-                  type="number"
-                  placeholder="Số đuôi"
-                  value={b.endSeq}
-                  onChange={ev => {
-                    const next = currentSession.batches.map(r =>
-                      r.id === b.id ? { ...r, endSeq: ev.target.value } : r
-                    )
-                    updateCurrentSession({ batches: next })
-                  }}
-                  className="w-20 px-2 py-1.5 rounded-lg bg-[#1e293b] border border-slate-700 text-xs font-bold text-white text-center"
-                />
-                <span className="flex-1 text-right text-xs font-extrabold text-sky-400">
-                  = {count}
-                </span>
-                {currentSession.batches.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateCurrentSession({
-                        batches: currentSession.batches.filter(r => r.id !== b.id),
-                      })
-                    }
-                    className="p-1 text-rose-400"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            )
-          })}
-          <button
-            type="button"
-            onClick={() =>
-              updateCurrentSession({
-                batches: [
-                  ...(currentSession.batches || []),
-                  { id: String(Date.now()), startSeq: '', endSeq: '' },
-                ],
-              })
-            }
-            className="w-full py-1.5 rounded-xl border border-dashed border-sky-500/50 text-sky-400 text-xs font-bold flex items-center justify-center gap-1"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Thêm dải STT mới</span>
-          </button>
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 gap-2 bg-[#0f172a] p-2.5 rounded-xl border border-slate-700">
-          <div>
-            <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
-              Đếm Tồn hiện có
-            </label>
-            <input
-              type="number"
-              value={currentSession.countExisting || ''}
-              onChange={e => updateCurrentSession({ countExisting: e.target.value })}
-              placeholder="0"
-              className="w-full px-2.5 py-1.5 rounded-lg bg-[#1e293b] border border-slate-700 text-xs font-bold text-white"
-            />
-          </div>
-          <div>
-            <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">
-              Đếm theo STT
-            </label>
-            <input
-              type="number"
-              value={currentSession.countStt || ''}
-              onChange={e => updateCurrentSession({ countStt: e.target.value })}
-              placeholder="0"
-              className="w-full px-2.5 py-1.5 rounded-lg bg-[#1e293b] border border-slate-700 text-xs font-bold text-white"
-            />
+            <div className="text-sm font-extrabold">
+              Ảnh tham chiếu {photoMenuTarget.phase === 'start' ? 'ĐẦU' : 'CUỐI'}
+            </div>
+            <div className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+              Chọn nguồn ảnh:
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() =>
+                  void handleUploadRefPhoto(
+                    photoMenuTarget.reconcileKey,
+                    photoMenuTarget.phase,
+                    photoMenuTarget.itemName,
+                    photoMenuTarget.unit,
+                    true
+                  )
+                }
+                className="py-2.5 px-3 rounded-xl bg-sky-600 text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+              >
+                <Camera className="w-4 h-4" />
+                <span>Chụp ảnh mới</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleUploadRefPhoto(
+                    photoMenuTarget.reconcileKey,
+                    photoMenuTarget.phase,
+                    photoMenuTarget.itemName,
+                    photoMenuTarget.unit,
+                    false
+                  )
+                }
+                className="py-2.5 px-3 rounded-xl bg-indigo-600 text-white text-xs font-extrabold flex items-center justify-center gap-1.5"
+              >
+                <ImageIcon className="w-4 h-4" />
+                <span>Chọn từ thư viện</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPhotoMenuTarget(null)}
+              className={`w-full py-2 rounded-xl text-xs font-bold border ${
+                isDark
+                  ? 'border-slate-700 text-slate-300'
+                  : 'border-slate-200 text-slate-600'
+              }`}
+            >
+              Hủy
+            </button>
           </div>
         </div>
       )}
 
-      {/* Kết quả đối chiếu */}
-      <div
-        className={`p-3 rounded-xl border flex items-center justify-between ${
-          diff === 0
-            ? isDark
-              ? 'bg-emerald-950/30 border-emerald-500/40'
-              : 'bg-emerald-50 border-emerald-300'
-            : isDark
-            ? 'bg-amber-950/30 border-amber-500/40'
-            : 'bg-amber-50 border-amber-300'
-        }`}
-      >
-        <div className="text-xs space-y-0.5">
-          <div className={isDark ? 'text-slate-300' : 'text-slate-600'}>
-            Thực tế ghi nhận:{' '}
-            <b className={isDark ? 'text-white' : 'text-slate-900'}>{actualTotal}</b> • Tham chiếu:{' '}
-            <b className={isDark ? 'text-sky-400' : 'text-sky-600'}>{refTotal}</b>
-          </div>
+      {/* Modal xem phóng to ảnh tham chiếu */}
+      {previewImg && (
+        <div
+          className="fixed inset-0 z-[130] bg-black/85 flex items-center justify-center p-4"
+          onClick={() => setPreviewImg(null)}
+        >
           <div
-            className={`font-extrabold ${
-              diff === 0
-                ? isDark ? 'text-emerald-400' : 'text-emerald-700'
-                : isDark ? 'text-amber-300' : 'text-amber-700'
-            }`}
+            className="relative max-w-lg w-full flex flex-col items-center gap-3"
+            onClick={e => e.stopPropagation()}
           >
-            {diff === 0
-              ? '✓ Khớp tuyệt đối (Chênh lệch: 0)'
-              : `⚠ Lệch: ${diff > 0 ? `+${diff}` : diff} ${currentTarget?.unit || ''}`}
+            <button
+              type="button"
+              onClick={() => setPreviewImg(null)}
+              className="self-end w-9 h-9 rounded-full bg-white/15 text-white flex items-center justify-center"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <img
+              src={getOperationImageDisplayUrl(previewImg)}
+              alt="Xem ảnh tham chiếu"
+              className="max-h-[75vh] w-auto rounded-xl object-contain border border-white/20"
+            />
           </div>
-        </div>
-        <Scale
-          className={`w-5 h-5 ${
-            diff === 0
-              ? isDark ? 'text-emerald-400' : 'text-emerald-600'
-              : isDark ? 'text-amber-400' : 'text-amber-600'
-          }`}
-        />
-      </div>
-
-      {/* Ảnh tham chiếu ĐẦU / CUỐI */}
-      {shift && (
-        <div className="grid grid-cols-2 gap-2">
-          {(['start', 'end'] as const).map(phase => {
-            const list = phase === 'start' ? startPhotos : endPhotos
-            return (
-              <div
-                key={phase}
-                className="p-2.5 rounded-xl bg-[#0f172a] border border-slate-700 space-y-2"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-extrabold text-amber-300">
-                    📌 Ảnh {phase === 'start' ? 'ĐẦU CA' : 'CUỐI CA'} ({list.length})
-                  </span>
-                </div>
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    disabled={uploadingPhase === phase}
-                    onClick={() => handleAddRefPhoto(phase, true)}
-                    className="flex-1 py-1.5 rounded-lg bg-sky-600/20 border border-sky-500/40 text-sky-300 text-[10px] font-bold flex items-center justify-center gap-1"
-                  >
-                    <Camera className="w-3 h-3" />
-                    <span>Chụp</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={uploadingPhase === phase}
-                    onClick={() => handleAddRefPhoto(phase, false)}
-                    className="flex-1 py-1.5 rounded-lg bg-indigo-600/20 border border-indigo-500/40 text-indigo-300 text-[10px] font-bold flex items-center justify-center gap-1"
-                  >
-                    <ImageIcon className="w-3 h-3" />
-                    <span>Thư viện</span>
-                  </button>
-                </div>
-                {list.length > 0 && (
-                  <div className="flex gap-1.5 overflow-x-auto pt-1">
-                    {list.map(img => (
-                      <div
-                        key={img.id}
-                        className="relative w-12 h-12 rounded-lg overflow-hidden border border-slate-600 shrink-0"
-                      >
-                        <img
-                          src={getOperationImageDisplayUrl(img)}
-                          alt="ref"
-                          className="w-full h-full object-cover"
-                        />
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await deleteOperationImage(img)
-                            setShiftImages(prev => prev.filter(x => x.id !== img.id))
-                            onImagesChanged?.()
-                          }}
-                          className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/80 text-rose-300 flex items-center justify-center"
-                        >
-                          <X className="w-2.5 h-2.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )
-          })}
         </div>
       )}
     </div>

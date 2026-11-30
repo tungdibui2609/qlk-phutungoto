@@ -91,7 +91,7 @@ export interface DeliveryShift {
     >
     units_summary?: Record<string, { in_qty: number; out_qty: number; count: number }>
     total_records?: number
-    reconciliations?: ReconcileSession[]
+    reconciliations?: Record<string, ReconcileEntry>
     participants?: ShiftParticipant[]
     pending_interim_close?: PendingInterimClose | null
     is_offline?: boolean
@@ -178,30 +178,20 @@ export interface SubShiftRecord {
     >
     units_summary?: Record<string, { in_qty: number; out_qty: number; count: number }>
     journal_ids?: string[]
-    reconciliations?: ReconcileSession[]
+    reconciliations?: Record<string, ReconcileEntry>
     [key: string]: any
   } | null
   created_at?: string
   is_offline?: boolean
 }
 
-export interface ReconcileBatchRow {
-  id: string
-  startSeq: string
-  endSeq: string
+export interface ReconcileEntry {
+  startStr: string
+  endStr: string
+  calcType: 'diff' | 'inclusive'
+  targetType: 'in' | 'out' | 'net'
+  isManualTarget?: boolean
   note?: string
-}
-
-export interface ReconcileSession {
-  key: string
-  product_name: string
-  unit: string
-  calcType: 'range' | 'count'
-  mode: 'in' | 'out' | 'net'
-  batches: ReconcileBatchRow[]
-  countExisting?: string
-  countStt?: string
-  updated_at?: string
 }
 
 export interface AggregatedProductJobBreakdown {
@@ -403,30 +393,15 @@ function mergePinnedProducts(serverPinned: any, localPinned: any): any[] | undef
   return merged
 }
 
-function mergeReconcileSessions(serverRecs: any, localRecs: any): any {
-  if (!serverRecs && !localRecs) return undefined
-  if (Array.isArray(serverRecs) || Array.isArray(localRecs)) {
-    const sArr = Array.isArray(serverRecs) ? serverRecs : []
-    const lArr = Array.isArray(localRecs) ? localRecs : []
-    const map = new Map<string, any>()
-    for (const item of [...sArr, ...lArr]) {
-      if (!item) continue
-      const key = String(item.key || item.id || Math.random())
-      const prev = map.get(key)
-      if (!prev) {
-        map.set(key, item)
-      } else {
-        const prevTs = new Date(prev.updated_at || 0).getTime()
-        const curTs = new Date(item.updated_at || 0).getTime()
-        map.set(key, curTs >= prevTs ? item : prev)
-      }
-    }
-    return Array.from(map.values())
-  }
-  if (typeof serverRecs === 'object' || typeof localRecs === 'object') {
-    return { ...(serverRecs || {}), ...(localRecs || {}) }
-  }
-  return localRecs ?? serverRecs
+function isReconcileMapObject(val: any): val is Record<string, ReconcileEntry> {
+  return Boolean(val && typeof val === 'object' && !Array.isArray(val))
+}
+
+function mergeReconcileMaps(serverRecs: any, localRecs: any): Record<string, ReconcileEntry> | undefined {
+  const sObj = isReconcileMapObject(serverRecs) ? serverRecs : null
+  const lObj = isReconcileMapObject(localRecs) ? localRecs : null
+  if (!sObj && !lObj) return undefined
+  return { ...(sObj || {}), ...(lObj || {}) }
 }
 
 async function fetchAndMergeShiftSummary(
@@ -441,7 +416,7 @@ async function fetchAndMergeShiftSummary(
 
   const serverSummary = serverShift?.summary_data || {}
   const mergedPinned = mergePinnedProducts(serverSummary.pinned_products, localSummary?.pinned_products)
-  const mergedRecs = mergeReconcileSessions(serverSummary.reconciliations, localSummary?.reconciliations)
+  const mergedRecs = mergeReconcileMaps(serverSummary.reconciliations, localSummary?.reconciliations)
 
   const mergedSummary: Record<string, any> = {
     ...serverSummary,
@@ -1736,54 +1711,62 @@ export async function deleteShiftJournalEntry(
 export async function getShiftReconciliations(
   shiftId: string,
   shiftObj?: DeliveryShift | null
-): Promise<ReconcileSession[]> {
+): Promise<Record<string, ReconcileEntry>> {
   const localKey = `${CACHE_KEYS.RECONCILE_PREFIX}${shiftId}`
-  const localData = getStorageJson<ReconcileSession[] | null>(localKey, null)
-  if (localData && Array.isArray(localData) && localData.length > 0) {
-    return localData
-  }
   const fromSummary = shiftObj?.summary_data?.reconciliations
-  if (Array.isArray(fromSummary) && fromSummary.length > 0) {
+  if (isReconcileMapObject(fromSummary)) {
     setStorageJson(localKey, fromSummary)
     return fromSummary
   }
-  return []
+  const localData = getStorageJson<Record<string, ReconcileEntry> | null>(localKey, null)
+  if (isReconcileMapObject(localData)) {
+    return localData
+  }
+  return {}
 }
 
 export async function saveShiftReconciliations(
   shiftId: string,
-  sessions: ReconcileSession[],
+  reconciliations: Record<string, ReconcileEntry>,
   currentSummaryData?: any
-): Promise<void> {
+): Promise<Record<string, any>> {
   const localKey = `${CACHE_KEYS.RECONCILE_PREFIX}${shiftId}`
-  setStorageJson(localKey, sessions)
+  setStorageJson(localKey, reconciliations)
 
   const localSummary = {
     ...(currentSummaryData || {}),
-    reconciliations: sessions,
+    reconciliations,
   }
 
   if (shiftId.startsWith('local_')) {
     enqueueOfflineAction('SAVE_RECONCILE', { shiftId, summaryData: localSummary })
-    return
+    return localSummary
   }
 
   try {
-    // Gộp với summary_data mới nhất trên server để không ghi đè sản phẩm ghim / chốt tạm của đồng nghiệp
+    // Gộp với summary_data mới nhất trên server để không ghi đè sản phẩm ghim / chốt tạm / tham chiếu của đồng nghiệp
     const { data: serverShift } = await (supabase.from('delivery_shifts') as any)
       .select('summary_data')
       .eq('id', shiftId)
       .maybeSingle()
+    const freshSummary = serverShift?.summary_data || currentSummaryData || {}
+    const serverReconcile = isReconcileMapObject(freshSummary?.reconciliations)
+      ? freshSummary.reconciliations
+      : {}
+    const mergedReconcile = { ...serverReconcile, ...reconciliations }
     const mergedSummary = {
-      ...(currentSummaryData || {}),
-      ...(serverShift?.summary_data || {}),
-      reconciliations: sessions,
+      ...freshSummary,
+      reconciliations: mergedReconcile,
     }
-    await (supabase.from('delivery_shifts') as any)
+    const { error } = await (supabase.from('delivery_shifts') as any)
       .update({ summary_data: mergedSummary })
       .eq('id', shiftId)
+    if (error) throw error
+    setStorageJson(localKey, mergedReconcile)
+    return mergedSummary
   } catch {
     enqueueOfflineAction('SAVE_RECONCILE', { shiftId, summaryData: localSummary })
+    return localSummary
   }
 }
 
@@ -1791,7 +1774,32 @@ export async function clearShiftReconciliations(
   shiftId: string,
   currentSummaryData?: any
 ): Promise<void> {
-  await saveShiftReconciliations(shiftId, [], currentSummaryData)
+  const localKey = `${CACHE_KEYS.RECONCILE_PREFIX}${shiftId}`
+  setStorageJson(localKey, {})
+  const localSummary = {
+    ...(currentSummaryData || {}),
+    reconciliations: {},
+  }
+  if (shiftId.startsWith('local_')) {
+    enqueueOfflineAction('SAVE_RECONCILE', { shiftId, summaryData: localSummary })
+    return
+  }
+  try {
+    const { data: serverShift } = await (supabase.from('delivery_shifts') as any)
+      .select('summary_data')
+      .eq('id', shiftId)
+      .maybeSingle()
+    const mergedSummary = {
+      ...(currentSummaryData || {}),
+      ...(serverShift?.summary_data || {}),
+      reconciliations: {},
+    }
+    await (supabase.from('delivery_shifts') as any)
+      .update({ summary_data: mergedSummary })
+      .eq('id', shiftId)
+  } catch {
+    enqueueOfflineAction('SAVE_RECONCILE', { shiftId, summaryData: localSummary })
+  }
 }
 
 // ── AGGREGATION HELPERS (CHO BÁO CÁO NGÀY / SP / TÙY CHỌN) ───

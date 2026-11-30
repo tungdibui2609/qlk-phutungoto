@@ -14,8 +14,10 @@ import {
   Users,
   Package,
   Smartphone,
+  Calendar,
 } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
+import { CalendarPickerModal } from './operations/OperationsModals'
 
 export interface WebPalletScanHistoryItem {
   pallet_stt: string
@@ -40,6 +42,21 @@ interface PalletScanHistoryModalProps {
   onClose: () => void
 }
 
+function toLocalDateKey(isoStr: string): string {
+  const d = new Date(isoStr)
+  if (Number.isNaN(d.getTime())) return ''
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+function formatShortDateLabel(dates: string[]): string {
+  if (dates.length === 0) return 'Chọn ngày'
+  if (dates.length === 1) {
+    const parts = dates[0].split('-')
+    return parts.length === 3 ? `${parts[2]}/${parts[1]}` : dates[0]
+  }
+  return `${dates.length} ngày`
+}
+
 export function PalletScanHistoryModal({
   visible,
   isDark,
@@ -49,6 +66,9 @@ export function PalletScanHistoryModal({
   onClose,
 }: PalletScanHistoryModalProps) {
   const [daysFilter, setDaysFilter] = useState<1 | 3 | 7 | 0>(1)
+  const [selectedDates, setSelectedDates] = useState<string[]>([])
+  const [isCalendarOpen, setIsCalendarOpen] = useState(false)
+  const [availableDateKeys, setAvailableDateKeys] = useState<string[]>([])
   const [creatorFilter, setCreatorFilter] = useState<string>('ALL')
   const [showStats, setShowStats] = useState(false)
   const [items, setItems] = useState<WebPalletScanHistoryItem[]>([])
@@ -63,7 +83,7 @@ export function PalletScanHistoryModal({
         const { data, error } = await (supabase as any).rpc('get_pallet_scan_history', {
           p_system_code: systemCode || 'KHO_DONG_LANH',
           p_days: days,
-          p_limit: 150,
+          p_limit: days === 0 ? 500 : 150,
         })
         if (error) throw error
         const mapped: WebPalletScanHistoryItem[] = (Array.isArray(data) ? data : []).map((row: any) => ({
@@ -80,6 +100,14 @@ export function PalletScanHistoryModal({
           created_at: String(row.created_at || new Date().toISOString()),
         }))
         setItems(mapped)
+        setAvailableDateKeys(prev => {
+          const next = new Set(prev)
+          mapped.forEach(it => {
+            const dk = toLocalDateKey(it.created_at)
+            if (dk) next.add(dk)
+          })
+          return Array.from(next)
+        })
       } catch (err: any) {
         setErrorMsg(err?.message || 'Không thể tải lịch sử Pallet')
       } finally {
@@ -89,33 +117,60 @@ export function PalletScanHistoryModal({
     [systemCode]
   )
 
+  const handleOpenCalendar = useCallback(async () => {
+    setIsCalendarOpen(true)
+    try {
+      const { data, error } = await (supabase as any).rpc('get_pallet_scan_history', {
+        p_system_code: systemCode || 'KHO_DONG_LANH',
+        p_days: 0,
+        p_limit: 500,
+      })
+      if (!error && Array.isArray(data)) {
+        const dateSet = new Set<string>()
+        data.forEach((row: any) => {
+          const dk = toLocalDateKey(String(row.created_at || ''))
+          if (dk) dateSet.add(dk)
+        })
+        setAvailableDateKeys(Array.from(dateSet))
+      }
+    } catch {
+      // ignore
+    }
+  }, [systemCode])
+
   useEffect(() => {
     if (visible) {
-      loadHistory(daysFilter)
+      loadHistory(selectedDates.length > 0 ? 0 : daysFilter)
     }
-  }, [visible, daysFilter, loadHistory])
+  }, [visible, daysFilter, selectedDates.length, loadHistory])
+
+  const dateFilteredItems = useMemo(() => {
+    if (selectedDates.length === 0) return items
+    const allowed = new Set(selectedDates)
+    return items.filter(it => allowed.has(toLocalDateKey(it.created_at)))
+  }, [items, selectedDates])
 
   const creatorOptions = useMemo(() => {
     const names = new Set<string>()
-    items.forEach(it => {
+    dateFilteredItems.forEach(it => {
       if (it.created_by_name && it.created_by_name !== 'Không rõ') {
         names.add(it.created_by_name)
       }
     })
     return Array.from(names)
-  }, [items])
+  }, [dateFilteredItems])
 
   const filteredItems = useMemo(() => {
-    if (creatorFilter === 'ALL') return items
+    if (creatorFilter === 'ALL') return dateFilteredItems
     if (creatorFilter === 'ME') {
-      return items.filter(
+      return dateFilteredItems.filter(
         it =>
           (currentUserId && it.created_by === currentUserId) ||
           (currentUserName && it.created_by_name === currentUserName)
       )
     }
-    return items.filter(it => it.created_by_name === creatorFilter)
-  }, [items, creatorFilter, currentUserId, currentUserName])
+    return dateFilteredItems.filter(it => it.created_by_name === creatorFilter)
+  }, [dateFilteredItems, creatorFilter, currentUserId, currentUserName])
 
   const stats = useMemo(() => {
     const totalPallets = filteredItems.length
@@ -188,6 +243,7 @@ export function PalletScanHistoryModal({
   if (!visible) return null
 
   return (
+    <>
     <div
       className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-2 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]"
       onClick={onClose}
@@ -234,22 +290,25 @@ export function PalletScanHistoryModal({
           </div>
         </div>
 
-        {/* Bộ lọc thời gian */}
-        <div className="grid grid-cols-4 gap-1.5 mb-2">
+        {/* Bộ lọc thời gian + Lịch chọn ngày */}
+        <div className="flex items-center gap-1.5 mb-2">
           {([
             { label: 'Hôm nay', days: 1 as const },
             { label: '3 ngày', days: 3 as const },
             { label: '7 ngày', days: 7 as const },
             { label: 'Tất cả', days: 0 as const },
           ]).map(opt => {
-            const active = daysFilter === opt.days
+            const active = selectedDates.length === 0 && daysFilter === opt.days
             return (
               <button
                 key={opt.days}
                 type="button"
                 disabled={loading}
-                onClick={() => setDaysFilter(opt.days)}
-                className={`py-1.5 rounded-lg text-[11px] font-bold border transition ${
+                onClick={() => {
+                  setSelectedDates([])
+                  setDaysFilter(opt.days)
+                }}
+                className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold border transition ${
                   active
                     ? 'bg-sky-600 border-sky-400 text-white'
                     : isDark
@@ -261,6 +320,21 @@ export function PalletScanHistoryModal({
               </button>
             )
           })}
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => void handleOpenCalendar()}
+            className={`shrink-0 flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition ${
+              selectedDates.length > 0
+                ? 'bg-sky-600 border-sky-400 text-white'
+                : isDark
+                  ? 'bg-slate-800/80 border-slate-700 text-sky-400'
+                  : 'bg-sky-50 border-sky-200 text-sky-700'
+            }`}
+          >
+            <Calendar size={13} />
+            <span>{formatShortDateLabel(selectedDates)}</span>
+          </button>
         </div>
 
         {/* Bộ lọc nhân viên */}
@@ -276,7 +350,7 @@ export function PalletScanHistoryModal({
                   : 'bg-slate-100 border-slate-200 text-slate-600'
             }`}
           >
-            Tất cả NV ({items.length})
+            Tất cả NV ({dateFilteredItems.length})
           </button>
 
           <button
@@ -325,7 +399,7 @@ export function PalletScanHistoryModal({
           </span>
           <button
             type="button"
-            onClick={() => loadHistory(daysFilter)}
+            onClick={() => loadHistory(selectedDates.length > 0 ? 0 : daysFilter)}
             disabled={loading}
             className="flex items-center gap-1 px-2 py-1 rounded-md bg-slate-800/80 text-sky-400 text-[11px] font-bold"
           >
@@ -347,9 +421,11 @@ export function PalletScanHistoryModal({
             <div className="py-12 flex flex-col items-center justify-center text-slate-400 text-center">
               <Inbox size={32} className="mb-2 opacity-60" />
               <span className="text-xs">
-                {daysFilter === 1
-                  ? 'Hôm nay chưa có Pallet nào được gửi lên.'
-                  : 'Không tìm thấy Pallet nào phù hợp bộ lọc.'}
+                {selectedDates.length > 0
+                  ? 'Không có Pallet nào trong ngày đã chọn.'
+                  : daysFilter === 1
+                    ? 'Hôm nay chưa có Pallet nào được gửi lên.'
+                    : 'Không tìm thấy Pallet nào phù hợp bộ lọc.'}
               </span>
             </div>
           ) : showStats ? (
@@ -599,5 +675,22 @@ export function PalletScanHistoryModal({
         </div>
       </div>
     </div>
+
+      <CalendarPickerModal
+        visible={isCalendarOpen}
+        onClose={() => setIsCalendarOpen(false)}
+        selectedDates={selectedDates}
+        availableDateKeys={availableDateKeys}
+        title="Chọn ngày xem Lịch Sử Tạo Pallet"
+        isMultiSelect={true}
+        onConfirm={dates => {
+          setIsCalendarOpen(false)
+          setSelectedDates(dates)
+          if (dates.length > 0) {
+            setDaysFilter(0)
+          }
+        }}
+      />
+    </>
   )
 }

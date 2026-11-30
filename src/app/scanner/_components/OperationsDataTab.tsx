@@ -43,7 +43,7 @@ import {
   ShiftProductItem,
   JournalRecord,
   SubShiftRecord,
-  ReconcileSession,
+  ReconcileEntry,
   ConfirmInterimCloseResult,
   getOpenShifts,
   getPastShifts,
@@ -195,7 +195,9 @@ export function OperationsDataTab({
   // Dữ liệu của Ca đang chọn
   const [allJournals, setAllJournals] = useState<JournalRecord[]>([])
   const [subShifts, setSubShifts] = useState<SubShiftRecord[]>([])
-  const [reconcileSessions, setReconcileSessions] = useState<ReconcileSession[]>([])
+  const [reconcileMap, setReconcileMap] = useState<Record<string, ReconcileEntry>>({})
+  const [savingReconcile, setSavingReconcile] = useState(false)
+  const [expandedReconcileKeys, setExpandedReconcileKeys] = useState<Record<string, boolean>>({})
   const [shiftImages, setShiftImages] = useState<OperationImageRecord[]>([])
   const [shiftImageCount, setShiftImageCount] = useState(0)
 
@@ -317,12 +319,12 @@ export function OperationsDataTab({
     if (!shift) {
       setAllJournals([])
       setSubShifts([])
-      setReconcileSessions([])
+      setReconcileMap({})
       setShiftImages([])
       setShiftImageCount(0)
       return
     }
-    const [jList, sList, rList, imgs] = await Promise.all([
+    const [jList, sList, rMap, imgs] = await Promise.all([
       getShiftJournals(shift, activeSysCode),
       getSubShifts(shift.id),
       getShiftReconciliations(shift.id, shift),
@@ -330,10 +332,43 @@ export function OperationsDataTab({
     ])
     setAllJournals(jList)
     setSubShifts(sList)
-    setReconcileSessions(rList)
+    setReconcileMap(rMap)
     setShiftImages(imgs)
     setShiftImageCount(imgs.length)
   }, [activeSysCode])
+
+  const reconcileImagesMap = useMemo(() => {
+    const refMap: Record<string, { start: OperationImageRecord[]; end: OperationImageRecord[] }> = {}
+    for (const img of shiftImages) {
+      const m = img.notes?.match(/^\[THAM_CHIEU:([^\]:]+)(?::(start|end))?\]/)
+      if (m && m[1]) {
+        const phase = m[2] === 'end' ? 'end' : 'start'
+        if (!refMap[m[1]]) refMap[m[1]] = { start: [], end: [] }
+        refMap[m[1]][phase].push(img)
+      }
+    }
+    return refMap
+  }, [shiftImages])
+
+  const handleSaveReconcile = useCallback(async () => {
+    if (!selectedShift?.id) return
+    setSavingReconcile(true)
+    try {
+      const nextSummary = await saveShiftReconciliations(
+        selectedShift.id,
+        reconcileMap,
+        selectedShift.summary_data
+      )
+      setOpenShifts(prev =>
+        prev.map(s => (s.id === selectedShift.id ? { ...s, summary_data: nextSummary } : s))
+      )
+      showToast('Đã lưu dữ liệu tham chiếu.')
+    } catch (e: any) {
+      showToast(e?.message || 'Không thể lưu tham chiếu')
+    } finally {
+      setSavingReconcile(false)
+    }
+  }, [selectedShift, reconcileMap, showToast])
 
   useEffect(() => {
     void loadSelectedShiftDetails(selectedShift)
@@ -1168,7 +1203,7 @@ export function OperationsDataTab({
     if (!selectedShift) return
     if (result.status === 'finalized') {
       await clearShiftReconciliations(selectedShift.id, selectedShift.summary_data)
-      setReconcileSessions([])
+      setReconcileMap({})
       setViewScope('current_batch')
       showToast(`Đã hoàn tất chốt ca tạm đợt #${result.sub_shift_number}!`)
     } else {
@@ -2123,11 +2158,12 @@ export function OperationsDataTab({
                   }`}
                 >
                   {[
-                    { k: 'history', label: `Lịch sử (${allJournals.length})` },
+                    { k: 'history', label: `Lịch sử đợt (${allJournals.length})` },
                     { k: 'report', label: 'Báo cáo' },
                     { k: 'reconcile', label: 'Tham chiếu' },
                   ].map(t => {
                     const active = footerTab === t.k
+                    const isReconcileTab = t.k === 'reconcile'
                     return (
                       <button
                         key={t.k}
@@ -2135,12 +2171,16 @@ export function OperationsDataTab({
                         onClick={() => setFooterTab(t.k as any)}
                         className={`py-2.5 text-xs font-extrabold border-b-2 transition ${
                           active
-                            ? isDark
-                              ? 'border-indigo-500 text-indigo-400 bg-indigo-500/10'
-                              : 'border-indigo-600 text-indigo-600 bg-white'
+                            ? isReconcileTab
+                              ? isDark
+                                ? 'border-indigo-500 text-amber-400 bg-amber-500/10'
+                                : 'border-indigo-600 text-amber-600 bg-white'
+                              : isDark
+                                ? 'border-indigo-500 text-indigo-400 bg-indigo-500/10'
+                                : 'border-indigo-600 text-indigo-600 bg-white'
                             : isDark
-                            ? 'border-transparent text-slate-400'
-                            : 'border-transparent text-slate-500 hover:text-slate-700'
+                              ? 'border-transparent text-slate-400'
+                              : 'border-transparent text-slate-500 hover:text-slate-700'
                         }`}
                       >
                         {t.label}
@@ -2502,19 +2542,15 @@ export function OperationsDataTab({
                 {/* Tab 3: Tham chiếu */}
                 {footerTab === 'reconcile' && (
                   <ReconcileTabView
-                    productStats={productStatsList}
-                    unitStats={unitStatsList}
-                    sessions={reconcileSessions}
-                    onSaveSessions={next => {
-                      setReconcileSessions(next)
-                      if (selectedShift) {
-                        void saveShiftReconciliations(
-                          selectedShift.id,
-                          next,
-                          selectedShift.summary_data
-                        )
-                      }
-                    }}
+                    allJournals={allJournals}
+                    pinnedProducts={pinnedProducts}
+                    reconcileMap={reconcileMap}
+                    setReconcileMap={setReconcileMap}
+                    reconcileImagesMap={reconcileImagesMap}
+                    savingReconcile={savingReconcile}
+                    expandedReconcileKeys={expandedReconcileKeys}
+                    setExpandedReconcileKeys={setExpandedReconcileKeys}
+                    onSaveReconcile={handleSaveReconcile}
                     shift={selectedShift}
                     user={userObj}
                     onImagesChanged={() => {
