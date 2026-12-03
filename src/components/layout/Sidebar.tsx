@@ -3,7 +3,7 @@ import { useState, useRef, useEffect, useMemo } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import Image from 'next/image'
-import { LayoutDashboard, Package, Truck, Settings, LogOut, Warehouse, ChevronRight, ChevronDown, Building2, Car, List, FolderTree, Map, MapPin, ArrowDownToLine, ArrowUpFromLine, Boxes, ClipboardCheck, Users, BookUser, Shield, BarChart3, History, FileText, TrendingUp, AlertTriangle, PackageSearch, DollarSign, PieChart, Globe, Key, ShieldCheck, Tag, Tags, Layers, ArrowRightLeft, Activity, Star, StickyNote, HardHat, ShieldAlert, QrCode, Printer, Smartphone, Factory, Leaf, ClipboardList, CheckSquare, Hash, Stamp, LayoutGrid, Clock, CalendarClock, FileCheck, Zap, Link2, Scale, Handshake, Sprout, UserCheck, Keyboard, Briefcase, Images, Sparkles } from 'lucide-react'
+import { LayoutDashboard, Package, Truck, Settings, LogOut, Warehouse, ChevronRight, ChevronDown, Building2, Car, List, FolderTree, Map, MapPin, ArrowDownToLine, ArrowUpFromLine, Boxes, ClipboardCheck, Users, BookUser, Shield, BarChart3, History, FileText, TrendingUp, AlertTriangle, PackageSearch, DollarSign, PieChart, Globe, Key, ShieldCheck, Tag, Tags, Layers, ArrowRightLeft, Activity, Star, StickyNote, HardHat, ShieldAlert, QrCode, Printer, Smartphone, Factory, Leaf, ClipboardList, CheckSquare, Hash, Stamp, LayoutGrid, Clock, CalendarClock, FileCheck, Zap, Link2, Scale, Handshake, Sprout, UserCheck, Keyboard, Briefcase, Images, Sparkles, FileSpreadsheet } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { useRouter } from 'next/navigation'
 import { useSidebar } from './SidebarContext'
@@ -126,6 +126,16 @@ const menuItems: MenuItem[] = [
             { id: 'handover', name: 'Bàn giao hàng hóa', href: '/handover', icon: Handshake, requiredModule: 'handover' },
             { id: 'consignment', name: 'Hàng ký gửi', href: '/accounting/consignment', icon: Building2, requiredModule: 'consignment_manager' },
             { id: 'reconciliation', name: 'Đối chiếu', href: '/accounting/reconciliation', icon: Scale, requiredPermission: 'report.view' },
+        ]
+    },
+    {
+        id: 'ge_cat',
+        name: 'Ge',
+        icon: FileSpreadsheet,
+        requiredModule: 'ge_tracking',
+        children: [
+            { id: 'ge_inbound', name: 'Nhập Ge', href: '/ge/inbound', icon: ArrowDownToLine, requiredModule: 'ge_tracking', requiredPermission: 'inbound.view' },
+            { id: 'ge_outbound', name: 'Xuất Ge', href: '/ge/outbound', icon: ArrowUpFromLine, requiredModule: 'ge_tracking', requiredPermission: 'outbound.view' },
         ]
     },
     {

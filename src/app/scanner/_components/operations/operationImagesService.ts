@@ -409,6 +409,34 @@ export function getOfflineImagesCount(): number {
   }
 }
 
+export function getOfflineImagesQueue(): (OperationImageRecord & { last_error?: string })[] {
+  try {
+    const raw = localStorage.getItem(OFFLINE_IMAGES_KEY)
+    if (!raw) return []
+    const queue = JSON.parse(raw)
+    return Array.isArray(queue) ? queue : []
+  } catch {
+    return []
+  }
+}
+
+export function removeOfflineImage(id: string): void {
+  try {
+    const queue = getOfflineImagesQueue().filter(item => item.id !== id)
+    if (queue.length > 0) {
+      localStorage.setItem(OFFLINE_IMAGES_KEY, JSON.stringify(queue))
+    } else {
+      localStorage.removeItem(OFFLINE_IMAGES_KEY)
+    }
+  } catch {}
+}
+
+export function clearOfflineImagesQueue(): void {
+  try {
+    localStorage.removeItem(OFFLINE_IMAGES_KEY)
+  } catch {}
+}
+
 let inFlightWebImageSyncPromise: Promise<number> | null = null
 
 export async function syncOfflineOperationImages(
@@ -432,7 +460,20 @@ export async function syncOfflineOperationImages(
         if (!item.local_data_url) continue
         const resolvedShiftId = shiftIdMap?.[item.shift_id] || item.shift_id
         if (String(resolvedShiftId).startsWith('local_')) {
-          remaining.push(item)
+          // Nếu trong solieu_offline_queue không còn OPEN_SHIFT cho ca local này nữa -> ảnh bị mồ côi, bỏ qua để không kẹt mãi
+          let hasPendingOpenShift = false
+          try {
+            const rawOps = localStorage.getItem('solieu_offline_queue')
+            const opsList = rawOps ? JSON.parse(rawOps) : []
+            if (Array.isArray(opsList)) {
+              hasPendingOpenShift = opsList.some(
+                (a: any) => a?.type === 'OPEN_SHIFT' && a?.payload?.tempId === resolvedShiftId
+              )
+            }
+          } catch {}
+          if (hasPendingOpenShift) {
+            remaining.push(item)
+          }
           continue
         }
         const resolvedItem: OperationImageRecord = {
@@ -462,40 +503,57 @@ export async function syncOfflineOperationImages(
             /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
               resolvedItem.id || ''
             )
-          const { error: dbErr } = await (supabase.from('operation_images') as any).upsert(
-            [
-              {
-                ...(isUuid ? { id: resolvedItem.id } : {}),
-                company_id: resolvedItem.company_id || null,
-                system_code: resolvedItem.system_code,
-                shift_id: resolvedShiftId,
-                sub_shift_id: validSubShiftId,
-                journal_id: validJournalId,
-                folder_id: resolvedItem.folder_id || null,
-                scope: resolvedItem.scope,
-                direction: resolvedItem.direction || null,
-                job_name: resolvedItem.job_name || null,
-                item_name: resolvedItem.item_name || null,
-                item_sku: resolvedItem.item_sku || null,
-                quantity: resolvedItem.quantity ?? null,
-                unit: resolvedItem.unit || null,
-                storage_bucket: STORAGE_BUCKET,
-                storage_path: resolvedItem.storage_path,
-                public_url: pubData?.publicUrl || '',
-                file_size: resolvedItem.file_size || blob.size || null,
-                mime_type: 'image/jpeg',
-                notes: resolvedItem.notes || null,
-                captured_by: resolvedItem.captured_by || null,
-                captured_by_name: resolvedItem.captured_by_name || 'Nhân viên',
-                captured_at: resolvedItem.captured_at,
-              },
-            ],
+          const baseRow = {
+            ...(isUuid ? { id: resolvedItem.id } : {}),
+            company_id: resolvedItem.company_id || null,
+            system_code: resolvedItem.system_code,
+            shift_id: resolvedShiftId,
+            sub_shift_id: validSubShiftId,
+            journal_id: validJournalId,
+            folder_id: resolvedItem.folder_id || null,
+            scope: resolvedItem.scope,
+            direction: resolvedItem.direction || null,
+            job_name: resolvedItem.job_name || null,
+            item_name: resolvedItem.item_name || null,
+            item_sku: resolvedItem.item_sku || null,
+            quantity: resolvedItem.quantity ?? null,
+            unit: resolvedItem.unit || null,
+            storage_bucket: STORAGE_BUCKET,
+            storage_path: resolvedItem.storage_path,
+            public_url: pubData?.publicUrl || '',
+            file_size: resolvedItem.file_size || blob.size || null,
+            mime_type: 'image/jpeg',
+            notes: resolvedItem.notes || null,
+            captured_by: resolvedItem.captured_by || null,
+            captured_by_name: resolvedItem.captured_by_name || 'Nhân viên',
+            captured_at: resolvedItem.captured_at,
+          }
+          let { error: dbErr } = await (supabase.from('operation_images') as any).upsert(
+            [baseRow],
             { onConflict: 'id', ignoreDuplicates: true }
           )
+          // Nếu journal_id hoặc sub_shift_id bị xóa trên Web gây lỗi khóa ngoại -> thử lại với null
+          if (dbErr && (validJournalId || validSubShiftId)) {
+            const retryRes = await (supabase.from('operation_images') as any).upsert(
+              [{ ...baseRow, journal_id: null, sub_shift_id: null }],
+              { onConflict: 'id', ignoreDuplicates: true }
+            )
+            dbErr = retryRes.error
+          }
           if (dbErr) throw dbErr
           synced++
-        } catch {
-          remaining.push(resolvedItem)
+        } catch (err: any) {
+          const code = String(err?.code || '')
+          const msg = String(err?.message || '').toLowerCase()
+          // Nếu lỗi khóa ngoại shift_id (ca đã bị xóa hẳn trên Web) hoặc sai UUID -> bỏ qua để tránh kẹt vĩnh viễn
+          if (code === '22P02' || code === '23503' || msg.includes('violates foreign key constraint')) {
+            console.warn('Dropping orphaned offline image:', resolvedItem.id, err?.message)
+            continue
+          }
+          remaining.push({
+            ...resolvedItem,
+            last_error: err?.message || String(err || 'Lỗi tải ảnh'),
+          } as any)
         }
       }
 

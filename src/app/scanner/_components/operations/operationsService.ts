@@ -335,7 +335,7 @@ export function extractSkuFromNotes(rawNotes?: string | null): string | null {
 }
 
 // ── OFFLINE QUEUE ─────────────────────────────────────────────
-interface OfflineAction {
+export interface OfflineAction {
   id: string
   type:
     | 'OPEN_SHIFT'
@@ -348,6 +348,7 @@ interface OfflineAction {
     | 'SAVE_RECONCILE'
   payload: any
   createdAt: string
+  lastError?: string
 }
 
 function getOfflineQueue(): OfflineAction[] {
@@ -371,6 +372,29 @@ function enqueueOfflineAction(type: OfflineAction['type'], payload: any): void {
 
 export async function getOfflineQueueCount(): Promise<number> {
   return getOfflineQueue().length
+}
+
+export function getOfflineQueueItems(): OfflineAction[] {
+  return getOfflineQueue()
+}
+
+export function removeOfflineQueueItem(id: string): void {
+  const q = getOfflineQueue().filter(item => item.id !== id)
+  saveOfflineQueue(q)
+}
+
+export function clearOfflineQueue(): void {
+  saveOfflineQueue([])
+}
+
+function isPermanentSyncError(err: any): boolean {
+  const code = String(err?.code || '')
+  const msg = String(err?.message || '').toLowerCase()
+  // 22P02: sai định dạng UUID (ví dụ shift_id = local_...), 23503: khóa ngoại không tồn tại (ca đã bị xóa trên Web)
+  if (code === '22P02' || code === '23503') return true
+  if (msg.includes('invalid input syntax for type uuid')) return true
+  if (msg.includes('violates foreign key constraint')) return true
+  return false
 }
 
 function mergePinnedProducts(serverPinned: any, localPinned: any): any[] | undefined {
@@ -585,6 +609,16 @@ async function _runSyncOperationsOfflineQueue(): Promise<{
       } else if (action.type === 'CREATE_SUB_SHIFT') {
         const { insertData } = p
         const realShiftId = shiftIdMap[insertData.shift_id] || insertData.shift_id
+        if (String(realShiftId || '').startsWith('local_')) {
+          const hasMatchingOpen = queue.some(
+            q => q.type === 'OPEN_SHIFT' && q.payload?.tempId === realShiftId
+          )
+          if (!hasMatchingOpen) {
+            // Ca mở offline gốc không còn tồn tại trong queue -> bỏ qua để tránh kẹt vĩnh viễn
+            continue
+          }
+          throw new Error('Đang chờ đồng bộ công việc mở ngoại tuyến trước')
+        }
         let nextSubNum = Number(insertData.sub_shift_number) || 1
         const { data: latestSub } = await (supabase.from('delivery_sub_shifts') as any)
           .select('sub_shift_number')
@@ -603,6 +637,15 @@ async function _runSyncOperationsOfflineQueue(): Promise<{
       } else if (action.type === 'CLOSE_SHIFT') {
         const { shiftId, updateData } = p
         const realShiftId = shiftIdMap[shiftId] || shiftId
+        if (String(realShiftId || '').startsWith('local_')) {
+          const hasMatchingOpen = queue.some(
+            q => q.type === 'OPEN_SHIFT' && q.payload?.tempId === realShiftId
+          )
+          if (!hasMatchingOpen) {
+            continue
+          }
+          throw new Error('Đang chờ đồng bộ công việc mở ngoại tuyến trước')
+        }
         const { mergedSummary } = await fetchAndMergeShiftSummary(
           realShiftId,
           updateData?.summary_data,
@@ -626,9 +669,14 @@ async function _runSyncOperationsOfflineQueue(): Promise<{
         }
         syncedCount++
       }
-    } catch (e) {
-      console.warn('Sync offline action failed, keeping in queue:', action.type, e)
-      remaining.push(action)
+    } catch (e: any) {
+      if (isPermanentSyncError(e)) {
+        console.warn('Dropping permanent failed offline action:', action.type, e?.code, e?.message)
+        continue
+      }
+      const errText = e?.message || e?.error_description || String(e || 'Lỗi không xác định')
+      console.warn('Sync offline action failed, keeping in queue:', action.type, errText)
+      remaining.push({ ...action, lastError: errText })
     }
   }
 

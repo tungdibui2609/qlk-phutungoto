@@ -11,7 +11,11 @@ import {
     Play,
 } from 'lucide-react'
 
-import EditJournalModal from '@/components/so-lieu/EditJournalModal'
+import EditJournalModal, {
+    computeTargetTimeForSubShift,
+    formatDateTimeLocalWithSeconds,
+} from '@/components/so-lieu/EditJournalModal'
+import EditSubShiftModal from '@/components/so-lieu/EditSubShiftModal'
 import ProductHistoryModal from '@/components/so-lieu/ProductHistoryModal'
 import FeedTab from '@/components/so-lieu/FeedTab'
 import SummaryTab from '@/components/so-lieu/SummaryTab'
@@ -421,13 +425,25 @@ export default function SoLieuPage() {
     }
     const [journalTypeFilter, setJournalTypeFilter] = useState<'all' | 'in' | 'out'>('all')
 
-    // Modal chỉnh sửa từng dòng nhật ký
+    // Modal chỉnh sửa / thêm mới từng dòng nhật ký
+    const [journalModalMode, setJournalModalMode] = useState<'edit' | 'add'>('edit')
+    const [journalModalOpen, setJournalModalOpen] = useState<boolean>(false)
     const [editingRecord, setEditingRecord] = useState<DeliveryJournalRecord | null>(null)
+    const [editItemName, setEditItemName] = useState<string>('')
+    const [editProduct, setEditProduct] = useState<ProductItem | null>(null)
+    const [editSentAt, setEditSentAt] = useState<string>('')
     const [editQuantity, setEditQuantity] = useState<number>(0)
     const [editUnit, setEditUnit] = useState<string>('Kg')
     const [editType, setEditType] = useState<'in' | 'out'>('in')
     const [editNotes, setEditNotes] = useState<string>('')
     const [savingEdit, setSavingEdit] = useState<boolean>(false)
+
+    // Modal chỉnh thời gian / ghi chú của 1 Lần chốt ca tạm
+    const [editingSubShift, setEditingSubShift] = useState<any | null>(null)
+    const [editSubShiftFrom, setEditSubShiftFrom] = useState<string>('')
+    const [editSubShiftTo, setEditSubShiftTo] = useState<string>('')
+    const [editSubShiftNotes, setEditSubShiftNotes] = useState<string>('')
+    const [savingSubShift, setSavingSubShift] = useState<boolean>(false)
 
     // Modal xem lịch sử nhập xuất của riêng từng sản phẩm
     const [historyModalProduct, setHistoryModalProduct] = useState<ProductItem | null>(null)
@@ -2517,7 +2533,7 @@ export default function SoLieuPage() {
     const padKeyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {})
     padKeyHandlerRef.current = (e: KeyboardEvent) => {
         if (!isDesktopView() || !padProduct || pageView !== 'active') return
-        if (openShiftModal || interimCloseModal || closeShiftModal || editingRecord || showHistoryModal || showSubShiftsPanel) return
+        if (openShiftModal || interimCloseModal || closeShiftModal || editingRecord || journalModalOpen || editingSubShift || showHistoryModal || showSubShiftsPanel) return
         const target = e.target as HTMLElement | null
         if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return
         if (e.ctrlKey || e.metaKey || e.altKey) return
@@ -2545,55 +2561,345 @@ export default function SoLieuPage() {
         return () => window.removeEventListener('keydown', listener)
     }, [])
 
+    // Đồng bộ lại summary_data cho các lần chốt tạm sau khi thêm/sửa dòng hoặc sửa mốc thời gian đợt
+    const syncSubShiftsSummaries = useCallback(
+        async (targetSubShifts: any[], targetJournals: DeliveryJournalRecord[], jobName: string) => {
+            if (!targetSubShifts || targetSubShifts.length === 0 || journalSystemCodes.length === 0) return
+            try {
+                await Promise.all(
+                    targetSubShifts.map(async (ss, idx) => {
+                        const prevTo = idx > 0 ? targetSubShifts[idx - 1].to_time : ss.from_time
+                        const lines = targetJournals.filter(l =>
+                            idx === 0
+                                ? l.sent_at >= ss.from_time && l.sent_at <= ss.to_time
+                                : l.sent_at > prevTo && l.sent_at <= ss.to_time
+                        )
+                        const products_summary: Record<
+                            string,
+                            { product_name: string; unit: string; in_qty: number; out_qty: number; in_count: number; out_count: number }
+                        > = {}
+                        lines.forEach(l => {
+                            const pName = l.item_name || 'Hàng hóa'
+                            const u = l.unit || 'Thùng'
+                            const key = `${pName}_${u}`
+                            if (!products_summary[key]) {
+                                products_summary[key] = { product_name: pName, unit: u, in_qty: 0, out_qty: 0, in_count: 0, out_count: 0 }
+                            }
+                            const q = Number(l.quantity_sent) || 0
+                            if (l.to_department === 'Kho') {
+                                products_summary[key].in_qty += q
+                                products_summary[key].in_count += 1
+                            } else {
+                                products_summary[key].out_qty += q
+                                products_summary[key].out_count += 1
+                            }
+                        })
+                        const nextSummary = {
+                            ...(ss.summary_data || {}),
+                            job_name: ss.summary_data?.job_name || jobName,
+                            total_records: lines.length,
+                            products_summary,
+                        }
+                        await (supabase as any)
+                            .from('delivery_sub_shifts')
+                            .update({ summary_data: nextSummary })
+                            .eq('id', ss.id)
+                            .in('system_code', journalSystemCodes)
+                    })
+                )
+            } catch (err) {
+                console.warn('syncSubShiftsSummaries error:', err)
+            }
+        },
+        [journalSystemCodes]
+    )
+
     // Mở modal sửa từng dòng số liệu
     const handleStartEdit = (record: DeliveryJournalRecord) => {
+        const matched =
+            pinnedProducts.find(p => p.name === record.item_name) ||
+            allProducts.find(p => p.name === record.item_name) ||
+            null
+        setJournalModalMode('edit')
         setEditingRecord(record)
+        setEditItemName(record.item_name)
+        setEditProduct(matched)
+        setEditSentAt(formatDateTimeLocalWithSeconds(record.sent_at))
         setEditQuantity(record.quantity_sent)
         setEditUnit(cleanUnitLabel(record.unit) || record.unit)
         setEditType(record.to_department === 'Kho' ? 'in' : 'out')
         setEditNotes(cleanUserNotes(record.notes))
+        setJournalModalOpen(true)
     }
 
-    // Lưu chỉnh sửa dòng số liệu
+    // Mở modal thêm sản phẩm mới vào 1 lần chốt ca tạm (hoặc đợt đang nhập)
+    const handleStartAddToSubShift = (targetSubShift: any | null) => {
+        if (!activeShift) {
+            alert('Vui lòng Mở hoặc Chọn một Công Việc trước khi thêm sản phẩm!')
+            setOpenShiftModal(true)
+            return
+        }
+        setJournalModalMode('add')
+        setEditingRecord(null)
+        setEditItemName('')
+        setEditProduct(null)
+        setEditSentAt(
+            computeTargetTimeForSubShift(subShifts, targetSubShift ? targetSubShift.id : 'current')
+        )
+        setEditQuantity(1)
+        setEditUnit('Thùng')
+        setEditType('in')
+        setEditNotes('')
+        setJournalModalOpen(true)
+    }
+
+    // Mở modal chỉnh sửa khoảng ngày giờ của 1 Lần chốt ca tạm
+    const handleStartEditSubShift = (ss: any) => {
+        if (!ss?.id) return
+        setEditingSubShift(ss)
+        setEditSubShiftFrom(formatDateTimeLocalWithSeconds(ss.from_time))
+        setEditSubShiftTo(formatDateTimeLocalWithSeconds(ss.to_time))
+        setEditSubShiftNotes(ss.notes || '')
+    }
+
+    // Lưu chỉnh sửa mốc ngày giờ của 1 Lần chốt ca tạm
+    const handleSaveEditSubShift = async () => {
+        if (!editingSubShift || !shiftSystemCode) return
+        const fromDate = new Date(editSubShiftFrom)
+        const toDate = new Date(editSubShiftTo)
+        if (isNaN(fromDate.getTime()) || isNaN(toDate.getTime())) {
+            alert('Vui lòng chọn đầy đủ ngày giờ hợp lệ!')
+            return
+        }
+        if (toDate.getTime() < fromDate.getTime()) {
+            alert('Mốc "Đến ngày giờ" phải lớn hơn hoặc bằng "Từ ngày giờ"!')
+            return
+        }
+
+        setSavingSubShift(true)
+        try {
+            const fromIso = fromDate.toISOString()
+            const toIso = toDate.toISOString()
+            const notesVal = editSubShiftNotes.trim() || null
+
+            const { error } = await (supabase as any)
+                .from('delivery_sub_shifts')
+                .update({
+                    from_time: fromIso,
+                    to_time: toIso,
+                    notes: notesVal,
+                })
+                .eq('id', editingSubShift.id)
+                .in('system_code', journalSystemCodes)
+
+            if (error) throw error
+
+            const updatedSubShifts = subShifts.map(ss =>
+                ss.id === editingSubShift.id
+                    ? { ...ss, from_time: fromIso, to_time: toIso, notes: notesVal }
+                    : ss
+            )
+            await syncSubShiftsSummaries(updatedSubShifts, allJobJournals, currentJobName)
+
+            setEditingSubShift(null)
+            if (activeShift?.id) {
+                await loadSubShifts(activeShift.id)
+            }
+            loadJournalData()
+            showToast(`Đã cập nhật thời gian Đợt #${editingSubShift.sub_shift_number}`, 'in')
+        } catch (err: any) {
+            alert('Lỗi cập nhật thời gian đợt: ' + (err?.message || err))
+        } finally {
+            setSavingSubShift(false)
+        }
+    }
+
+    // Lưu chỉnh sửa hoặc thêm mới dòng số liệu
     const handleSaveEdit = async () => {
-        if (!editingRecord || !shiftSystemCode) return
+        if (!shiftSystemCode) return
+        const cleanName = editItemName.trim()
+        if (!cleanName) {
+            alert('Vui lòng chọn hoặc nhập tên sản phẩm!')
+            return
+        }
         const qty = Number(editQuantity) || 0
         if (qty <= 0) {
             alert('Vui lòng nhập số lượng lớn hơn 0!')
             return
         }
+        const parsedDate = editSentAt ? new Date(editSentAt) : new Date()
+        if (isNaN(parsedDate.getTime())) {
+            alert('Ngày giờ ghi nhận không hợp lệ!')
+            return
+        }
+        const sentAtIso = parsedDate.toISOString()
+        const isImport = editType === 'in'
+
         setSavingEdit(true)
         try {
-            const isImport = editType === 'in'
-            const existingCvMatch = (editingRecord.notes || '').match(/\[CV_ID:\s*[^\]]+\]/i)
-            const cvTag = existingCvMatch ? existingCvMatch[0] : (activeShift?.id ? `[CV_ID: ${activeShift.id}]` : '')
-            const finalNotes = editNotes ? `${cvTag} ${editNotes.trim()}`.trim() : (cvTag || null)
-            const payload = {
-                quantity_sent: qty,
-                unit: editUnit,
-                result_quantity: qty,
-                result_unit: editUnit,
-                from_department: isImport ? 'Sản xuất' : 'Kho',
-                to_department: isImport ? 'Kho' : 'Sản xuất',
-                status: isImport ? 'received_by_warehouse' : 'received_by_production',
-                notes: finalNotes,
-            }
+            if (journalModalMode === 'add') {
+                if (!activeShift) {
+                    alert('Vui lòng Mở hoặc Chọn một Công Việc trước khi thêm sản phẩm!')
+                    return
+                }
+                const companyId = currentSystem?.company_id || profile?.company_id || null
+                const matchedProd =
+                    editProduct ||
+                    pinnedProducts.find(p => p.name === cleanName) ||
+                    allProducts.find(p => p.name === cleanName) ||
+                    null
+                const prodId = matchedProd?.id || `custom_${Date.now()}`
+                const prodSku = matchedProd?.sku || ''
+                const productBatchCount = (allJobJournals.length > 0 ? allJobJournals : journalList).filter(
+                    j => j.item_name === cleanName
+                ).length
+                const batchCode = `Đợt ${productBatchCount + 1}`
+                const clientJournalId = generateUuidV4()
+                const userNotePart = editNotes.trim() ? ` | ${editNotes.trim()}` : ''
 
-            const { error } = await (supabase as any)
-                .from('delivery_journal')
-                .update(payload)
-                .eq('id', editingRecord.id)
-                .in('system_code', journalSystemCodes)
+                const insertPayload = {
+                    id: clientJournalId,
+                    system_code: shiftSystemCode,
+                    company_id: companyId,
+                    delivery_code: batchCode,
+                    item_name: cleanName,
+                    quantity_sent: qty,
+                    unit: editUnit,
+                    from_department: isImport ? 'Sản xuất' : 'Kho',
+                    to_department: isImport ? 'Kho' : 'Sản xuất',
+                    status: isImport ? 'received_by_warehouse' : 'received_by_production',
+                    notes: `[CV_ID: ${activeShift.id}] [PID: ${prodId}] [SKU: ${prodSku}] [CV: ${currentJobName}] [${batchCode}] ${isImport ? 'Nhập kho' : 'Xuất kho'}${userNotePart}`,
 
-            if (error) throw error
+                    sent_by: profile?.id || null,
+                    sent_by_name: profile?.full_name || 'Nhân viên',
+                    sent_at: sentAtIso,
 
-            setEditingRecord(null)
-            loadJournalData()
-            if (doneSelectedShift) {
-                loadDoneLines(doneSelectedShift)
+                    received_by_warehouse: isImport ? (profile?.id || null) : null,
+                    received_by_warehouse_name: isImport ? (profile?.full_name || 'Nhân viên') : null,
+                    received_by_warehouse_at: isImport ? sentAtIso : null,
+
+                    received_by_production: !isImport ? (profile?.id || null) : null,
+                    received_by_production_name: !isImport ? (profile?.full_name || 'Nhân viên') : null,
+                    received_by_production_at: !isImport ? sentAtIso : null,
+
+                    result_item_name: cleanName,
+                    result_quantity: qty,
+                    result_unit: editUnit,
+
+                    created_by: profile?.id || null,
+                    created_by_name: profile?.full_name || null,
+                }
+
+                const { error } = await (supabase as any)
+                    .from('delivery_journal')
+                    .insert([insertPayload])
+
+                if (error) throw error
+
+                const nextJournals = [
+                    {
+                        id: clientJournalId,
+                        delivery_code: batchCode,
+                        item_name: cleanName,
+                        quantity_sent: qty,
+                        unit: editUnit,
+                        from_department: insertPayload.from_department,
+                        to_department: insertPayload.to_department,
+                        status: insertPayload.status,
+                        notes: insertPayload.notes,
+                        sent_by_name: insertPayload.sent_by_name,
+                        sent_at: sentAtIso,
+                    } as DeliveryJournalRecord,
+                    ...allJobJournals,
+                ]
+                if (subShifts.length > 0) {
+                    await syncSubShiftsSummaries(subShifts, nextJournals, currentJobName)
+                    if (activeShift?.id) await loadSubShifts(activeShift.id)
+                }
+
+                setJournalModalOpen(false)
+                setEditingRecord(null)
+                loadJournalData()
+                showToast(
+                    `Đã thêm ${isImport ? '+' : '-'}${qty} ${editUnit} • ${cleanName}`,
+                    editType
+                )
+            } else {
+                if (!editingRecord) return
+                const existingCvMatch = (editingRecord.notes || '').match(/\[CV_ID:\s*[^\]]+\]/i)
+                const cvTag = existingCvMatch ? existingCvMatch[0] : (activeShift?.id ? `[CV_ID: ${activeShift.id}]` : '')
+                const matchedProd =
+                    editProduct ||
+                    pinnedProducts.find(p => p.name === cleanName) ||
+                    allProducts.find(p => p.name === cleanName) ||
+                    null
+                const pidTag = matchedProd?.id ? `[PID: ${matchedProd.id}]` : ''
+                const skuTag = matchedProd?.sku ? `[SKU: ${matchedProd.sku}]` : ''
+                const tagPrefix = [cvTag, pidTag, skuTag].filter(Boolean).join(' ')
+                const finalNotes = editNotes.trim()
+                    ? `${tagPrefix} ${editNotes.trim()}`.trim()
+                    : (tagPrefix || null)
+
+                const payload = {
+                    item_name: cleanName,
+                    result_item_name: cleanName,
+                    quantity_sent: qty,
+                    unit: editUnit,
+                    result_quantity: qty,
+                    result_unit: editUnit,
+                    from_department: isImport ? 'Sản xuất' : 'Kho',
+                    to_department: isImport ? 'Kho' : 'Sản xuất',
+                    status: isImport ? 'received_by_warehouse' : 'received_by_production',
+                    notes: finalNotes,
+                    sent_at: sentAtIso,
+                    received_by_warehouse_at: isImport ? sentAtIso : null,
+                    received_by_production_at: !isImport ? sentAtIso : null,
+                }
+
+                const { error } = await (supabase as any)
+                    .from('delivery_journal')
+                    .update(payload)
+                    .eq('id', editingRecord.id)
+                    .in('system_code', journalSystemCodes)
+
+                if (error) throw error
+
+                const activeSubList = doneSelectedShift ? doneSubShifts : subShifts
+                const sourceJournals = doneSelectedShift ? doneLines : allJobJournals
+                const updatedJournals = sourceJournals.map(j =>
+                    j.id === editingRecord.id
+                        ? {
+                              ...j,
+                              item_name: cleanName,
+                              quantity_sent: qty,
+                              unit: editUnit,
+                              from_department: payload.from_department,
+                              to_department: payload.to_department,
+                              status: payload.status,
+                              notes: finalNotes,
+                              sent_at: sentAtIso,
+                          }
+                        : j
+                )
+                if (activeSubList.length > 0) {
+                    const targetJobTitle = doneSelectedShift
+                        ? (doneSelectedShift.summary_data?.job_name || doneSelectedShift.notes || '')
+                        : currentJobName
+                    await syncSubShiftsSummaries(activeSubList, updatedJournals, targetJobTitle)
+                    if (!doneSelectedShift && activeShift?.id) {
+                        await loadSubShifts(activeShift.id)
+                    }
+                }
+
+                setJournalModalOpen(false)
+                setEditingRecord(null)
+                loadJournalData()
+                if (doneSelectedShift) {
+                    loadDoneLines(doneSelectedShift)
+                }
             }
         } catch (err: any) {
-            alert('Lỗi cập nhật dòng: ' + (err?.message || err))
+            alert((journalModalMode === 'add' ? 'Lỗi thêm dòng: ' : 'Lỗi cập nhật dòng: ') + (err?.message || err))
         } finally {
             setSavingEdit(false)
         }
@@ -3661,6 +3967,8 @@ export default function SoLieuPage() {
                                 }}
                                 onStartEdit={handleStartEdit}
                                 onDeleteJournal={handleDeleteJournal}
+                                onStartAddToSubShift={handleStartAddToSubShift}
+                                onStartEditSubShift={handleStartEditSubShift}
                             />
                         )}
 
@@ -3783,9 +4091,17 @@ export default function SoLieuPage() {
                 onClose={() => setShowHistoryModal(false)}
             />
 
-            {/* 11. MODAL CHỈNH SỬA TỪNG DÒNG NHẬT KÝ */}
+            {/* 11. MODAL CHỈNH SỬA / THÊM MỚI TỪNG DÒNG NHẬT KÝ */}
             <EditJournalModal
+                mode={journalModalMode}
+                isOpen={journalModalOpen}
                 editingRecord={editingRecord}
+                editItemName={editItemName}
+                setEditItemName={setEditItemName}
+                editProduct={editProduct}
+                setEditProduct={setEditProduct}
+                editSentAt={editSentAt}
+                setEditSentAt={setEditSentAt}
                 editType={editType}
                 setEditType={setEditType}
                 editQuantity={editQuantity}
@@ -3795,13 +4111,33 @@ export default function SoLieuPage() {
                 editNotes={editNotes}
                 setEditNotes={setEditNotes}
                 savingEdit={savingEdit}
+                subShifts={doneSelectedShift ? doneSubShifts : subShifts}
                 pinnedProducts={pinnedProducts}
                 allProducts={allProducts}
                 availableUnits={availableUnits}
                 getProductUnits={getProductUnits}
                 cleanUnitLabel={cleanUnitLabel}
-                onClose={() => setEditingRecord(null)}
+                onClose={() => {
+                    setJournalModalOpen(false)
+                    setEditingRecord(null)
+                }}
                 onSave={handleSaveEdit}
+            />
+
+            {/* 11b. MODAL CHỈNH THỜI GIAN ĐỢT CHỐT CA TẠM */}
+            <EditSubShiftModal
+                editingSubShift={editingSubShift}
+                fromTimeInput={editSubShiftFrom}
+                setFromTimeInput={setEditSubShiftFrom}
+                toTimeInput={editSubShiftTo}
+                setToTimeInput={setEditSubShiftTo}
+                notesInput={editSubShiftNotes}
+                setNotesInput={setEditSubShiftNotes}
+                saving={savingSubShift}
+                subShifts={subShifts}
+                allJobJournals={allJobJournals}
+                onClose={() => setEditingSubShift(null)}
+                onSave={handleSaveEditSubShift}
             />
             {/* ===== MOBILE: BÀN PHÍM SỐ NHẬP NHANH ===== */}
             <MobileNumpadSheet

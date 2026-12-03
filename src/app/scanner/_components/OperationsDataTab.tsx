@@ -70,6 +70,10 @@ import {
   normalizeViText,
   pickDefaultProductUnit,
   getOfflineQueueCount,
+  getOfflineQueueItems,
+  removeOfflineQueueItem,
+  clearOfflineQueue,
+  OfflineAction,
   syncOperationsOfflineQueue,
   syncOperationsDataOffline,
   getActiveSystemCode,
@@ -81,6 +85,9 @@ import {
   getShiftOperationImages,
   syncOfflineOperationImages,
   getOfflineImagesCount,
+  getOfflineImagesQueue,
+  removeOfflineImage,
+  clearOfflineImagesQueue,
   getOperationImageDisplayUrl,
   getDriveSettings,
   listOperationFolders,
@@ -181,6 +188,9 @@ export function OperationsDataTab({
   const [loading, setLoading] = useState(true)
   const [syncingOffline, setSyncingOffline] = useState(false)
   const [pendingSyncCount, setPendingSyncCount] = useState(0)
+  const [offlineQueueModalOpen, setOfflineQueueModalOpen] = useState(false)
+  const [offlineOpsList, setOfflineOpsList] = useState<OfflineAction[]>([])
+  const [offlineImgsList, setOfflineImgsList] = useState<(OperationImageRecord & { last_error?: string })[]>([])
   const [toastMsg, setToastMsg] = useState<string | null>(null)
 
   const [openShifts, setOpenShifts] = useState<DeliveryShift[]>([])
@@ -273,9 +283,11 @@ export function OperationsDataTab({
 
   // ── LOAD DATA ──
   const refreshPendingQueueCount = useCallback(async () => {
-    const opsCount = await getOfflineQueueCount()
-    const imgCount = getOfflineImagesCount()
-    const total = opsCount + imgCount
+    const opsItems = getOfflineQueueItems()
+    const imgItems = getOfflineImagesQueue()
+    setOfflineOpsList(opsItems)
+    setOfflineImgsList(imgItems)
+    const total = opsItems.length + imgItems.length
     setPendingSyncCount(total)
     return total
   }, [])
@@ -578,13 +590,23 @@ export function OperationsDataTab({
     setSyncingOffline(true)
     try {
       const res = await syncOperationsOfflineQueue()
-      await syncOfflineOperationImages().catch(() => {})
+      const syncedImgs = await syncOfflineOperationImages().catch(() => 0)
       await loadInitialData()
-      showToast(
-        res.syncedCount > 0
-          ? `Đã đồng bộ thành công ${res.syncedCount} thao tác lên máy chủ!`
-          : 'Dữ liệu đã được đồng bộ mới nhất.'
-      )
+      const remaining = await refreshPendingQueueCount()
+      const totalPushed = (res.syncedCount || 0) + (syncedImgs || 0)
+      if (remaining > 0) {
+        showToast(
+          totalPushed > 0
+            ? `Đã đẩy ${totalPushed} mục, còn ${remaining} mục chưa đẩy được. Bấm "Chi tiết" để xem lỗi hoặc xóa.`
+            : `Còn ${remaining} thao tác bị lỗi chưa đẩy được. Bấm "Chi tiết" để xem nguyên nhân hoặc xóa.`
+        )
+      } else {
+        showToast(
+          totalPushed > 0
+            ? `Đã đồng bộ thành công ${totalPushed} mục lên máy chủ!`
+            : 'Dữ liệu đã được đồng bộ sạch sẽ.'
+        )
+      }
     } finally {
       setSyncingOffline(false)
     }
@@ -1415,22 +1437,34 @@ export function OperationsDataTab({
       {/* Offline Queue Banner */}
       {pendingSyncCount > 0 && (
         <div className="px-3 py-2 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-2">
-          <span className="text-[11px] font-bold text-amber-800">
+          <span className="text-[11px] font-bold text-amber-800 min-w-0">
             ⏳ Có {pendingSyncCount} thao tác lưu ngoại tuyến chờ đẩy lên Web
           </span>
-          <button
-            type="button"
-            disabled={syncingOffline}
-            onClick={handleSyncOfflineQueueNow}
-            className="px-2.5 py-1 rounded-lg bg-amber-600 text-white text-[11px] font-extrabold flex items-center gap-1 shrink-0"
-          >
-            {syncingOffline ? (
-              <Loader2 className="w-3 h-3 animate-spin" />
-            ) : (
-              <CloudUpload className="w-3 h-3" />
-            )}
-            <span>Đồng bộ ngay</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                refreshPendingQueueCount()
+                setOfflineQueueModalOpen(true)
+              }}
+              className="px-2 py-1 rounded-lg bg-white text-amber-800 border border-amber-300 text-[11px] font-bold shrink-0"
+            >
+              Chi tiết
+            </button>
+            <button
+              type="button"
+              disabled={syncingOffline}
+              onClick={handleSyncOfflineQueueNow}
+              className="px-2.5 py-1 rounded-lg bg-amber-600 text-white text-[11px] font-extrabold flex items-center gap-1 shrink-0"
+            >
+              {syncingOffline ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <CloudUpload className="w-3 h-3" />
+              )}
+              <span>Đồng bộ ngay</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -3398,6 +3432,150 @@ export function OperationsDataTab({
         companyId={userObj.company_id}
         onClose={() => setWarehouseAlbumVisible(false)}
       />
+
+      {/* Modal xem chi tiết & dọn hàng đợi ngoại tuyến bị kẹt */}
+      {offlineQueueModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/65 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setOfflineQueueModalOpen(false)}
+        >
+          <div
+            className={`w-full sm:max-w-md max-h-[82vh] rounded-t-3xl sm:rounded-2xl flex flex-col overflow-hidden shadow-2xl border ${
+              isDark ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-stone-200 text-stone-900'
+            }`}
+            onClick={e => e.stopPropagation()}
+          >
+            <div className={`px-4 py-3 border-b flex items-center justify-between ${isDark ? 'border-slate-800' : 'border-stone-200'}`}>
+              <div>
+                <h3 className="text-sm font-extrabold">Hàng đợi ngoại tuyến ({pendingSyncCount})</h3>
+                <p className="text-[11px] opacity-70">Xem nguyên nhân kẹt hoặc xóa thao tác cũ không còn hiệu lực</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOfflineQueueModalOpen(false)}
+                className="p-1.5 rounded-lg opacity-70 hover:opacity-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+              {offlineOpsList.length === 0 && offlineImgsList.length === 0 ? (
+                <div className="text-center py-6 text-xs opacity-60">Không còn thao tác nào trong hàng đợi.</div>
+              ) : (
+                <>
+                  {offlineOpsList.map(op => {
+                    const labelMap: Record<OfflineAction['type'], string> = {
+                      OPEN_SHIFT: 'Mở công việc mới',
+                      CLOSE_SHIFT: 'Đóng / Hoàn thành công việc',
+                      CREATE_SUB_SHIFT: 'Chốt ca tạm',
+                      CREATE_JOURNAL: 'Ghi số liệu nhập/xuất',
+                      UPDATE_JOURNAL: 'Sửa số liệu',
+                      DELETE_JOURNAL: 'Xóa số liệu',
+                      UPDATE_PINNED_PRODUCTS: 'Cập nhật SP ghim',
+                      SAVE_RECONCILE: 'Lưu đối soát',
+                    }
+                    return (
+                      <div
+                        key={op.id}
+                        className={`p-2.5 rounded-xl border text-xs space-y-1 ${
+                          isDark ? 'bg-slate-800/70 border-slate-700' : 'bg-stone-50 border-stone-200'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-bold">{labelMap[op.type] || op.type}</div>
+                            <div className="text-[10px] opacity-60">
+                              {op.createdAt ? new Date(op.createdAt).toLocaleString('vi-VN') : ''}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              removeOfflineQueueItem(op.id)
+                              refreshPendingQueueCount()
+                            }}
+                            className="px-2 py-1 rounded-lg bg-rose-500/15 text-rose-500 text-[10px] font-bold shrink-0"
+                          >
+                            Xóa
+                          </button>
+                        </div>
+                        {op.lastError && (
+                          <div className="text-[11px] text-rose-500 bg-rose-500/10 rounded-lg px-2 py-1 break-words">
+                            Lỗi: {op.lastError}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+
+                  {offlineImgsList.map(img => (
+                    <div
+                      key={img.id}
+                      className={`p-2.5 rounded-xl border text-xs space-y-1 ${
+                        isDark ? 'bg-slate-800/70 border-slate-700' : 'bg-stone-50 border-stone-200'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold">📷 Ảnh chờ đẩy ({img.item_name || img.job_name || img.scope})</div>
+                          <div className="text-[10px] opacity-60">
+                            {img.captured_at ? new Date(img.captured_at).toLocaleString('vi-VN') : ''}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            removeOfflineImage(img.id)
+                            refreshPendingQueueCount()
+                          }}
+                          className="px-2 py-1 rounded-lg bg-rose-500/15 text-rose-500 text-[10px] font-bold shrink-0"
+                        >
+                          Xóa
+                        </button>
+                      </div>
+                      {img.last_error && (
+                        <div className="text-[11px] text-rose-500 bg-rose-500/10 rounded-lg px-2 py-1 break-words">
+                          Lỗi: {img.last_error}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+
+            <div className={`px-4 py-3 border-t flex items-center justify-between gap-2 ${isDark ? 'border-slate-800' : 'border-stone-200'}`}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (confirm('Xóa toàn bộ thao tác/ảnh đang kẹt trong hàng đợi ngoại tuyến trên máy này?')) {
+                    clearOfflineQueue()
+                    clearOfflineImagesQueue()
+                    refreshPendingQueueCount()
+                    setOfflineQueueModalOpen(false)
+                    showToast('Đã dọn sạch hàng đợi ngoại tuyến.')
+                  }
+                }}
+                className="px-3 py-2 rounded-xl bg-rose-500/15 text-rose-500 text-xs font-bold"
+              >
+                Xóa tất cả
+              </button>
+              <button
+                type="button"
+                disabled={syncingOffline}
+                onClick={async () => {
+                  await handleSyncOfflineQueueNow()
+                }}
+                className="px-4 py-2 rounded-xl bg-amber-600 text-white text-xs font-extrabold flex items-center gap-1.5"
+              >
+                {syncingOffline ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CloudUpload className="w-3.5 h-3.5" />}
+                <span>Thử đồng bộ lại</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

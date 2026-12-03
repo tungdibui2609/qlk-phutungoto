@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabaseClient'
+import { useSystem } from '@/contexts/SystemContext'
 import {
     ArrowDownLeft,
     ArrowUpRight,
@@ -13,8 +14,10 @@ import {
     Clock,
     Download,
     ExternalLink,
+    FileSpreadsheet,
     FileText,
     History,
+    Image as ImageIcon,
     Layers,
     Pencil,
     RefreshCw,
@@ -24,6 +27,8 @@ import {
 } from 'lucide-react'
 import { DeliveryJournalRecord } from './types'
 import { cleanUserNotes, formatCompactRange, formatDateTime } from './utils'
+import { exportAllSubShiftsToExcel, exportSubShiftToExcel } from './excelExport'
+import SubShiftZaloImageModal from './SubShiftZaloImageModal'
 
 interface DoneSingleJobDetailProps {
     doneSelectedShift: any
@@ -102,7 +107,9 @@ export default function DoneSingleJobDetail({
     onDeleteJournal,
     onUpdateShiftOpenedAt,
 }: DoneSingleJobDetailProps) {
+    const { currentSystem } = useSystem()
     const [shiftImages, setShiftImages] = useState<any[]>([])
+    const [zaloExportSubShifts, setZaloExportSubShifts] = useState<any[] | null>(null)
     const [previewContext, setPreviewContext] = useState<{
         urls: string[]
         items?: { url: string; direction?: 'in' | 'out' | null }[]
@@ -910,6 +917,49 @@ export default function DoneSingleJobDetail({
                                 </span>
                             </div>
                             <div className="flex items-center gap-1.5 text-stone-400 group-hover:text-stone-600 dark:group-hover:text-stone-200 shrink-0">
+                                {effectiveSubShifts.length > 0 && (
+                                    <div
+                                        className="flex items-center gap-1 mr-1"
+                                        onClick={e => e.stopPropagation()}
+                                    >
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                if (effectiveSubShifts.length === 1) {
+                                                    exportSubShiftToExcel({
+                                                        systemName: currentSystem?.name || '',
+                                                        jobName: jobTitle,
+                                                        subShift: effectiveSubShifts[0],
+                                                        isClosedShift: isClosed,
+                                                        summarizeLines,
+                                                    })
+                                                } else {
+                                                    exportAllSubShiftsToExcel({
+                                                        systemName: currentSystem?.name || '',
+                                                        jobName: jobTitle,
+                                                        subShifts: effectiveSubShifts,
+                                                        isClosedShift: isClosed,
+                                                        summarizeLines,
+                                                    })
+                                                }
+                                            }}
+                                            title={effectiveSubShifts.length > 1 ? 'Xuất Excel tất cả lần chốt ca tạm' : 'Xuất Excel chốt ca tạm'}
+                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[10px] sm:text-[11px] font-bold transition cursor-pointer"
+                                        >
+                                            <FileSpreadsheet className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                                            <span className="hidden sm:inline">Excel</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setZaloExportSubShifts(effectiveSubShifts)}
+                                            title={effectiveSubShifts.length > 1 ? 'Xuất ảnh gửi Zalo tất cả lần chốt ca tạm' : 'Xuất ảnh gửi Zalo'}
+                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/50 dark:hover:bg-sky-900/50 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 text-[10px] sm:text-[11px] font-bold transition cursor-pointer"
+                                        >
+                                            <ImageIcon className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                                            <span className="hidden sm:inline">Ảnh Zalo</span>
+                                        </button>
+                                    </div>
+                                )}
                                 <span className="text-[10px] sm:text-[11px] font-medium hidden sm:inline">
                                     {isDoneSubShiftsSectionExpanded ? 'Thu lại' : 'Mở rộng'}
                                 </span>
@@ -1102,8 +1152,38 @@ export default function DoneSingleJobDetail({
                                                         )}
 
                                                         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs text-stone-500 bg-stone-100/70 dark:bg-zinc-900 px-3 py-2 rounded-lg">
-                                                            <span>👤 Người bàn giao: <strong className="text-stone-700 dark:text-stone-200">{ss.closed_by_name || 'Nhân viên'}</strong></span>
-                                                            {ss.notes && <span className="italic">💬 "{ss.notes}"</span>}
+                                                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+                                                                <span>👤 Người bàn giao: <strong className="text-stone-700 dark:text-stone-200">{ss.closed_by_name || 'Nhân viên'}</strong></span>
+                                                                {ss.notes && <span className="italic">💬 "{ss.notes}"</span>}
+                                                            </div>
+                                                            <div className="flex items-center gap-1.5 shrink-0">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() =>
+                                                                        exportSubShiftToExcel({
+                                                                            systemName: currentSystem?.name || '',
+                                                                            jobName: jobTitle,
+                                                                            subShift: ss,
+                                                                            isClosedShift: isClosed,
+                                                                            summarizeLines,
+                                                                        })
+                                                                    }
+                                                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold transition cursor-pointer"
+                                                                    title={`Xuất Excel đợt #${ss.sub_shift_number}`}
+                                                                >
+                                                                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                                                                    <span>Xuất Excel</span>
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setZaloExportSubShifts([ss])}
+                                                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 text-[11px] font-bold transition cursor-pointer"
+                                                                    title={`Xuất ảnh gửi Zalo đợt #${ss.sub_shift_number}`}
+                                                                >
+                                                                    <ImageIcon className="w-3.5 h-3.5" />
+                                                                    <span>Ảnh Zalo</span>
+                                                                </button>
+                                                            </div>
                                                         </div>
                                                     </div>
                                                 )}
@@ -1343,6 +1423,16 @@ export default function DoneSingleJobDetail({
                 </div>
                 )
             })()}
+
+            <SubShiftZaloImageModal
+                isOpen={Boolean(zaloExportSubShifts && zaloExportSubShifts.length > 0)}
+                onClose={() => setZaloExportSubShifts(null)}
+                systemName={currentSystem?.name || ''}
+                jobName={jobTitle}
+                subShifts={zaloExportSubShifts || []}
+                isClosedShift={isClosed}
+                summarizeLines={summarizeLines}
+            />
         </div>
     )
 }

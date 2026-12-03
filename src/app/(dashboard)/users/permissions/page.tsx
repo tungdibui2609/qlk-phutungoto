@@ -42,6 +42,7 @@ export default function UserPermissionsPage() {
     const [selectedBlockedRoutes, setSelectedBlockedRoutes] = useState<string[]>([])
 
     const [searchTerm, setSearchTerm] = useState('')
+    const [permSearch, setPermSearch] = useState('')
     const [saving, setSaving] = useState(false)
     const [message, setMessage] = useState<{ text: string, type: 'success' | 'error' } | null>(null)
     const [activeTab, setActiveTab] = useState<'permissions' | 'blocked_routes'>('permissions')
@@ -230,19 +231,32 @@ export default function UserPermissionsPage() {
         }
     }
 
+    const getDisplayablePermissions = () => {
+        return permissions.filter(p => {
+            if (!p.module || !p.code) return false
+
+            const isCriticalFeature =
+                p.code.startsWith('lot.') ||
+                p.code.startsWith('warehouse_lot.') ||
+                p.code.startsWith('utility') ||
+                p.code.startsWith('inbound.') ||
+                p.code.startsWith('outbound.') ||
+                p.code.startsWith('warehouse.') ||
+                p.code.startsWith('site_inventory.') ||
+                p.code.startsWith('inventory.')
+
+            if (isCriticalFeature) return true
+
+            const upperModule = p.module.toUpperCase()
+            const isSystemModule = upperModule === 'HỆ THỐNG' || upperModule === 'SYSTEM' || upperModule === 'CORE'
+            const isSystemPrefix = p.code.startsWith('system.') || p.code.startsWith('user.') || p.code.startsWith('settings.')
+            return !isSystemModule && !isSystemPrefix
+        })
+    }
+
     // Toggle All Permissions (Global for Level 3 filtered view)
     const toggleAllAvailablePermissions = () => {
-        // Filter out system permissions exactly as we do in the render loop
-        const availablePermissions = permissions.filter(p => {
-            const isSystemModule = p.module.toUpperCase() === 'HỆ THỐNG' || p.module.toUpperCase() === 'SYSTEM'
-            const isSystemPrefix = p.code.startsWith('system.') || p.code.startsWith('user.')
-            const isImportantPrefix = 
-                p.code.startsWith('lot.') || 
-                p.code.startsWith('warehouse_lot.') || 
-                p.code.startsWith('inventory.') || 
-                p.code.startsWith('warehouse.')
-            return (!isSystemModule && !isSystemPrefix) || isImportantPrefix
-        }).map(p => p.code)
+        const availablePermissions = getDisplayablePermissions().map(p => p.code)
 
         const allSelected = availablePermissions.every(code => selectedPermissions.includes(code))
 
@@ -412,18 +426,30 @@ export default function UserPermissionsPage() {
                                     // PERMISSIONS - COMPACT TABLE
                                     <div className="bg-white rounded-xl shadow-sm border border-stone-200 overflow-hidden pb-20">
                                         {/* Header */}
-                                        <div className="bg-stone-50/80 px-4 py-3 border-b border-stone-200 flex items-center justify-between">
+                                        <div className="bg-stone-50/80 px-4 py-3 border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
                                             <h3 className="font-bold text-stone-700 uppercase tracking-wide text-sm flex items-center gap-2">
                                                 <Shield size={16} className="text-stone-400" />
-                                                Bảng phân quyền
+                                                Bảng phân quyền ({getDisplayablePermissions().length} quyền)
                                             </h3>
-                                            <button
-                                                onClick={toggleAllAvailablePermissions}
-                                                className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border border-stone-200 text-sm font-medium text-stone-600 hover:text-orange-600 hover:border-orange-200 transition-all shadow-sm"
-                                            >
-                                                <Check size={16} />
-                                                Chọn / Bỏ chọn tất cả
-                                            </button>
+                                            <div className="flex items-center gap-2">
+                                                <div className="relative">
+                                                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-stone-400" size={14} />
+                                                    <input
+                                                        type="text"
+                                                        placeholder="Tìm chức năng (vd: nhập, xuất)..."
+                                                        value={permSearch}
+                                                        onChange={(e) => setPermSearch(e.target.value)}
+                                                        className="pl-8 pr-3 py-1.5 w-60 rounded-lg border border-stone-200 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500"
+                                                    />
+                                                </div>
+                                                <button
+                                                    onClick={toggleAllAvailablePermissions}
+                                                    className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border border-stone-200 text-sm font-medium text-stone-600 hover:text-orange-600 hover:border-orange-200 transition-all shadow-sm"
+                                                >
+                                                    <Check size={16} />
+                                                    Chọn / Bỏ chọn tất cả
+                                                </button>
+                                            </div>
                                         </div>
 
                                         {fetchError ? (
@@ -460,48 +486,16 @@ export default function UserPermissionsPage() {
                                                         // Group permissions by feature (e.g., product.view + product.manage -> "Sản phẩm")
                                                         const featureMap: Record<string, { view?: Permission; create?: Permission; manage?: Permission; approve?: Permission; other: Permission[] }> = {}
 
-                                                        // HARDCODED TEST ROW
-                                                        featureMap['TEST_SYSTEM'] = {
-                                                            view: { id: 'test-1', code: 'test.view', name: 'QUYỀN TEST HỆ THỐNG', module: 'Hàng hóa' } as any,
-                                                            manage: { id: 'test-2', code: 'test.manage', name: 'QUYỀN TEST HỆ THỐNG', module: 'Hàng hóa' } as any,
-                                                            other: []
-                                                        }
-
-                                                        const filtered = permissions.filter(p => {
-                                                            if (!p.module || !p.code) return false
-                                                            
-                                                            // Always allow these important features
-                                                            const isCriticalFeature = 
-                                                                p.code.startsWith('lot.') || 
-                                                                p.code.startsWith('warehouse_lot.') || 
-                                                                p.code.startsWith('utility') || 
-                                                                p.code.startsWith('inbound.') || 
-                                                                p.code.startsWith('outbound.') ||
-                                                                p.code.startsWith('warehouse.') ||
-                                                                p.code.startsWith('site_inventory.')
-
-                                                            if (isCriticalFeature) return true
-
-                                                            const isSystemModule = p.module.toUpperCase() === 'HỆ THỐNG' || p.module.toUpperCase() === 'SYSTEM' || p.module.toUpperCase() === 'CORE'
-                                                            const isSystemPrefix = p.code.startsWith('system.') || p.code.startsWith('user.') || p.code.startsWith('settings.')
-                                                            return !isSystemModule && !isSystemPrefix
-                                                        })
+                                                        const filtered = getDisplayablePermissions()
 
                                                         if (filtered.length === 0 && permissions.length > 0) {
                                                             return (
                                                                 <tr>
-                                                                    <td colSpan={3} className="px-4 py-12 text-center text-stone-400 italic">
+                                                                    <td colSpan={5} className="px-4 py-12 text-center text-stone-400 italic">
                                                                         Tất cả quyền hiện có đều là quyền hệ thống và bị ẩn.
                                                                     </td>
                                                                 </tr>
                                                             )
-                                                        }
-
-                                                        // Guaranteed VISIBLE rows
-                                                        featureMap['CORE_VERIFY'] = {
-                                                            view: { id: 'v1', code: 'verify.view', name: 'XÁC MINH HỆ THỐNG (PHẢI HIỆN)', module: 'HÀNG HÓA' } as any,
-                                                            manage: { id: 'v2', code: 'verify.manage', name: 'XÁC MINH HỆ THỐNG (PHẢI HIỆN)', module: 'HÀNG HÓA' } as any,
-                                                            other: []
                                                         }
 
                                                         filtered.forEach(perm => {
@@ -553,9 +547,31 @@ export default function UserPermissionsPage() {
                                                             inbound: 'Nhập kho (Kế toán)',
                                                             outbound: 'Xuất kho (Kế toán)',
                                                             production: 'Lệnh Sản xuất',
+                                                            production_issue: 'Cấp phát sản xuất',
+                                                            fresh_material: 'Nguyên liệu tươi',
                                                         }
 
-                                                        return Object.entries(featureMap).map(([feature, { view, create, manage, approve, other }]) => {
+                                                        const priorityOrder = ['inbound', 'outbound', 'audit', 'inventory', 'product', 'warehouse', 'warehouse_lot']
+                                                        const normalizedQuery = permSearch.trim().toLowerCase()
+
+                                                        const sortedEntries = Object.entries(featureMap)
+                                                            .filter(([feature, group]) => {
+                                                                if (!normalizedQuery) return true
+                                                                const displayName = (featureNames[feature] || feature).toLowerCase()
+                                                                const moduleText = (group.view?.module || group.manage?.module || group.create?.module || group.other[0]?.module || '').toLowerCase()
+                                                                const otherNames = group.other.map(o => `${o.name} ${o.code}`).join(' ').toLowerCase()
+                                                                return displayName.includes(normalizedQuery) || feature.toLowerCase().includes(normalizedQuery) || moduleText.includes(normalizedQuery) || otherNames.includes(normalizedQuery)
+                                                            })
+                                                            .sort(([a], [b]) => {
+                                                                const idxA = priorityOrder.indexOf(a)
+                                                                const idxB = priorityOrder.indexOf(b)
+                                                                if (idxA !== -1 && idxB !== -1) return idxA - idxB
+                                                                if (idxA !== -1) return -1
+                                                                if (idxB !== -1) return 1
+                                                                return (featureNames[a] || a).localeCompare(featureNames[b] || b, 'vi')
+                                                            })
+
+                                                        return sortedEntries.map(([feature, { view, create, manage, approve, other }]) => {
                                                             const displayName = featureNames[feature] || feature
                                                             const viewChecked = view && selectedPermissions.includes(view.code)
                                                             const createChecked = create && selectedPermissions.includes(create.code)

@@ -1,4 +1,4 @@
-import { Combine, ArrowRightLeft, Scissors, HardHat, Package, Factory, Store, ShieldCheck, QrCode, Users, FileText, ArrowUpDown, Leaf, AlertTriangle, ClipboardList, CheckSquare, PackagePlus, Boxes, Building2, Truck, CalendarCheck } from 'lucide-react'
+import { Combine, ArrowRightLeft, Scissors, HardHat, Package, Factory, Store, ShieldCheck, QrCode, Users, FileText, ArrowUpDown, Leaf, AlertTriangle, ClipboardList, CheckSquare, PackagePlus, Boxes, Building2, Truck, CalendarCheck, FileSpreadsheet } from 'lucide-react'
 
 export type ModuleCategory = 'core' | 'automation' | 'specialized' | 'info'
 
@@ -221,6 +221,15 @@ export const UTILITY_MODULES: UtilityModule[] = [
         name: 'Quản lý Hàng hóa Ký gửi',
         description: 'Quản lý hàng hóa của kho mang đi gửi ở kho bên ngoài: nhập, xuất, tồn kho ký gửi theo từng kho gửi và chuyển phiếu 2 chiều với Kế toán gốc.',
         icon: Building2,
+        category: 'specialized',
+        is_basic: true,
+        default_enabled: false
+    },
+    {
+        id: 'ge_tracking',
+        name: 'Đối chiếu ERP (Ge)',
+        description: 'Theo dõi phiếu Nhập/Xuất để nhập lên hệ thống ERP (GE) và điền mã phiếu ERP, ghi chú trạng thái, chênh lệch.',
+        icon: FileSpreadsheet,
         category: 'specialized',
         is_basic: true,
         default_enabled: false
