@@ -1,7 +1,7 @@
 'use client'
 
-import React, { useEffect, useState } from 'react'
-import { X, Plus, Trash2, ArrowDownToLine, ArrowUpFromLine, Shuffle, Save } from 'lucide-react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { X, Plus, Trash2, ArrowDownToLine, ArrowUpFromLine, Shuffle, Save, Upload, Loader2, Image as ImageIcon, ZoomIn, Tag } from 'lucide-react'
 import {
     SimplePlanItemDraft,
     SimplePlanItemRole,
@@ -24,6 +24,8 @@ interface SimplePlanFormModalProps {
     onSubmit: (payload: {
         code: string
         name: string
+        productionLotCode: string
+        planImages: string[]
         mode: SimplePlanMode
         notes: string
         items: SimplePlanItemDraft[]
@@ -85,17 +87,79 @@ export function SimplePlanFormModal({
 }: SimplePlanFormModalProps) {
     const [code, setCode] = useState('')
     const [name, setName] = useState('')
+    const [productionLotCode, setProductionLotCode] = useState('')
+    const [planImages, setPlanImages] = useState<string[]>([])
+    const [uploadingImages, setUploadingImages] = useState(false)
+    const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null)
+    const fileInputRef = useRef<HTMLInputElement>(null)
     const [mode, setMode] = useState<SimplePlanMode>('INPUT')
     const [notes, setNotes] = useState('')
     const [rows, setRows] = useState<DraftRow[]>([])
     const [error, setError] = useState<string | null>(null)
 
+    const MAX_PLAN_IMAGES = 10
+
+    const uploadFiles = useCallback(async (fileList: File[]) => {
+        const imageFiles = fileList.filter(f => f.type.startsWith('image/'))
+        if (imageFiles.length === 0) return
+
+        const remaining = MAX_PLAN_IMAGES - planImages.length
+        if (remaining <= 0) {
+            setError(`Chỉ được tải lên tối đa ${MAX_PLAN_IMAGES} ảnh phiếu kế hoạch.`)
+            return
+        }
+
+        const toUpload = imageFiles.slice(0, remaining)
+        setUploadingImages(true)
+        setError(null)
+        const uploadedUrls: string[] = []
+
+        try {
+            for (const file of toUpload) {
+                if (file.size > 10 * 1024 * 1024) {
+                    setError(`Ảnh "${file.name}" vượt quá 10MB, vui lòng chọn ảnh nhỏ hơn.`)
+                    continue
+                }
+                const formData = new FormData()
+                formData.append('file', file)
+                formData.append('folder', 'simple-production-plans')
+
+                const res = await fetch('/api/upload', {
+                    method: 'POST',
+                    body: formData,
+                })
+                if (!res.ok) {
+                    const errData = await res.json().catch(() => ({}))
+                    throw new Error(errData?.message || errData?.error || `Tải ảnh thất bại (${res.status})`)
+                }
+                const data = await res.json()
+                if (data?.secureUrl) {
+                    uploadedUrls.push(data.secureUrl)
+                }
+            }
+
+            if (uploadedUrls.length > 0) {
+                setPlanImages(prev => [...prev, ...uploadedUrls])
+            }
+        } catch (err: any) {
+            setError(err?.message || 'Lỗi khi tải ảnh phiếu kế hoạch lên.')
+        } finally {
+            setUploadingImages(false)
+            if (fileInputRef.current) {
+                fileInputRef.current.value = ''
+            }
+        }
+    }, [planImages.length])
+
     useEffect(() => {
         if (!open) return
         setError(null)
+        setPreviewImageUrl(null)
         if (editingPlan) {
             setCode(editingPlan.code)
             setName(editingPlan.name)
+            setProductionLotCode(editingPlan.production_lot_code || '')
+            setPlanImages(Array.isArray(editingPlan.plan_images) ? editingPlan.plan_images : [])
             setMode(editingPlan.mode)
             setNotes(editingPlan.notes || '')
             setRows(
@@ -117,11 +181,36 @@ export function SimplePlanFormModal({
         } else {
             setCode(generateSimplePlanCode())
             setName('')
+            setProductionLotCode('')
+            setPlanImages([])
             setMode('INPUT')
             setNotes('')
             setRows([createEmptyRow('INPUT')])
         }
     }, [open, editingPlan])
+
+    // Cho phép dán ảnh trực tiếp bằng Ctrl+V khi đang mở modal
+    useEffect(() => {
+        if (!open) return
+        const handlePaste = (e: ClipboardEvent) => {
+            const items = e.clipboardData?.items
+            if (!items) return
+            const files: File[] = []
+            for (let i = 0; i < items.length; i++) {
+                const item = items[i]
+                if (item.type.startsWith('image/')) {
+                    const file = item.getAsFile()
+                    if (file) files.push(file)
+                }
+            }
+            if (files.length > 0) {
+                e.preventDefault()
+                uploadFiles(files)
+            }
+        }
+        window.addEventListener('paste', handlePaste)
+        return () => window.removeEventListener('paste', handlePaste)
+    }, [open, uploadFiles])
 
     if (!open) return null
 
@@ -195,6 +284,8 @@ export function SimplePlanFormModal({
             await onSubmit({
                 code: code.trim(),
                 name: name.trim(),
+                productionLotCode: productionLotCode.trim(),
+                planImages,
                 mode,
                 notes: notes.trim(),
                 items: validItems,
@@ -433,22 +524,37 @@ export function SimplePlanFormModal({
                         </div>
                     </div>
 
-                    {/* Mã + Tên kế hoạch */}
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                        <div className="sm:col-span-4 space-y-1">
-                            <label className="text-xs font-medium text-stone-700 dark:text-stone-300">
-                                Mã kế hoạch
-                            </label>
-                            <input
-                                type="text"
-                                value={code}
-                                onChange={e => setCode(e.target.value)}
-                                placeholder="KH-291126-001"
-                                className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-stone-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-orange-500/30 focus:border-orange-500"
-                            />
+                    {/* Mã + Lô sản xuất + Tên kế hoạch */}
+                    <div className="space-y-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <div className="space-y-1 min-w-0">
+                                <label className="block text-xs font-medium text-stone-700 dark:text-stone-300">
+                                    Mã kế hoạch
+                                </label>
+                                <input
+                                    type="text"
+                                    value={code}
+                                    onChange={e => setCode(e.target.value)}
+                                    placeholder="KH-291126-001"
+                                    className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-stone-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-orange-500/30 focus:border-orange-500"
+                                />
+                            </div>
+                            <div className="space-y-1 min-w-0">
+                                <label className="text-xs font-medium text-stone-700 dark:text-stone-300 flex items-center gap-1">
+                                    <Tag className="w-3 h-3 text-purple-500 shrink-0" />
+                                    Lô sản xuất
+                                </label>
+                                <input
+                                    type="text"
+                                    value={productionLotCode}
+                                    onChange={e => setProductionLotCode(e.target.value)}
+                                    placeholder="VD: L015DD260-TN"
+                                    className="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg border border-stone-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-purple-500/30 focus:border-purple-500"
+                                />
+                            </div>
                         </div>
-                        <div className="sm:col-span-8 space-y-1">
-                            <label className="text-xs font-medium text-stone-700 dark:text-stone-300">
+                        <div className="space-y-1">
+                            <label className="block text-xs font-medium text-stone-700 dark:text-stone-300">
                                 Tên kế hoạch *
                             </label>
                             <input
@@ -459,6 +565,109 @@ export function SimplePlanFormModal({
                                 className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-stone-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-orange-500/30 focus:border-orange-500"
                             />
                         </div>
+                    </div>
+
+                    {/* Ảnh phiếu kế hoạch sản xuất */}
+                    <div className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-stone-50/50 dark:bg-zinc-900/40 p-3 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                                <ImageIcon className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
+                                <label className="text-xs font-semibold text-stone-800 dark:text-stone-100">
+                                    Ảnh phiếu kế hoạch sản xuất ({planImages.length}/{MAX_PLAN_IMAGES})
+                                </label>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <span className="text-[10px] text-stone-400 hidden sm:inline">
+                                    Hỗ trợ chọn ảnh hoặc dán Ctrl+V
+                                </span>
+                                {planImages.length < MAX_PLAN_IMAGES && (
+                                    <button
+                                        type="button"
+                                        disabled={uploadingImages}
+                                        onClick={() => fileInputRef.current?.click()}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-white dark:bg-zinc-800 border border-stone-200 dark:border-zinc-700 text-sky-700 dark:text-sky-300 hover:border-sky-400 hover:bg-sky-50 dark:hover:bg-sky-950/30 disabled:opacity-50 transition-colors"
+                                    >
+                                        {uploadingImages ? (
+                                            <>
+                                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                                Đang tải lên...
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Upload className="w-3.5 h-3.5" />
+                                                Tải ảnh phiếu
+                                            </>
+                                        )}
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+
+                        <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept="image/*"
+                            multiple
+                            className="hidden"
+                            onChange={e => {
+                                const files = e.target.files ? Array.from(e.target.files) : []
+                                if (files.length > 0) uploadFiles(files)
+                            }}
+                        />
+
+                        {planImages.length === 0 ? (
+                            <button
+                                type="button"
+                                disabled={uploadingImages}
+                                onClick={() => fileInputRef.current?.click()}
+                                className="w-full py-4 rounded-lg border border-dashed border-stone-300 dark:border-zinc-700 hover:border-sky-400 dark:hover:border-sky-600 hover:bg-sky-50/40 dark:hover:bg-sky-950/20 text-xs text-stone-500 dark:text-stone-400 flex flex-col items-center justify-center gap-1 transition-colors"
+                            >
+                                {uploadingImages ? (
+                                    <Loader2 className="w-5 h-5 animate-spin text-sky-600" />
+                                ) : (
+                                    <Upload className="w-4 h-4 text-stone-400" />
+                                )}
+                                <span>
+                                    {uploadingImages
+                                        ? 'Đang tải ảnh phiếu lên...'
+                                        : 'Bấm để chọn ảnh phiếu kế hoạch (hoặc dán ảnh Ctrl+V)'}
+                                </span>
+                            </button>
+                        ) : (
+                            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                                {planImages.map((url, idx) => (
+                                    <div
+                                        key={`${url}_${idx}`}
+                                        className="relative group aspect-square rounded-lg overflow-hidden border border-stone-200 dark:border-zinc-700 bg-stone-100 dark:bg-zinc-800"
+                                    >
+                                        <img
+                                            src={url}
+                                            alt={`Phiếu KHSX ${idx + 1}`}
+                                            onClick={() => setPreviewImageUrl(url)}
+                                            className="w-full h-full object-cover cursor-pointer transition-transform group-hover:scale-105"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={() => setPreviewImageUrl(url)}
+                                            className="absolute bottom-1 left-1 p-1 rounded-full bg-black/55 text-white opacity-0 group-hover:opacity-100 transition-opacity hover:bg-black/80"
+                                            title="Xem phóng to"
+                                        >
+                                            <ZoomIn className="w-3 h-3" />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setPlanImages(prev => prev.filter((_, i) => i !== idx))
+                                            }
+                                            className="absolute top-1 right-1 p-1 rounded-full bg-black/55 text-white opacity-90 sm:opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600"
+                                            title="Xóa ảnh"
+                                        >
+                                            <X className="w-3 h-3" />
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                     </div>
 
                     {/* Danh sách sản phẩm theo chế độ */}
@@ -504,15 +713,42 @@ export function SimplePlanFormModal({
                         </button>
                         <button
                             type="submit"
-                            disabled={saving}
+                            disabled={saving || uploadingImages}
                             className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-orange-600 hover:bg-orange-700 text-white disabled:opacity-50 transition-colors"
                         >
                             <Save className="w-3.5 h-3.5" />
-                            {saving ? 'Đang lưu...' : editingPlan ? 'Lưu thay đổi' : 'Tạo kế hoạch'}
+                            {uploadingImages
+                                ? 'Đang tải ảnh...'
+                                : saving
+                                  ? 'Đang lưu...'
+                                  : editingPlan
+                                    ? 'Lưu thay đổi'
+                                    : 'Tạo kế hoạch'}
                         </button>
                     </div>
                 </form>
             </div>
+
+            {previewImageUrl && (
+                <div
+                    className="fixed inset-0 z-[60] bg-black/85 flex items-center justify-center p-4"
+                    onClick={() => setPreviewImageUrl(null)}
+                >
+                    <button
+                        type="button"
+                        onClick={() => setPreviewImageUrl(null)}
+                        className="absolute top-4 right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white transition"
+                    >
+                        <X className="w-5 h-5" />
+                    </button>
+                    <img
+                        src={previewImageUrl}
+                        alt="Xem phiếu kế hoạch sản xuất"
+                        onClick={e => e.stopPropagation()}
+                        className="max-w-full max-h-[90vh] object-contain rounded-lg shadow-2xl"
+                    />
+                </div>
+            )}
         </div>
     )
 }

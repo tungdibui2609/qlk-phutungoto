@@ -1,11 +1,15 @@
 'use client'
 
 import React from 'react'
-import { Eye, Pin, PinOff } from 'lucide-react'
+import { Eye, Pencil, Pin, PinOff } from 'lucide-react'
 import { DeliveryJournalRecord, ProductItem } from './types'
 
 interface PinnedProductsPanelProps {
     currentJobName: string
+    enableLotTracking?: boolean
+    productionLotCode?: string | null
+    selectedLotMap?: Record<string, string>
+    onOpenLotModal?: (product: ProductItem) => void
     allProducts: ProductItem[]
     pinnedProducts: ProductItem[]
     displayedPinnedProducts: ProductItem[]
@@ -30,6 +34,10 @@ interface PinnedProductsPanelProps {
 
 export default function PinnedProductsPanel({
     currentJobName,
+    enableLotTracking = false,
+    productionLotCode,
+    selectedLotMap = {},
+    onOpenLotModal,
     allProducts,
     pinnedProducts,
     displayedPinnedProducts,
@@ -54,6 +62,10 @@ export default function PinnedProductsPanel({
     const latestJournal = journalList[0]
     const latestNameKey = latestJournal?.item_name ? latestJournal.item_name.trim().toLowerCase() : null
     const latestIsImport = latestJournal ? latestJournal.to_department === 'Kho' : true
+    const getEffectiveLot = (productId: string) =>
+        Object.prototype.hasOwnProperty.call(selectedLotMap, productId)
+            ? selectedLotMap[productId]
+            : (productionLotCode || '')
 
     if (pinnedProducts.length === 0) {
         return (
@@ -186,6 +198,27 @@ export default function PinnedProductsPanel({
                                                     {product.sku && (
                                                         <span className="text-[10px] text-stone-400 font-mono">{product.sku}</span>
                                                     )}
+                                                    {enableLotTracking && (() => {
+                                                        const effLot = getEffectiveLot(product.id)
+                                                        return (
+                                                            <button
+                                                                type="button"
+                                                                onClick={e => {
+                                                                    e.stopPropagation()
+                                                                    onOpenLotModal?.(product)
+                                                                }}
+                                                                title={effLot ? `Bấm để đổi số lô (${effLot})` : 'Bấm để nhập số lô'}
+                                                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono text-[10px] font-bold border active:scale-95 transition ${
+                                                                    effLot
+                                                                        ? 'bg-violet-50 hover:bg-violet-100 dark:bg-violet-950/50 border-violet-200 dark:border-violet-800 text-violet-700 dark:text-violet-300'
+                                                                        : 'bg-stone-50 hover:bg-violet-50 dark:bg-zinc-800 border-dashed border-stone-300 dark:border-zinc-700 text-stone-500 hover:text-violet-600'
+                                                                }`}
+                                                            >
+                                                                <span>{effLot ? `Lô: ${effLot}` : '+ Lô'}</span>
+                                                                {effLot && <Pencil className="w-2.5 h-2.5 opacity-70" />}
+                                                            </button>
+                                                        )
+                                                    })()}
                                                     {isLatest && (
                                                         <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
                                                             latestIsImport
@@ -355,6 +388,27 @@ export default function PinnedProductsPanel({
                                                 {product.sku && (
                                                     <p className="text-[10px] text-stone-400 font-mono leading-none">{product.sku}</p>
                                                 )}
+                                                {enableLotTracking && (() => {
+                                                    const effLot = getEffectiveLot(product.id)
+                                                    return (
+                                                        <button
+                                                            type="button"
+                                                            onClick={e => {
+                                                                e.stopPropagation()
+                                                                onOpenLotModal?.(product)
+                                                            }}
+                                                            title={effLot ? `Bấm để đổi số lô (${effLot})` : 'Bấm để nhập số lô'}
+                                                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono text-[9.5px] font-bold border leading-none active:scale-95 transition ${
+                                                                effLot
+                                                                    ? 'bg-violet-50 hover:bg-violet-100 dark:bg-violet-950/50 border-violet-200 dark:border-violet-800 text-violet-700 dark:text-violet-300'
+                                                                    : 'bg-stone-50 hover:bg-violet-50 dark:bg-zinc-800 border-dashed border-stone-300 dark:border-zinc-700 text-stone-500 hover:text-violet-600'
+                                                            }`}
+                                                        >
+                                                            <span>{effLot ? `Lô: ${effLot}` : '+ Lô'}</span>
+                                                            {effLot && <Pencil className="w-2.5 h-2.5 opacity-70" />}
+                                                        </button>
+                                                    )
+                                                })()}
                                                 {isLatest && (
                                                     <span className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold leading-none ${
                                                         latestIsImport

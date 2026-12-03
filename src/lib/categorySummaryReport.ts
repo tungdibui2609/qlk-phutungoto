@@ -143,6 +143,20 @@ export function roundQty(val: number, decimals = 2): number {
 }
 
 /**
+ * Chuẩn hóa nhãn hiển thị cho từng kho ký gửi trên bảng tổng hợp & biểu đồ.
+ * VD: "Kho Lotte" -> "HÀNG HÓA KÝ GỬI KHO LOTTE", "Lotte" -> "HÀNG HÓA KÝ GỬI KHO LOTTE"
+ */
+export function formatConsignmentOverviewLabel(warehouseName: string): string {
+    const trimmed = (warehouseName || '').trim()
+    if (!trimmed) return 'HÀNG HÓA KÝ GỬI'
+    const normalized = trimmed.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    if (normalized.startsWith('kho ')) {
+        return `HÀNG HÓA KÝ GỬI ${trimmed.toUpperCase()}`
+    }
+    return `HÀNG HÓA KÝ GỬI KHO ${trimmed.toUpperCase()}`
+}
+
+/**
  * Quy đổi một số lượng ở đơn vị bất kỳ sang Kg một cách an toàn.
  */
 export function resolveQtyToKg(
@@ -452,15 +466,18 @@ export function buildCategorySummaryReport(params: {
         productCount: sec.productCount
     }))
 
-    if (includeConsignment && (consignmentRowsAll.length > 0 || consignmentKg > 0)) {
-        overviewRows.push({
-            id: '__CONSIGNMENT__',
-            label: 'HÀNG HÓA KÝ GỬI',
-            source: 'consignment',
-            totalKg: consignmentKg,
-            percent: grandTotalKg > 0 ? roundQty((consignmentKg / grandTotalKg) * 100, 1) : 0,
-            productCount: consignmentRowsAll.length
-        })
+    if (includeConsignment && consignmentWarehouseSections.length > 0) {
+        for (const wh of consignmentWarehouseSections) {
+            if (wh.totalKg <= 0 && wh.items.length === 0) continue
+            overviewRows.push({
+                id: `consignment::${wh.warehouseId}`,
+                label: formatConsignmentOverviewLabel(wh.warehouseName),
+                source: 'consignment',
+                totalKg: wh.totalKg,
+                percent: grandTotalKg > 0 ? roundQty((wh.totalKg / grandTotalKg) * 100, 1) : 0,
+                productCount: wh.items.length
+            })
+        }
     }
 
     // 4. Top sản phẩm cho biểu đồ cột ngang
@@ -469,7 +486,7 @@ export function buildCategorySummaryReport(params: {
         for (const it of sec.items) {
             if (it.qtyKg <= 0) continue
             allChartProducts.push({
-                name: it.productName.length > 34 ? `${it.productName.slice(0, 33)}…` : it.productName,
+                name: it.productName.length > 46 ? `${it.productName.slice(0, 45)}…` : it.productName,
                 fullName: it.productName,
                 sku: it.sku,
                 kg: it.qtyKg,
@@ -481,11 +498,11 @@ export function buildCategorySummaryReport(params: {
     for (const r of consignmentRowsAll) {
         if (r.balanceKg <= 0) continue
         allChartProducts.push({
-            name: r.displayName.length > 34 ? `${r.displayName.slice(0, 33)}…` : r.displayName,
+            name: r.displayName.length > 46 ? `${r.displayName.slice(0, 45)}…` : r.displayName,
             fullName: r.displayName,
             sku: r.sku,
             kg: r.balanceKg,
-            categoryName: 'Hàng hóa ký gửi',
+            categoryName: formatConsignmentOverviewLabel(r.warehouseName),
             source: 'consignment'
         })
     }

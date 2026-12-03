@@ -50,6 +50,10 @@ import {
     type LotProductInput
 } from '@/lib/categorySummaryReport'
 import { exportCategorySummaryToExcel } from '@/lib/categorySummaryExcelExport'
+import { buildDistributionChartImages } from '@/lib/inventoryDistributionCharts'
+import { fetchCategoryPositionRaw, fetchDistributionCategories } from '@/lib/inventoryDistributionData'
+import { buildCategoryPositionStats, type CategoryPositionStat } from '@/lib/categoryPositionStats'
+import { readUiConfig } from '@/lib/systemUiSettings'
 
 interface BranchOption {
     id: string
@@ -77,7 +81,7 @@ export default function CategorySummaryReportPage() {
     const { systemType, currentSystem, hasModule } = useSystem()
     const { profile } = useUser()
     const { showToast } = useToast()
-    const { convertUnit } = useUnitConversion()
+    const { convertUnit, getBaseAmount, getBaseToKgRate } = useUnitConversion()
     const { companyInfo } = usePrintCompanyInfo({ orderCompanyId: profile?.company_id })
 
     const isGated = Boolean(currentSystem) && !hasModule('report_category_summary')
@@ -92,6 +96,11 @@ export default function CategorySummaryReportPage() {
     const [consignmentWarehouses, setConsignmentWarehouses] = useState<ConsignmentWarehouseOption[]>([])
     const [consignmentOrders, setConsignmentOrders] = useState<ConsignmentOrderLike[]>([])
     const [loadingConsignment, setLoadingConsignment] = useState(false)
+
+    // Dữ liệu biểu đồ phân bổ ô vị trí theo danh mục (chỉ tính tại kho — giống báo cáo Tồn kho theo LOT)
+    const [positionCategoryStats, setPositionCategoryStats] = useState<CategoryPositionStat[]>([])
+    const [totalOccupiedPositions, setTotalOccupiedPositions] = useState(0)
+    const [loadingPosStats, setLoadingPosStats] = useState(false)
 
     // Bộ lọc
     const [searchQuery, setSearchQuery] = useState('')
@@ -186,12 +195,58 @@ export default function CategorySummaryReportPage() {
         }
     }, [systemType, isGated])
 
+    // Tải thống kê ô vị trí theo danh mục (chỉ tính tại kho — Sầu Riêng, Xoài, Mít...)
+    const fetchWarehousePositionStats = useCallback(async () => {
+        if (!systemType || isGated) return
+        setLoadingPosStats(true)
+        try {
+            let sysCode = systemType.trim().toUpperCase()
+            if (sysCode === 'FROZEN') sysCode = 'KHO_DONG_LANH'
+            else if (sysCode === 'DRY') sysCode = 'KHO_VAT_TU_BAO_BI'
+
+            const [cats, posRaw, uiCfg] = await Promise.all([
+                fetchDistributionCategories(sysCode),
+                fetchCategoryPositionRaw(sysCode),
+                readUiConfig(sysCode).catch(() => null)
+            ])
+            const trackedIds = uiCfg?.warehouse_status_config?.selected_category_ids
+            const trackedSet = Array.isArray(trackedIds) && trackedIds.length > 0 ? new Set(trackedIds) : null
+
+            const res = buildCategoryPositionStats({
+                categories: cats,
+                positions: posRaw.positions,
+                lotCategories: posRaw.lotCategories,
+                zones: posRaw.zones,
+                warehouseId: null
+            })
+            const filteredStats = (trackedSet
+                ? res.stats.filter(s => trackedSet.has(s.categoryId))
+                : res.stats
+            ).filter(s => s.count > 0)
+
+            const totalShown = filteredStats.reduce((s, item) => s + item.count, 0)
+            const recomputed = filteredStats.map(item => ({
+                ...item,
+                pctOfOccupied: totalShown > 0 ? (item.count / totalShown) * 100 : 0
+            }))
+            setPositionCategoryStats(recomputed)
+            setTotalOccupiedPositions(totalShown)
+        } catch (err) {
+            console.error('Lỗi tải phân bổ ô vị trí theo danh mục:', err)
+            setPositionCategoryStats([])
+            setTotalOccupiedPositions(0)
+        } finally {
+            setLoadingPosStats(false)
+        }
+    }, [systemType, isGated])
+
     useEffect(() => {
         setSelectedCategoryIds([])
         setSelectedConsignmentWhId('ALL')
         fetchBaseData()
         fetchConsignmentData()
-    }, [fetchBaseData, fetchConsignmentData])
+        fetchWarehousePositionStats()
+    }, [fetchBaseData, fetchConsignmentData, fetchWarehousePositionStats])
 
     // Hook tồn kho theo LOT (nguồn chuẩn 100% giống trang /inventory)
     const lotHook = useInventoryByLot(units, {
@@ -288,13 +343,18 @@ export default function CategorySummaryReportPage() {
 
     // Dữ liệu biểu đồ Donut
     const donutData = useMemo(() => {
+        const consignmentColors = ['#f59e0b', '#ea580c', '#d97706', '#f97316', '#eab308']
+        let consignmentColorIdx = 0
         return report.overviewRows
             .filter(r => r.totalKg > 0)
             .map((r, idx) => ({
                 name: r.label,
                 value: r.totalKg,
                 percent: r.percent,
-                color: r.source === 'consignment' ? '#f59e0b' : CHART_PALETTE[idx % CHART_PALETTE.length]
+                color:
+                    r.source === 'consignment'
+                        ? consignmentColors[consignmentColorIdx++ % consignmentColors.length]
+                        : CHART_PALETTE[idx % CHART_PALETTE.length]
             }))
     }, [report.overviewRows])
 
@@ -319,7 +379,7 @@ export default function CategorySummaryReportPage() {
     }
 
     const handleRefresh = async () => {
-        await Promise.all([fetchBaseData(), fetchConsignmentData()])
+        await Promise.all([fetchBaseData(), fetchConsignmentData(), fetchWarehousePositionStats()])
         showToast('Đã làm mới dữ liệu báo cáo', 'success')
     }
 
@@ -350,13 +410,25 @@ export default function CategorySummaryReportPage() {
             }
             if (searchQuery.trim()) filterParts.push(`Tìm kiếm: "${searchQuery.trim()}"`)
 
+            let sysCode = (systemType || '').trim().toUpperCase()
+            if (sysCode === 'FROZEN') sysCode = 'KHO_DONG_LANH'
+            else if (sysCode === 'DRY') sysCode = 'KHO_VAT_TU_BAO_BI'
+
+            const distributionImages = sysCode
+                ? await buildDistributionChartImages({
+                      systemCode: sysCode,
+                      conversion: { toBaseAmount: getBaseAmount, getBaseToKgRate }
+                  })
+                : null
+
             await exportCategorySummaryToExcel({
                 report,
                 companyInfo,
                 systemName: currentSystem?.name || systemType || 'Kho',
                 branchLabel: selectedBranch,
                 filterSummary: filterParts.join('  •  '),
-                reportTitle: `TỔNG TỒN KHO HÀNG HÓA — ${(currentSystem?.name || systemType || '').toUpperCase()}`
+                reportTitle: `TỔNG TỒN KHO HÀNG HÓA — ${(currentSystem?.name || systemType || '').toUpperCase()}`,
+                distributionImages
             })
             showToast('Xuất file Excel thành công (gồm 3 sheet: Tổng hợp, Biểu đồ, Chi tiết)', 'success')
         } catch (err: any) {
@@ -368,9 +440,17 @@ export default function CategorySummaryReportPage() {
     }
 
     const isLoading = lotHook.loading || loadingConsignment
-    const totalConsignmentConts = useMemo(
-        () => report.consignmentWarehouseSections.reduce((s, w) => s + w.totalContainers, 0),
-        [report.consignmentWarehouseSections]
+    const leftLotSections = useMemo(
+        () => (report.lotSections.length > 0 ? [report.lotSections[0]] : []),
+        [report.lotSections]
+    )
+    const rightLotSections = useMemo(
+        () => (report.lotSections.length > 1 ? report.lotSections.slice(1) : []),
+        [report.lotSections]
+    )
+    const leftLotTotalKg = useMemo(
+        () => leftLotSections.reduce((s, sec) => s + sec.totalKg, 0),
+        [leftLotSections]
     )
 
     if (isGated) {
@@ -766,11 +846,7 @@ export default function CategorySummaryReportPage() {
                         <span className="text-xs font-medium text-stone-400">nhóm hàng</span>
                     </div>
                     <div className="mt-2 flex items-center justify-between text-xs text-stone-500">
-                        <span>
-                            {totalConsignmentConts > 0
-                                ? `Ký gửi: ${formatKg(totalConsignmentConts)} cont`
-                                : `≈ ${formatTons(report.totals.lotKg)} tấn tại kho`}
-                        </span>
+                        <span>≈ {formatTons(report.totals.lotKg)} tấn tại kho</span>
                         <span className="text-emerald-600 dark:text-emerald-400 font-medium">
                             Sẵn sàng xuất Excel
                         </span>
@@ -787,98 +863,199 @@ export default function CategorySummaryReportPage() {
             ) : (
                 <>
                     {/* KHU VỰC BIỂU ĐỒ TRỰC QUAN */}
-                    <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-                        {/* Biểu đồ Donut cơ cấu danh mục */}
-                        <div className="xl:col-span-5 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-5 shadow-sm flex flex-col">
-                            <div className="flex items-center justify-between mb-3">
-                                <div>
-                                    <h3 className="text-base font-bold text-stone-900 dark:text-stone-100">
-                                        Cơ cấu tồn kho theo danh mục
-                                    </h3>
-                                    <p className="text-xs text-stone-500">
-                                        Tỷ trọng quy đổi (Kg) giữa các danh mục & hàng ký gửi
-                                    </p>
+                    <div className="space-y-5">
+                        {/* Hàng 1: 2 biểu đồ Donut song song */}
+                        <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+                            {/* Biểu đồ Donut 1: Cơ cấu tồn kho theo danh mục & kho ký gửi (Kg) */}
+                            <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-5 shadow-sm flex flex-col">
+                                <div className="flex items-center justify-between mb-3">
+                                    <div>
+                                        <h3 className="text-base font-bold text-stone-900 dark:text-stone-100">
+                                            Cơ cấu tồn kho theo danh mục (Kg)
+                                        </h3>
+                                        <p className="text-xs text-stone-500">
+                                            Tỷ trọng quy đổi (Kg) giữa các danh mục & kho ký gửi
+                                        </p>
+                                    </div>
                                 </div>
-                            </div>
 
-                            {donutData.length === 0 ? (
-                                <div className="flex-1 min-h-[260px] flex items-center justify-center text-sm text-stone-400">
-                                    Chưa có dữ liệu biểu đồ
-                                </div>
-                            ) : (
-                                <div className="flex flex-col gap-4">
-                                    <div className="h-[230px] relative">
-                                        <ResponsiveContainer width="100%" height="100%">
-                                            <PieChart>
-                                                <Pie
-                                                    data={donutData}
-                                                    dataKey="value"
-                                                    nameKey="name"
-                                                    cx="50%"
-                                                    cy="50%"
-                                                    innerRadius={62}
-                                                    outerRadius={95}
-                                                    paddingAngle={2}
-                                                    stroke="none"
-                                                >
-                                                    {donutData.map((entry, idx) => (
-                                                        <Cell key={`cell-${idx}`} fill={entry.color} />
-                                                    ))}
-                                                </Pie>
-                                                <Tooltip
-                                                    formatter={(value: any) => [
-                                                        `${formatKg(Number(value) || 0)} Kg (${formatTons(Number(value) || 0)} tấn)`,
-                                                        'Quy đổi'
-                                                    ]}
-                                                    contentStyle={{
-                                                        borderRadius: 12,
-                                                        border: '1px solid #e7e5e4',
-                                                        fontSize: 12
-                                                    }}
-                                                />
-                                            </PieChart>
-                                        </ResponsiveContainer>
-                                        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                                            <span className="text-[11px] font-medium text-stone-400 uppercase">
-                                                Tổng cộng
-                                            </span>
-                                            <span className="text-lg font-extrabold text-stone-900 dark:text-stone-100 tabular-nums">
-                                                {formatTons(report.totals.grandTotalKg)}
-                                            </span>
-                                            <span className="text-[11px] font-medium text-stone-500">Tấn</span>
+                                {donutData.length === 0 ? (
+                                    <div className="flex-1 min-h-[240px] flex items-center justify-center text-sm text-stone-400">
+                                        Chưa có dữ liệu biểu đồ
+                                    </div>
+                                ) : (
+                                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
+                                        <div className="sm:col-span-6 h-[220px] relative">
+                                            <ResponsiveContainer width="100%" height="100%">
+                                                <PieChart>
+                                                    <Pie
+                                                        data={donutData}
+                                                        dataKey="value"
+                                                        nameKey="name"
+                                                        cx="50%"
+                                                        cy="50%"
+                                                        innerRadius={58}
+                                                        outerRadius={90}
+                                                        paddingAngle={2}
+                                                        stroke="none"
+                                                    >
+                                                        {donutData.map((entry, idx) => (
+                                                            <Cell key={`cell-${idx}`} fill={entry.color} />
+                                                        ))}
+                                                    </Pie>
+                                                    <Tooltip
+                                                        formatter={(value: any) => [
+                                                            `${formatKg(Number(value) || 0)} Kg (${formatTons(Number(value) || 0)} tấn)`,
+                                                            'Quy đổi'
+                                                        ]}
+                                                        contentStyle={{
+                                                            borderRadius: 12,
+                                                            border: '1px solid #e7e5e4',
+                                                            fontSize: 12
+                                                        }}
+                                                    />
+                                                </PieChart>
+                                            </ResponsiveContainer>
+                                            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                                                <span className="text-[10px] font-medium text-stone-400 uppercase">
+                                                    Tổng cộng
+                                                </span>
+                                                <span className="text-base font-extrabold text-stone-900 dark:text-stone-100 tabular-nums">
+                                                    {formatTons(report.totals.grandTotalKg)}
+                                                </span>
+                                                <span className="text-[10px] font-medium text-stone-500">Tấn</span>
+                                            </div>
+                                        </div>
+
+                                        <div className="sm:col-span-6 space-y-2.5 max-h-52 overflow-y-auto pr-1">
+                                            {donutData.map((item, idx) => (
+                                                <div key={idx} className="space-y-0.5 text-xs">
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <div className="flex items-center gap-2 min-w-0">
+                                                            <span
+                                                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                                                style={{ backgroundColor: item.color }}
+                                                            />
+                                                            <span className="truncate font-semibold text-stone-700 dark:text-stone-200">
+                                                                {item.name}
+                                                            </span>
+                                                        </div>
+                                                        <span className="font-bold text-stone-500 tabular-nums shrink-0">
+                                                            {item.percent.toFixed(1)}%
+                                                        </span>
+                                                    </div>
+                                                    <div className="pl-4.5 text-[11px] font-bold text-stone-900 dark:text-stone-100 tabular-nums">
+                                                        {formatKg(item.value)} Kg
+                                                    </div>
+                                                </div>
+                                            ))}
                                         </div>
                                     </div>
+                                )}
+                            </div>
 
-                                    {/* Legend thanh ngang gọn gàng */}
-                                    <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
-                                        {donutData.map((item, idx) => (
-                                            <div key={idx} className="flex items-center justify-between gap-2 text-xs">
-                                                <div className="flex items-center gap-2 min-w-0">
-                                                    <span
-                                                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                                                        style={{ backgroundColor: item.color }}
-                                                    />
-                                                    <span className="truncate font-medium text-stone-700 dark:text-stone-200">
-                                                        {item.name}
-                                                    </span>
-                                                </div>
-                                                <div className="flex items-center gap-2 shrink-0 tabular-nums">
-                                                    <span className="font-bold text-stone-900 dark:text-stone-100">
-                                                        {formatKg(item.value)} Kg
-                                                    </span>
-                                                    <span className="w-11 text-right text-stone-500">
-                                                        {item.percent.toFixed(1)}%
-                                                    </span>
-                                                </div>
-                                            </div>
-                                        ))}
+                            {/* Biểu đồ Donut 2: Số ô vị trí đang chứa hàng theo danh mục (Chỉ tính tại kho — Sầu Riêng, Xoài, Mít...) */}
+                            <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-5 shadow-sm flex flex-col">
+                                <div className="flex items-center justify-between mb-3">
+                                    <div>
+                                        <h3 className="text-base font-bold text-stone-900 dark:text-stone-100">
+                                            Số ô vị trí đang chứa hàng theo danh mục
+                                        </h3>
+                                        <p className="text-xs text-stone-500">
+                                            Chỉ tính tại kho (theo cấu hình Trạng thái kho) • Không tính kho ký gửi ngoài
+                                        </p>
                                     </div>
                                 </div>
-                            )}
+
+                                {loadingPosStats ? (
+                                    <div className="flex-1 min-h-[240px] flex items-center justify-center gap-2 text-xs text-stone-400">
+                                        <Loader2 className="w-4 h-4 animate-spin" />
+                                        <span>Đang tải phân bổ ô vị trí...</span>
+                                    </div>
+                                ) : positionCategoryStats.length === 0 ? (
+                                    <div className="flex-1 min-h-[240px] flex items-center justify-center text-sm text-stone-400">
+                                        Chưa có dữ liệu ô vị trí đang chứa hàng
+                                    </div>
+                                ) : (
+                                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
+                                        <div className="sm:col-span-6 h-[220px] relative">
+                                            <ResponsiveContainer width="100%" height="100%">
+                                                <PieChart>
+                                                    <Pie
+                                                        data={positionCategoryStats}
+                                                        dataKey="count"
+                                                        nameKey="name"
+                                                        cx="50%"
+                                                        cy="50%"
+                                                        innerRadius={58}
+                                                        outerRadius={90}
+                                                        paddingAngle={2}
+                                                        stroke="none"
+                                                    >
+                                                        {positionCategoryStats.map((_entry, idx) => (
+                                                            <Cell
+                                                                key={`pos-cell-${idx}`}
+                                                                fill={CHART_PALETTE[idx % CHART_PALETTE.length]}
+                                                            />
+                                                        ))}
+                                                    </Pie>
+                                                    <Tooltip
+                                                        formatter={(value: any, _name: any, props: any) => [
+                                                            `${formatKg(Number(value) || 0)} ô (${(props?.payload?.pctOfOccupied || 0).toFixed(1)}%)`,
+                                                            'Số ô vị trí'
+                                                        ]}
+                                                        contentStyle={{
+                                                            borderRadius: 12,
+                                                            border: '1px solid #e7e5e4',
+                                                            fontSize: 12
+                                                        }}
+                                                    />
+                                                </PieChart>
+                                            </ResponsiveContainer>
+                                            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                                                <span className="text-[10px] font-medium text-stone-400 uppercase">
+                                                    Tổng
+                                                </span>
+                                                <span className="text-base font-extrabold text-stone-900 dark:text-stone-100 tabular-nums">
+                                                    {formatKg(totalOccupiedPositions)}
+                                                </span>
+                                                <span className="text-[10px] font-medium text-stone-500">ô vị trí</span>
+                                            </div>
+                                        </div>
+
+                                        <div className="sm:col-span-6 space-y-2.5 max-h-52 overflow-y-auto pr-1">
+                                            {positionCategoryStats.map((item, idx) => (
+                                                <div key={item.categoryId} className="space-y-0.5 text-xs">
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <div className="flex items-center gap-2 min-w-0">
+                                                            <span
+                                                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                                                style={{
+                                                                    backgroundColor:
+                                                                        CHART_PALETTE[idx % CHART_PALETTE.length]
+                                                                }}
+                                                            />
+                                                            <span className="truncate font-semibold text-stone-700 dark:text-stone-200">
+                                                                {item.name}
+                                                            </span>
+                                                        </div>
+                                                        <span className="font-bold text-stone-500 tabular-nums shrink-0">
+                                                            {item.pctOfOccupied.toFixed(1)}%
+                                                        </span>
+                                                    </div>
+                                                    <div className="pl-4.5 text-[11px] font-bold text-stone-900 dark:text-stone-100 tabular-nums">
+                                                        {formatKg(item.count)} ô
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
                         </div>
 
-                        {/* Biểu đồ Top sản phẩm tồn kho nhiều nhất */}
-                        <div className="xl:col-span-7 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-5 shadow-sm flex flex-col">
+                        {/* Hàng 2: Biểu đồ Top sản phẩm tồn kho nhiều nhất (Full width) */}
+                        <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 p-5 shadow-sm flex flex-col">
                             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                                 <div>
                                     <h3 className="text-base font-bold text-stone-900 dark:text-stone-100">
@@ -937,7 +1114,7 @@ export default function CategorySummaryReportPage() {
                                             <YAxis
                                                 type="category"
                                                 dataKey="name"
-                                                width={185}
+                                                width={280}
                                                 tick={{ fontSize: 11, fill: '#44403c' }}
                                             />
                                             <Tooltip
@@ -969,17 +1146,19 @@ export default function CategorySummaryReportPage() {
 
                     {/* BỐ CỤC BÁO CÁO 2 CỘT CHUẨN ĐẸP GIỐNG MẪU */}
                     <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-                        {/* CỘT TRÁI (7/12): TỒN KHO THEO DANH MỤC (TỪ LOT) */}
+                        {/* CỘT TRÁI (7/12): DANH MỤC CHÍNH LỚN NHẤT (TỪ TỒN KHO LOT) */}
                         <div className="xl:col-span-7 bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-sm overflow-hidden">
                             <div className="px-5 py-3.5 bg-gradient-to-r from-sky-600 to-blue-600 text-white flex items-center justify-between">
                                 <div className="flex items-center gap-2">
                                     <Layers className="w-4 h-4" />
                                     <h2 className="font-bold text-sm uppercase tracking-wide">
-                                        Chi tiết tồn kho theo danh mục (Tồn kho LOT)
+                                        {leftLotSections.length === 1
+                                            ? `Danh mục: ${leftLotSections[0].categoryName}`
+                                            : 'Chi tiết tồn kho theo danh mục (Tồn kho LOT)'}
                                     </h2>
                                 </div>
                                 <span className="text-xs font-semibold bg-white/15 px-2.5 py-0.5 rounded-full tabular-nums">
-                                    {formatKg(report.totals.lotKg)} Kg
+                                    {formatKg(leftLotTotalKg)} Kg
                                 </span>
                             </div>
 
@@ -993,14 +1172,14 @@ export default function CategorySummaryReportPage() {
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
-                                        {report.lotSections.length === 0 ? (
+                                        {leftLotSections.length === 0 ? (
                                             <tr>
                                                 <td colSpan={3} className="py-12 text-center text-stone-400">
                                                     Không có dữ liệu tồn kho theo LOT phù hợp bộ lọc.
                                                 </td>
                                             </tr>
                                         ) : (
-                                            report.lotSections.map(section => {
+                                            leftLotSections.map(section => {
                                                 const isCollapsed = collapsedCategories.has(section.categoryId)
                                                 return (
                                                     <React.Fragment key={section.categoryId}>
@@ -1072,13 +1251,13 @@ export default function CategorySummaryReportPage() {
                                             })
                                         )}
 
-                                        {report.lotSections.length > 0 && (
+                                        {leftLotSections.length > 0 && (
                                             <tr className="bg-amber-200/70 dark:bg-amber-900/40 font-extrabold text-stone-900 dark:text-stone-100 border-t-2 border-amber-400/70">
                                                 <td colSpan={2} className="py-3 px-4 uppercase text-xs sm:text-sm">
-                                                    TỔNG TỒN KHO TẠI KHO (LOT)
+                                                    TỔNG {leftLotSections[0].categoryName}
                                                 </td>
                                                 <td className="py-3 px-4 text-right tabular-nums text-base">
-                                                    {formatKg(report.totals.lotKg)}
+                                                    {formatKg(leftLotTotalKg)}
                                                 </td>
                                             </tr>
                                         )}
@@ -1087,7 +1266,7 @@ export default function CategorySummaryReportPage() {
                             </div>
                         </div>
 
-                        {/* CỘT PHẢI (5/12): BẢNG TỔNG HỢP + HÀNG KÝ GỬI + CHI TIẾT TỪNG KHO KÝ GỬI */}
+                        {/* CỘT PHẢI (5/12): BẢNG TỔNG HỢP + CÁC DANH MỤC LOT CÒN LẠI + CHI TIẾT KHO KÝ GỬI NGOÀI */}
                         <div className="xl:col-span-5 space-y-5">
                             {/* KHỐI 1: BẢNG TÓM TẮT TỔNG HỢP */}
                             <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-sm overflow-hidden">
@@ -1152,138 +1331,128 @@ export default function CategorySummaryReportPage() {
                                 </table>
                             </div>
 
-                            {/* KHỐI 2: DANH MỤC HÀNG HÓA KÝ GỬI (Quy đổi Kg) */}
-                            {includeConsignment && (
-                                <div className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-sm overflow-hidden">
-                                    <div className="px-4 py-3 bg-gradient-to-r from-sky-600 to-blue-600 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-between">
-                                        <span>Danh mục: Hàng hóa ký gửi</span>
-                                        <span className="tabular-nums">
-                                            {formatKg(report.totals.consignmentKg)} Kg
-                                        </span>
-                                    </div>
-                                    <div className="overflow-x-auto">
-                                        <table className="w-full text-sm">
-                                            <thead>
-                                                <tr className="bg-amber-50/90 dark:bg-amber-950/30 text-amber-950 dark:text-amber-200 border-b border-amber-200/70 dark:border-amber-900/50 text-xs">
-                                                    <th className="py-2 px-3 text-center w-10 font-bold">STT</th>
-                                                    <th className="py-2 px-3 text-left font-bold">
-                                                        Tên sản phẩm (Kho ký gửi)
-                                                    </th>
-                                                    <th className="py-2 px-4 text-right w-32 font-bold">
-                                                        Quy đổi (Kg)
-                                                    </th>
-                                                </tr>
-                                            </thead>
-                                            <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
-                                                {report.consignmentSummaryRows.length === 0 ? (
-                                                    <tr>
-                                                        <td
-                                                            colSpan={3}
-                                                            className="py-8 text-center text-stone-400 text-xs"
-                                                        >
-                                                            Chưa có tồn kho hàng ký gửi.
-                                                        </td>
-                                                    </tr>
+                            {/* KHỐI 2: CÁC DANH MỤC LOT CÒN LẠI (vd: DANH MỤC HÀNG HÓA KÝ GỬI TẠI KHO) */}
+                            {rightLotSections.map(section => {
+                                const isCollapsed = collapsedCategories.has(section.categoryId)
+                                return (
+                                    <div
+                                        key={section.categoryId}
+                                        className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-sm overflow-hidden"
+                                    >
+                                        <div
+                                            onClick={() => toggleCategoryCollapse(section.categoryId)}
+                                            className="px-4 py-3 bg-gradient-to-r from-sky-600 to-blue-600 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-between cursor-pointer"
+                                        >
+                                            <div className="flex items-center gap-1.5">
+                                                {isCollapsed ? (
+                                                    <ChevronRight className="w-4 h-4 shrink-0" />
                                                 ) : (
-                                                    report.consignmentSummaryRows.map((item, idx) => (
-                                                        <tr
-                                                            key={item.key}
-                                                            className="hover:bg-amber-50/40 dark:hover:bg-stone-800/60 transition-colors"
-                                                        >
-                                                            <td className="py-2 px-3 text-center text-stone-400 text-xs tabular-nums">
-                                                                {idx + 1}
-                                                            </td>
-                                                            <td className="py-2 px-3">
-                                                                <div className="font-medium text-stone-900 dark:text-stone-100 text-xs sm:text-sm">
-                                                                    {item.displayName}
-                                                                </div>
-                                                                <div className="text-[11px] text-stone-400">
-                                                                    Tồn: {formatKg(item.balance)} {item.unit}
-                                                                </div>
-                                                            </td>
-                                                            <td className="py-2 px-4 text-right font-bold text-stone-900 dark:text-stone-100 tabular-nums">
-                                                                {formatKg(item.balanceKg)}
-                                                            </td>
-                                                        </tr>
-                                                    ))
+                                                    <ChevronDown className="w-4 h-4 shrink-0" />
                                                 )}
-                                            </tbody>
-                                        </table>
+                                                <span>Danh mục: {section.categoryName}</span>
+                                                <span className="font-normal opacity-80">
+                                                    ({section.productCount} SP)
+                                                </span>
+                                            </div>
+                                            <span className="tabular-nums">{formatKg(section.totalKg)} Kg</span>
+                                        </div>
+                                        {!isCollapsed && (
+                                            <div className="overflow-x-auto">
+                                                <table className="w-full text-sm">
+                                                    <thead>
+                                                        <tr className="bg-amber-50/90 dark:bg-amber-950/30 text-amber-950 dark:text-amber-200 border-b border-amber-200/70 dark:border-amber-900/50 text-xs">
+                                                            <th className="py-2 px-3 text-center w-10 font-bold">
+                                                                STT
+                                                            </th>
+                                                            <th className="py-2 px-3 text-left font-bold">
+                                                                Tên sản phẩm
+                                                            </th>
+                                                            <th className="py-2 px-4 text-right w-32 font-bold">
+                                                                Quy đổi (Kg)
+                                                            </th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
+                                                        {section.items.map((item, idx) => (
+                                                            <tr
+                                                                key={item.key}
+                                                                className="hover:bg-amber-50/40 dark:hover:bg-stone-800/60 transition-colors"
+                                                            >
+                                                                <td className="py-2 px-3 text-center text-stone-400 text-xs tabular-nums">
+                                                                    {idx + 1}
+                                                                </td>
+                                                                <td className="py-2 px-3">
+                                                                    <div className="font-medium text-stone-900 dark:text-stone-100 text-xs sm:text-sm">
+                                                                        {item.productName}
+                                                                    </div>
+                                                                    <div className="text-[11px] text-stone-400">
+                                                                        {item.rawSummary} • {item.lotCount} LOT
+                                                                    </div>
+                                                                </td>
+                                                                <td className="py-2 px-4 text-right font-bold text-stone-900 dark:text-stone-100 tabular-nums">
+                                                                    {formatKg(item.qtyKg)}
+                                                                </td>
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        )}
                                     </div>
-                                </div>
-                            )}
+                                )
+                            })}
 
-                            {/* KHỐI 3+: CHI TIẾT TỪNG KHO KÝ GỬI (Tổng nhập, Tổng xuất, Tồn kho, Số cont) */}
+                            {/* KHỐI 3+: CHI TIẾT TỪNG KHO KÝ GỬI NGOÀI (STT | Tên SP | ĐVT | Quy đổi Kg) */}
                             {includeConsignment &&
                                 report.consignmentWarehouseSections.map(wh => (
                                     <div
                                         key={wh.warehouseId}
                                         className="bg-white dark:bg-stone-900 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-sm overflow-hidden"
                                     >
-                                        <div className="px-4 py-2.5 bg-gradient-to-r from-cyan-600 to-sky-600 text-white text-xs font-bold uppercase tracking-wider flex items-center justify-between">
-                                            <span>Hàng hóa tại {wh.warehouseName}</span>
-                                            <span className="tabular-nums opacity-90">
-                                                {formatKg(wh.totalKg)} Kg
-                                            </span>
+                                        <div className="px-4 py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 text-white text-xs font-bold uppercase tracking-wider flex items-center justify-between">
+                                            <span>Hàng hóa ký gửi tại {wh.warehouseName}</span>
+                                            <span className="tabular-nums">{formatKg(wh.totalKg)} Kg</span>
                                         </div>
                                         <div className="overflow-x-auto">
-                                            <table className="w-full text-xs">
+                                            <table className="w-full text-sm">
                                                 <thead>
-                                                    <tr className="bg-sky-50 dark:bg-sky-950/30 text-sky-950 dark:text-sky-200 border-b border-stone-200 dark:border-stone-800">
-                                                        <th className="py-2 px-3 text-left font-bold">Tên SP</th>
-                                                        <th className="py-2 px-2 text-right font-bold">Nhập</th>
-                                                        <th className="py-2 px-2 text-right font-bold">Xuất</th>
-                                                        <th className="py-2 px-2 text-right font-bold">Tồn</th>
-                                                        <th className="py-2 px-3 text-right font-bold">Số cont</th>
+                                                    <tr className="bg-amber-50/80 dark:bg-amber-950/30 text-amber-950 dark:text-amber-200 border-b border-stone-200 dark:border-stone-800 text-xs">
+                                                        <th className="py-2 px-3 text-center w-10 font-bold">STT</th>
+                                                        <th className="py-2 px-3 text-left font-bold">Tên sản phẩm</th>
+                                                        <th className="py-2 px-3 text-center font-bold">ĐVT</th>
+                                                        <th className="py-2 px-4 text-right w-32 font-bold">
+                                                            Quy đổi (Kg)
+                                                        </th>
                                                     </tr>
                                                 </thead>
                                                 <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
-                                                    {wh.items.map(item => (
+                                                    {wh.items.map((item, idx) => (
                                                         <tr
                                                             key={item.key}
-                                                            className="hover:bg-stone-50 dark:hover:bg-stone-800/50"
+                                                            className="hover:bg-amber-50/40 dark:hover:bg-stone-800/50 transition-colors"
                                                         >
+                                                            <td className="py-2 px-3 text-center text-stone-400 text-xs tabular-nums">
+                                                                {idx + 1}
+                                                            </td>
                                                             <td className="py-2 px-3">
-                                                                <div className="font-medium text-stone-900 dark:text-stone-100">
+                                                                <div className="font-medium text-stone-900 dark:text-stone-100 text-xs sm:text-sm">
                                                                     {item.productName}
                                                                 </div>
-                                                                <div className="text-[10px] text-stone-400">
-                                                                    ĐVT: {item.unit}
-                                                                </div>
                                                             </td>
-                                                            <td className="py-2 px-2 text-right tabular-nums text-stone-600 dark:text-stone-300">
-                                                                {formatKg(item.totalIn)}
+                                                            <td className="py-2 px-3 text-center text-xs text-stone-600 dark:text-stone-300 whitespace-nowrap">
+                                                                {item.unit}
                                                             </td>
-                                                            <td className="py-2 px-2 text-right tabular-nums text-stone-600 dark:text-stone-300">
-                                                                {formatKg(item.totalOut)}
-                                                            </td>
-                                                            <td className="py-2 px-2 text-right tabular-nums font-bold text-stone-900 dark:text-stone-100">
-                                                                {formatKg(item.balance)}
-                                                            </td>
-                                                            <td className="py-2 px-3 text-right tabular-nums font-semibold text-sky-700 dark:text-sky-400">
-                                                                {item.containers !== null
-                                                                    ? formatKg(item.containers)
-                                                                    : '-'}
+                                                            <td className="py-2 px-4 text-right tabular-nums font-bold text-stone-900 dark:text-stone-100">
+                                                                {formatKg(item.balanceKg)}
                                                             </td>
                                                         </tr>
                                                     ))}
-                                                    <tr className="bg-amber-200/80 dark:bg-amber-900/40 font-extrabold text-stone-900 dark:text-stone-100 border-t border-amber-400/70">
-                                                        <td className="py-2.5 px-3 uppercase">
+                                                    <tr className="bg-amber-200/80 dark:bg-amber-900/40 font-extrabold text-stone-900 dark:text-stone-100 border-t border-amber-400/70 text-xs sm:text-sm">
+                                                        <td colSpan={3} className="py-2.5 px-3 uppercase">
                                                             TỔNG {wh.warehouseName}
                                                         </td>
-                                                        <td className="py-2.5 px-2 text-right tabular-nums">
-                                                            {formatKg(wh.totalIn)}
-                                                        </td>
-                                                        <td className="py-2.5 px-2 text-right tabular-nums">
-                                                            {formatKg(wh.totalOut)}
-                                                        </td>
-                                                        <td className="py-2.5 px-2 text-right tabular-nums">
-                                                            {formatKg(wh.totalBalance)}
-                                                        </td>
-                                                        <td className="py-2.5 px-3 text-right tabular-nums">
-                                                            {wh.hasAnyContainerConfig
-                                                                ? formatKg(wh.totalContainers)
-                                                                : '-'}
+                                                        <td className="py-2.5 px-4 text-right tabular-nums">
+                                                            {formatKg(wh.totalKg)}
                                                         </td>
                                                     </tr>
                                                 </tbody>

@@ -13,7 +13,7 @@ import {
     X,
 } from 'lucide-react'
 import { matchSearch, calculateSearchScore } from '@/lib/searchUtils'
-import { formatCompactRange, getPreferredUnit } from './utils'
+import { formatCompactRange, getPreferredUnit, isLineInSubShift, toTimestampMs } from './utils'
 import { ProductItem } from './types'
 
 export const formatDateTimeLocalWithSeconds = (input?: string | Date | null): string => {
@@ -69,16 +69,13 @@ export const resolveSubShiftForTime = (
     const iso = parsed.toISOString()
 
     for (let i = 0; i < subShifts.length; i++) {
-        const ss = subShifts[i]
-        const prevTo = i > 0 ? subShifts[i - 1].to_time : ss.from_time
-        const inRange = i === 0 ? iso >= ss.from_time && iso <= ss.to_time : iso > prevTo && iso <= ss.to_time
-        if (inRange) {
-            return { kind: 'sub', subShift: ss }
+        if (isLineInSubShift(iso, subShifts, i)) {
+            return { kind: 'sub', subShift: subShifts[i] }
         }
     }
 
     const latest = subShifts[subShifts.length - 1]
-    if (iso > latest.to_time) {
+    if (toTimestampMs(iso) > toTimestampMs(latest.to_time)) {
         return { kind: 'current' }
     }
     return { kind: 'before_first', subShift: subShifts[0] }
@@ -102,6 +99,10 @@ interface EditJournalModalProps {
     setEditUnit: (v: string) => void
     editNotes: string
     setEditNotes: (v: string) => void
+    enableLotTracking?: boolean
+    editLotCode?: string
+    setEditLotCode?: (v: string) => void
+    suggestedLotCodes?: string[]
     savingEdit: boolean
     subShifts?: any[]
     pinnedProducts: any[]
@@ -132,6 +133,10 @@ export default function EditJournalModal({
     setEditUnit,
     editNotes,
     setEditNotes,
+    enableLotTracking = false,
+    editLotCode = '',
+    setEditLotCode,
+    suggestedLotCodes = [],
     savingEdit,
     subShifts = [],
     pinnedProducts,
@@ -572,7 +577,41 @@ export default function EditJournalModal({
                         </div>
                     </div>
 
-                    {/* 5. Ghi chú */}
+                    {/* 5. Số lô sản xuất (chỉ hiện khi bật Kế hoạch Sản xuất hoặc dòng đã có lô) */}
+                    {(enableLotTracking || Boolean(editLotCode)) && setEditLotCode && (
+                        <div>
+                            <label className="block text-xs font-semibold text-violet-600 dark:text-violet-400 mb-1">
+                                Số lô sản xuất
+                            </label>
+                            <input
+                                type="text"
+                                value={editLotCode}
+                                onChange={e => setEditLotCode(e.target.value)}
+                                placeholder="Nhập số lô (ví dụ: L015DD260-TN)..."
+                                className="w-full text-xs font-mono font-bold p-3 sm:p-2.5 bg-white dark:bg-zinc-800 border border-violet-200 dark:border-violet-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-violet-500"
+                            />
+                            {suggestedLotCodes.length > 0 && (
+                                <div className="flex flex-wrap gap-1 mt-1.5">
+                                    {suggestedLotCodes.slice(0, 8).map(code => (
+                                        <button
+                                            key={code}
+                                            type="button"
+                                            onClick={() => setEditLotCode(code)}
+                                            className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold border transition ${
+                                                editLotCode.trim() === code
+                                                    ? 'bg-violet-600 text-white border-violet-600'
+                                                    : 'bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 border-violet-200 dark:border-violet-800'
+                                            }`}
+                                        >
+                                            {code}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    )}
+
+                    {/* 6. Ghi chú */}
                     <div>
                         <label className="block text-xs font-semibold text-stone-500 mb-1">
                             Ghi chú

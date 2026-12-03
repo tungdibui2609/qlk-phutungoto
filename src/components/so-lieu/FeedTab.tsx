@@ -1,6 +1,7 @@
 'use client'
 
 import React from 'react'
+import { extractLotCodeFromNotes, isLineInSubShift, toTimestampMs } from './utils'
 import {
     ArrowDownLeft,
     ArrowUpRight,
@@ -71,6 +72,7 @@ export default function FeedTab({
     const renderJournalRow = (record: any) => {
         const isImport = record.to_department === 'Kho'
         const userNote = cleanUserNotes(record.notes)
+        const lotCode = extractLotCodeFromNotes(record.notes)
         return (
             <div
                 key={record.id}
@@ -95,6 +97,11 @@ export default function FeedTab({
                     <div className="flex items-start justify-between gap-2">
                         <span className="font-bold text-stone-900 dark:text-white break-words leading-snug min-w-0 flex-1">
                             {record.item_name}
+                            {lotCode && (
+                                <span className="ml-1.5 inline-flex items-center px-1.5 py-0.2 rounded bg-violet-50 dark:bg-violet-950/60 border border-violet-200 dark:border-violet-800 font-mono text-[10px] font-bold text-violet-700 dark:text-violet-300 align-middle">
+                                    Lô: {lotCode}
+                                </span>
+                            )}
                         </span>
                         <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                             <span
@@ -233,7 +240,8 @@ export default function FeedTab({
 
     // Nếu đã có các lần chốt tạm: phân chia thành Đợt hiện tại và Khung các lần chốt tạm (có thể thu lại / mở rộng)
     const latestSub = subShifts[subShifts.length - 1]
-    const rawCurrentBatchLines = allJobJournals.filter(l => l.sent_at > latestSub.to_time)
+    const latestToMs = toTimestampMs(latestSub.to_time)
+    const rawCurrentBatchLines = allJobJournals.filter(l => toTimestampMs(l.sent_at) > latestToMs)
     const currentBatchLines = filterLines(rawCurrentBatchLines)
 
     return (
@@ -292,12 +300,7 @@ export default function FeedTab({
                     {[...subShifts].reverse().map((ss: any) => {
                         const isExpanded = expandedFeedSubShifts.has(ss.id)
                         const originalIdx = subShifts.findIndex(s => s.id === ss.id)
-                        const prevToTime = originalIdx > 0 ? subShifts[originalIdx - 1].to_time : ss.from_time
-                        const rawSubLines = allJobJournals.filter(l =>
-                            originalIdx === 0
-                                ? (l.sent_at >= ss.from_time && l.sent_at <= ss.to_time)
-                                : (l.sent_at > prevToTime && l.sent_at <= ss.to_time)
-                        )
+                        const rawSubLines = allJobJournals.filter(l => isLineInSubShift(l.sent_at, subShifts, originalIdx))
                         const subLines = filterLines(rawSubLines)
                         const totalIn = rawSubLines.filter(l => l.to_department === 'Kho').reduce((s, l) => s + (Number(l.quantity_sent) || 0), 0)
                         const totalOut = rawSubLines.filter(l => l.to_department !== 'Kho').reduce((s, l) => s + (Number(l.quantity_sent) || 0), 0)

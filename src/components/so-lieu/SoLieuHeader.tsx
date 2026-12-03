@@ -83,8 +83,8 @@ interface SoLieuHeaderProps {
     onOpenInterimCloseModal: () => void
     onOpenCloseShiftModal: () => void
     onOpenSaveAsTemplateModal?: (shift?: any) => void
-    linkedSimplePlan?: { id: string; code: string; name: string } | null
-    simplePlansById?: Record<string, { id: string; code: string; name: string }>
+    linkedSimplePlan?: { id: string; code: string; name: string; production_lot_code?: string | null } | null
+    simplePlansById?: Record<string, { id: string; code: string; name: string; production_lot_code?: string | null }>
     onOpenLinkSimplePlanModal?: (shift?: any) => void
     onReloadJournalData: () => void
     isSyncingShift?: boolean
@@ -228,8 +228,21 @@ export default function SoLieuHeader({
                                 >
                                     <Briefcase className="w-3.5 h-3.5 shrink-0 opacity-80" />
                                     <span className="flex-1 min-w-0 text-left">
-                                        <span className="block text-[9px] leading-none opacity-75">
-                                            Công việc {openShifts.length > 1 ? `(${openShifts.length} đang mở)` : ''}
+                                        <span className="flex items-center gap-1.5 text-[9px] leading-none opacity-85 truncate">
+                                            <span className="shrink-0">
+                                                Công việc {openShifts.length > 1 ? `(${openShifts.length} đang mở)` : ''}
+                                            </span>
+                                            {linkedSimplePlan && (
+                                                <span className="inline-flex items-center gap-0.5 px-1 py-0.2 rounded bg-white/20 font-mono font-bold text-[9px] text-white shrink-0">
+                                                    <Link2 className="w-2 h-2 shrink-0" />
+                                                    {linkedSimplePlan.code}
+                                                </span>
+                                            )}
+                                            {linkedSimplePlan?.production_lot_code && (
+                                                <span className="inline-flex items-center px-1 py-0.2 rounded bg-amber-300/25 font-mono font-bold text-[9px] text-amber-100 shrink-0">
+                                                    Lô: {linkedSimplePlan.production_lot_code}
+                                                </span>
+                                            )}
                                         </span>
                                         <span className="block text-xs font-bold truncate leading-tight mt-0.5">{currentJobName}</span>
                                     </span>
@@ -642,9 +655,22 @@ export default function SoLieuHeader({
                                             ({allJobJournalsCount} đợt)
                                         </span>
                                         {linkedSimplePlan && (
-                                            <span className="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-orange-50 dark:bg-orange-950/40 border border-orange-200 dark:border-orange-800 text-[10px] font-semibold text-orange-700 dark:text-orange-300 shrink-0 max-w-[130px]">
+                                            <span
+                                                className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-orange-50 dark:bg-orange-950/40 border border-orange-200 dark:border-orange-800 text-[10px] font-semibold text-orange-700 dark:text-orange-300 shrink-0 max-w-[210px]"
+                                                title={`Kế hoạch: ${linkedSimplePlan.code}${linkedSimplePlan.production_lot_code ? ` · Lô: ${linkedSimplePlan.production_lot_code}` : ''} — ${linkedSimplePlan.name}`}
+                                            >
                                                 <Link2 className="w-2.5 h-2.5 shrink-0" />
+                                                <span className="font-mono font-bold shrink-0">{linkedSimplePlan.code}</span>
+                                                <span className="opacity-60 shrink-0">·</span>
                                                 <span className="truncate">{linkedSimplePlan.name}</span>
+                                            </span>
+                                        )}
+                                        {linkedSimplePlan?.production_lot_code && (
+                                            <span
+                                                className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded bg-violet-50 dark:bg-violet-950/40 border border-violet-200 dark:border-violet-800 font-mono text-[10px] font-bold text-violet-700 dark:text-violet-300 shrink-0 max-w-[140px] truncate"
+                                                title={`Mã lô KHSX: ${linkedSimplePlan.production_lot_code}`}
+                                            >
+                                                Lô: {linkedSimplePlan.production_lot_code}
                                             </span>
                                         )}
                                     </div>
@@ -693,7 +719,7 @@ export default function SoLieuHeader({
                                                                     : 'hover:bg-stone-50 dark:hover:bg-zinc-800/60'
                                                                 }`}
                                                         >
-                                                            {/* Dòng 1: Tên công việc + Tên kế hoạch (không hiện mã) + Đang làm */}
+                                                            {/* Dòng 1: Tên công việc + Mã & Tên kế hoạch + Đang làm */}
                                                             <div className="flex items-start justify-between gap-2">
                                                                 <div className="flex items-start gap-2 min-w-0 flex-1">
                                                                     <span className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${isSelected ? 'bg-indigo-600 ring-2 ring-indigo-300' : 'bg-emerald-500'}`} />
@@ -708,11 +734,21 @@ export default function SoLieuHeader({
                                                                                     setDesktopJobDropdown(false)
                                                                                     if (onEditOpenShift) onEditOpenShift(shift)
                                                                                 }}
-                                                                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border border-orange-200 dark:border-orange-800/80 bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 hover:bg-orange-100 transition max-w-[180px]"
-                                                                                title={`Kế hoạch: ${shiftLinkedPlan.name} (bấm để sửa)`}
+                                                                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border border-orange-200 dark:border-orange-800/80 bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 hover:bg-orange-100 transition max-w-[240px]"
+                                                                                title={`Kế hoạch: ${shiftLinkedPlan.code}${shiftLinkedPlan.production_lot_code ? ` · Lô: ${shiftLinkedPlan.production_lot_code}` : ''} — ${shiftLinkedPlan.name} (bấm để sửa)`}
                                                                             >
                                                                                 <Link2 className="w-2.5 h-2.5 shrink-0" />
+                                                                                <span className="font-mono font-bold shrink-0">{shiftLinkedPlan.code}</span>
+                                                                                <span className="opacity-60 shrink-0">·</span>
                                                                                 <span className="truncate">{shiftLinkedPlan.name}</span>
+                                                                            </span>
+                                                                        )}
+                                                                        {shiftLinkedPlan?.production_lot_code && (
+                                                                            <span
+                                                                                className="inline-flex items-center px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold border border-violet-200 dark:border-violet-800/80 bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 max-w-[140px] truncate"
+                                                                                title={`Mã lô KHSX: ${shiftLinkedPlan.production_lot_code}`}
+                                                                            >
+                                                                                Lô: {shiftLinkedPlan.production_lot_code}
                                                                             </span>
                                                                         )}
                                                                     </div>

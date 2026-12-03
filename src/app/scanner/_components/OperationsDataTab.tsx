@@ -61,12 +61,16 @@ import {
   createShiftJournalEntry,
   updateShiftJournalEntry,
   deleteShiftJournalEntry,
+  syncScannerSubShiftsSummaries,
+  updateScannerSubShiftTiming,
   getShiftReconciliations,
   saveShiftReconciliations,
   clearShiftReconciliations,
   aggregateShiftsProducts,
   aggregateShiftsUnits,
   extractCleanUserNote,
+  extractLotCodeFromNotes,
+  checkSystemHasUtilityModule,
   normalizeViText,
   pickDefaultProductUnit,
   getOfflineQueueCount,
@@ -107,6 +111,7 @@ import {
   CloseJobModal,
   InterimCloseModal,
   EditJournalModal,
+  EditSubShiftModal,
   ProductHistoryModal,
   CalendarPickerModal,
   AggregatedReportModal,
@@ -173,6 +178,14 @@ export function OperationsDataTab({
   const { isDark } = useScannerTheme()
   const activeSysCode = useMemo(() => getActiveSystemCode(systemCode), [systemCode])
 
+  useEffect(() => {
+    let active = true
+    checkSystemHasUtilityModule(activeSysCode, 'simple_production_plan').then(enabled => {
+      if (active) setHasSimplePlanModule(enabled)
+    })
+    return () => { active = false }
+  }, [activeSysCode])
+
   const userObj = useMemo(
     () => ({
       id: userProfile?.id || null,
@@ -236,6 +249,14 @@ export function OperationsDataTab({
   const [interimModalVisible, setInterimModalVisible] = useState(false)
   const [actionMenuOpen, setActionMenuOpen] = useState(false)
   const [editJournalTarget, setEditJournalTarget] = useState<JournalRecord | null>(null)
+  const [editJournalMode, setEditJournalMode] = useState<'edit' | 'add'>('edit')
+  const [editJournalModalOpen, setEditJournalModalOpen] = useState(false)
+  const [addJournalTargetSubShiftId, setAddJournalTargetSubShiftId] = useState<string | 'current' | null>(null)
+  const [editSubShiftTarget, setEditSubShiftTarget] = useState<SubShiftRecord | null>(null)
+  const [hasSimplePlanModule, setHasSimplePlanModule] = useState(false)
+  const [selectedLotMap, setSelectedLotMap] = useState<Record<string, string>>({})
+  const [lotModalProduct, setLotModalProduct] = useState<ShiftProductItem | null>(null)
+  const [lotModalInput, setLotModalInput] = useState('')
   const [historyProductTarget, setHistoryProductTarget] = useState<ShiftProductItem | null>(null)
   const [pastDetailTarget, setPastDetailTarget] = useState<DeliveryShift | null>(null)
   const [imagesModalShift, setImagesModalShift] = useState<DeliveryShift | null>(null)
@@ -661,12 +682,15 @@ export function OperationsDataTab({
   // ── TÍNH SỐ LIỆU NHẬP / XUẤT THEO SẢN PHẨM & ĐƠN VỊ ──
   const { productQtyMap, productStatsList, unitStatsList } = useMemo(() => {
     const qMap = new Map<string, { inQty: number; outQty: number; count: number }>()
+    const pLotMap = new Map<string, { name: string; unit: string; lotCode: string; inQty: number; outQty: number; count: number }>()
     const uMap = new Map<string, { unit: string; inQty: number; outQty: number; count: number }>()
 
     for (const j of activeScopeJournals) {
       const pName = (j.item_name || '').trim()
       const uName = (j.unit || 'Thùng').trim()
+      const lotCode = extractLotCodeFromNotes(j.notes)
       const key = `${pName}___${uName}`
+      const lotKey = lotCode ? `${key}___LOT_${lotCode}` : key
       const qty = Number(j.quantity_sent) || 0
 
       const cur = qMap.get(key) || { inQty: 0, outQty: 0, count: 0 }
@@ -675,6 +699,12 @@ export function OperationsDataTab({
       cur.count += 1
       qMap.set(key, cur)
 
+      const curLot = pLotMap.get(lotKey) || { name: pName, unit: uName, lotCode, inQty: 0, outQty: 0, count: 0 }
+      if (j.direction === 'in') curLot.inQty = Number((curLot.inQty + qty).toFixed(2))
+      else curLot.outQty = Number((curLot.outQty + qty).toFixed(2))
+      curLot.count += 1
+      pLotMap.set(lotKey, curLot)
+
       const uCur = uMap.get(uName) || { unit: uName, inQty: 0, outQty: 0, count: 0 }
       if (j.direction === 'in') uCur.inQty = Number((uCur.inQty + qty).toFixed(2))
       else uCur.outQty = Number((uCur.outQty + qty).toFixed(2))
@@ -682,10 +712,7 @@ export function OperationsDataTab({
       uMap.set(uName, uCur)
     }
 
-    const pList = Array.from(qMap.entries()).map(([k, v]) => {
-      const [name, unit] = k.split('___')
-      return { name, unit, ...v }
-    })
+    const pList = Array.from(pLotMap.values())
 
     return {
       productQtyMap: qMap,
@@ -693,6 +720,32 @@ export function OperationsDataTab({
       unitStatsList: Array.from(uMap.values()),
     }
   }, [activeScopeJournals])
+
+  useEffect(() => {
+    setSelectedLotMap({})
+  }, [selectedShift?.id])
+
+  const getEffectiveProductLot = useCallback(
+    (productId: string) => {
+      if (!hasSimplePlanModule) return ''
+      if (Object.prototype.hasOwnProperty.call(selectedLotMap, productId)) {
+        return (selectedLotMap[productId] || '').trim()
+      }
+      return (selectedShift?.simple_plan_lot_code || '').trim()
+    },
+    [hasSimplePlanModule, selectedLotMap, selectedShift?.simple_plan_lot_code]
+  )
+
+  const knownLotCodes = useMemo(() => {
+    const s = new Set<string>()
+    if (selectedShift?.simple_plan_lot_code?.trim()) s.add(selectedShift.simple_plan_lot_code.trim())
+    Object.values(selectedLotMap).forEach(v => { if (v && v.trim()) s.add(v.trim()) })
+    allJournals.forEach(j => {
+      const lc = extractLotCodeFromNotes(j.notes)
+      if (lc) s.add(lc)
+    })
+    return Array.from(s)
+  }, [selectedShift?.simple_plan_lot_code, selectedLotMap, allJournals])
 
   // ── DANH SÁCH SẢN PHẨM GHIM & TÌM KIẾM ĐA TỪ KHÓA + AUTOCOMPLETE ──
   const pinnedProducts: ShiftProductItem[] = useMemo(() => {
@@ -1081,6 +1134,7 @@ export function OperationsDataTab({
           unit: data.unit,
           direction: data.direction,
           notes: data.notes,
+          lotCode: getEffectiveProductLot(prod.id) || undefined,
           systemCode: activeSysCode,
         })
 
@@ -1263,16 +1317,81 @@ export function OperationsDataTab({
     showToast('Đã hoàn thành và đóng công việc!')
   }
 
+  const handleOpenEditJournal = (j: JournalRecord) => {
+    setEditJournalMode('edit')
+    setEditJournalTarget(j)
+    setAddJournalTargetSubShiftId(null)
+    setEditJournalModalOpen(true)
+  }
+
+  const handleOpenAddJournalToSubShift = (subShiftId: string | 'current') => {
+    if (!selectedShift) {
+      showToast('Vui lòng chọn hoặc mở công việc trước!')
+      return
+    }
+    setEditJournalMode('add')
+    setEditJournalTarget(null)
+    setAddJournalTargetSubShiftId(subShiftId)
+    setEditJournalModalOpen(true)
+  }
+
   const handleSaveEditJournal = async (data: {
-    journalId: string
+    mode: 'edit' | 'add'
+    journalId?: string
+    itemName: string
+    productId?: string
+    productSku?: string
+    lotCode?: string
+    sentAt: string
     quantity: number
     unit: string
     direction: 'in' | 'out'
     userNote: string
   }) => {
+    if (data.mode === 'add') {
+      if (!selectedShift) return
+      const created = await createShiftJournalEntry({
+        shift: selectedShift,
+        user: userObj,
+        productId: data.productId,
+        productSku: data.productSku,
+        itemName: data.itemName,
+        quantity: data.quantity,
+        unit: data.unit,
+        direction: data.direction,
+        notes: data.userNote || undefined,
+        lotCode: data.lotCode || undefined,
+        sentAt: data.sentAt,
+        systemCode: selectedShift.system_code || activeSysCode,
+      })
+      const nextJournals = [created, ...allJournals.filter(x => x.id !== created.id)]
+      if (subShifts.length > 0 && !created.id.startsWith('local_')) {
+        await syncScannerSubShiftsSummaries({
+          subShifts,
+          journals: nextJournals,
+          systemCode: selectedShift.system_code || activeSysCode,
+          jobName: selectedShift.summary_data?.job_name || selectedShift.notes || '',
+        })
+      }
+      await loadSelectedShiftDetails(selectedShift)
+      await refreshPendingQueueCount()
+      showToast(`Đã thêm ${data.direction === 'in' ? '+' : '-'}${data.quantity} ${data.unit} • ${data.itemName}`)
+      return
+    }
+
+    if (!data.journalId) return
     const target = allJournals.find(j => j.id === data.journalId)
-    await updateShiftJournalEntry({
-      ...data,
+    const res = await updateShiftJournalEntry({
+      journalId: data.journalId,
+      itemName: data.itemName,
+      productId: data.productId,
+      productSku: data.productSku,
+      lotCode: data.lotCode,
+      sentAt: data.sentAt,
+      quantity: data.quantity,
+      unit: data.unit,
+      direction: data.direction,
+      userNote: data.userNote,
       existingNotes: target?.notes,
       shiftId: selectedShift?.id || null,
       shiftName: selectedShift?.summary_data?.job_name || selectedShift?.notes || null,
@@ -1281,14 +1400,61 @@ export function OperationsDataTab({
       beforeData: target || null,
       user: userObj,
     })
+    if (res.bypassed && subShifts.length > 0 && selectedShift && !data.journalId.startsWith('local_')) {
+      const nextJournals = allJournals.map(j =>
+        j.id === data.journalId
+          ? {
+              ...j,
+              item_name: data.itemName,
+              quantity_sent: data.quantity,
+              unit: data.unit,
+              direction: data.direction,
+              to_department: data.direction === 'in' ? 'Kho' : 'Sản xuất',
+              sent_at: data.sentAt,
+            }
+          : j
+      )
+      await syncScannerSubShiftsSummaries({
+        subShifts,
+        journals: nextJournals,
+        systemCode: selectedShift.system_code || activeSysCode,
+        jobName: selectedShift.summary_data?.job_name || selectedShift.notes || '',
+      })
+    }
     if (selectedShift) {
       await loadSelectedShiftDetails(selectedShift)
     }
     await refreshPendingQueueCount()
     showToast(
-      data.journalId.startsWith('local_')
+      res.bypassed
         ? 'Đã cập nhật dòng lịch sử!'
         : 'Đã gửi yêu cầu sửa số liệu, chờ Web Số liệu duyệt!'
+    )
+  }
+
+  const handleSaveEditSubShift = async (data: {
+    fromIso: string
+    toIso: string
+    notes: string | null
+    shiftLinesWithSubShift: boolean
+  }) => {
+    if (!editSubShiftTarget || !selectedShift) return
+    const { movedCount } = await updateScannerSubShiftTiming({
+      subShift: editSubShiftTarget,
+      subShifts,
+      allJournals,
+      fromIso: data.fromIso,
+      toIso: data.toIso,
+      notes: data.notes,
+      shiftLinesWithSubShift: data.shiftLinesWithSubShift,
+      systemCode: selectedShift.system_code || activeSysCode,
+      jobName: selectedShift.summary_data?.job_name || selectedShift.notes || '',
+    })
+    await loadSelectedShiftDetails(selectedShift)
+    showToast(
+      movedCount > 0
+        ? `Đã cập nhật Đợt #${editSubShiftTarget.sub_shift_number} và dời ngày cho ${movedCount} dòng!`
+        : `Đã cập nhật thời gian Đợt #${editSubShiftTarget.sub_shift_number}!`
     )
   }
 
@@ -1552,7 +1718,15 @@ export function OperationsDataTab({
                   <div className="min-w-0 flex-1">
                     <div className="text-[10px] font-medium leading-none opacity-85 truncate">
                       Công việc {openShifts.length > 1 ? `(${openShifts.length} đang mở)` : ''}
-                      {selectedShift?.simple_plan_name ? ` • KHSX: ${selectedShift.simple_plan_name}` : ''}
+                      {(selectedShift?.simple_plan_code || selectedShift?.simple_plan_lot_code || selectedShift?.simple_plan_name)
+                        ? ` • KHSX: ${[
+                            selectedShift?.simple_plan_code,
+                            selectedShift?.simple_plan_lot_code ? `Lô: ${selectedShift.simple_plan_lot_code}` : null,
+                            selectedShift?.simple_plan_name,
+                          ]
+                            .filter(Boolean)
+                            .join(' • ')}`
+                        : ''}
                     </div>
                     <div className="text-[13px] font-extrabold truncate leading-tight mt-0.5">
                       {selectedShift?.summary_data?.job_name ||
@@ -1650,9 +1824,32 @@ export function OperationsDataTab({
                           >
                             {name}
                           </span>
-                          {s.simple_plan_name && (
-                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold border border-orange-200 bg-orange-50 text-orange-700 max-w-[150px] truncate">
-                              {s.simple_plan_name}
+                          {(s.simple_plan_code || s.simple_plan_name) && (
+                            <span
+                              title={[
+                                s.simple_plan_code,
+                                s.simple_plan_lot_code ? `Lô: ${s.simple_plan_lot_code}` : null,
+                                s.simple_plan_name,
+                              ]
+                                .filter(Boolean)
+                                .join(' - ')}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border border-orange-200 bg-orange-50 text-orange-700 max-w-[190px] truncate"
+                            >
+                              {s.simple_plan_code && (
+                                <span className="font-mono font-extrabold shrink-0">{s.simple_plan_code}</span>
+                              )}
+                              {s.simple_plan_code && s.simple_plan_name && (
+                                <span className="opacity-50 shrink-0">•</span>
+                              )}
+                              {s.simple_plan_name && <span className="truncate">{s.simple_plan_name}</span>}
+                            </span>
+                          )}
+                          {s.simple_plan_lot_code && (
+                            <span
+                              title={`Mã lô KHSX: ${s.simple_plan_lot_code}`}
+                              className="inline-flex items-center px-1.5 py-0.5 rounded-md font-mono text-[10px] font-extrabold border border-violet-200 bg-violet-50 text-violet-700 max-w-[140px] truncate"
+                            >
+                              Lô: {s.simple_plan_lot_code}
                             </span>
                           )}
                         </div>
@@ -1950,6 +2147,31 @@ export function OperationsDataTab({
                                   {item.aliases}
                                 </span>
                               )}
+                              {hasSimplePlanModule && (() => {
+                                const effLot = getEffectiveProductLot(item.id)
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={e => {
+                                      e.stopPropagation()
+                                      setLotModalProduct(item)
+                                      setLotModalInput(effLot)
+                                    }}
+                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-mono text-[10px] font-bold border active:scale-95 transition ${
+                                      effLot
+                                        ? isDark
+                                          ? 'bg-violet-500/20 border-violet-500/40 text-violet-300'
+                                          : 'bg-violet-50 border-violet-200 text-violet-700'
+                                        : isDark
+                                          ? 'bg-slate-800 border-dashed border-slate-600 text-slate-400'
+                                          : 'bg-stone-50 border-dashed border-stone-300 text-stone-500'
+                                    }`}
+                                  >
+                                    <span>{effLot ? `Lô: ${effLot}` : '+ Lô'}</span>
+                                    {effLot && <Edit2 className="w-2.5 h-2.5 opacity-75" />}
+                                  </button>
+                                )
+                              })()}
                               {isLatest && (
                                 <span
                                   className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
@@ -2307,22 +2529,60 @@ export function OperationsDataTab({
                           </button>
                           {isExp && (
                             <div className="p-2 border-t border-amber-500/20 space-y-1.5">
+                              <div className="flex items-center justify-between gap-1.5 flex-wrap pb-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditSubShiftTarget(sub)}
+                                  className="px-2 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-extrabold flex items-center gap-1"
+                                >
+                                  <Calendar className="w-3 h-3" />
+                                  <span>Chỉnh ngày đợt</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenAddJournalToSubShift(sub.id)}
+                                  className="px-2 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-extrabold flex items-center gap-1"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>Thêm SP</span>
+                                </button>
+                              </div>
                               {subJournals.map(j => (
                                 <div
                                   key={j.id}
-                                  className="p-2 rounded-lg bg-[#0f172a] flex items-center justify-between text-xs"
+                                  className="p-2 rounded-lg bg-[#0f172a] flex items-center justify-between gap-2 text-xs"
                                 >
-                                  <span className="font-bold text-slate-200 truncate pr-2">
-                                    {j.item_name}
-                                  </span>
-                                  <span
-                                    className={`font-extrabold shrink-0 ${
-                                      j.direction === 'in' ? 'text-emerald-400' : 'text-rose-400'
-                                    }`}
-                                  >
-                                    {j.direction === 'in' ? '+' : '-'}
-                                    {j.quantity_sent} {j.unit}
-                                  </span>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="font-bold text-slate-200 truncate">
+                                      {j.item_name}
+                                      {extractLotCodeFromNotes(j.notes) && (
+                                        <span className="ml-1.5 px-1.5 py-0.2 rounded bg-violet-500/20 border border-violet-500/40 font-mono text-[9.5px] font-bold text-violet-300">
+                                          Lô: {extractLotCodeFromNotes(j.notes)}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[9.5px] text-slate-400">
+                                      {formatDateTime(j.sent_at)}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <span
+                                      className={`font-extrabold whitespace-nowrap ${
+                                        j.direction === 'in' ? 'text-emerald-400' : 'text-rose-400'
+                                      }`}
+                                    >
+                                      {j.direction === 'in' ? '+' : '-'}
+                                      {j.quantity_sent} {j.unit}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenEditJournal(j)}
+                                      className="w-6 h-6 rounded-md bg-slate-800 text-slate-300 flex items-center justify-center"
+                                      title="Chỉnh sửa / chuyển đợt"
+                                    >
+                                      <Edit2 className="w-3 h-3" />
+                                    </button>
+                                  </div>
                                 </div>
                               ))}
                             </div>
@@ -2330,6 +2590,21 @@ export function OperationsDataTab({
                         </div>
                       )
                     })}
+
+                    {/* Thanh tiêu đề đợt hiện tại + nút Thêm SP */}
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <span className={`text-[11px] font-extrabold ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                        {subShifts.length > 0 ? `Đang nhập: Đợt #${subShifts.length + 1}` : 'Lịch sử đợt'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenAddJournalToSubShift('current')}
+                        className="px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 text-[10px] font-extrabold flex items-center gap-1"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>Thêm SP</span>
+                      </button>
+                    </div>
 
                     {/* Các dòng lịch sử của đợt hiện tại */}
                     {currentBatchJournals
@@ -2367,6 +2642,11 @@ export function OperationsDataTab({
                                 title={j.item_name}
                               >
                                 {j.item_name}
+                                {extractLotCodeFromNotes(j.notes) && (
+                                  <span className="ml-1.5 px-1.5 py-0.2 rounded bg-violet-500/20 border border-violet-500/40 font-mono text-[9.5px] font-bold text-violet-300">
+                                    Lô: {extractLotCodeFromNotes(j.notes)}
+                                  </span>
+                                )}
                               </div>
 
                               <div className="flex items-center gap-1 shrink-0">
@@ -2388,7 +2668,7 @@ export function OperationsDataTab({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setEditJournalTarget(j)}
+                                  onClick={() => handleOpenEditJournal(j)}
                                   className={`w-7 h-7 rounded-lg flex items-center justify-center transition ${
                                     isDark
                                       ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -2482,7 +2762,14 @@ export function OperationsDataTab({
                               className="py-1.5 flex items-center justify-between text-xs"
                             >
                               <div className="flex-1 min-w-0 pr-2">
-                                <div className="font-bold text-white truncate">{p.name}</div>
+                                <div className="font-bold text-white truncate">
+                                  {p.name}
+                                  {p.lotCode && (
+                                    <span className="ml-1.5 px-1.5 py-0.2 rounded bg-violet-500/20 border border-violet-500/40 font-mono text-[9.5px] font-bold text-violet-300">
+                                      Lô: {p.lotCode}
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="text-[10px] text-indigo-300">{p.unit}</div>
                               </div>
                               <span className="w-16 text-right font-extrabold text-emerald-400">
@@ -3336,10 +3623,110 @@ export function OperationsDataTab({
       />
 
       <EditJournalModal
-        visible={!!editJournalTarget}
+        visible={editJournalModalOpen}
+        mode={editJournalMode}
         journal={editJournalTarget}
-        onClose={() => setEditJournalTarget(null)}
+        initialSubShiftId={addJournalTargetSubShiftId}
+        initialLotCode={hasSimplePlanModule ? (selectedShift?.simple_plan_lot_code || '') : ''}
+        enableLotTracking={hasSimplePlanModule}
+        suggestedLotCodes={knownLotCodes}
+        subShifts={subShifts}
+        pinnedProducts={pinnedProducts}
+        allProducts={allProducts}
+        onClose={() => {
+          setEditJournalModalOpen(false)
+          setEditJournalTarget(null)
+        }}
         onSave={handleSaveEditJournal}
+      />
+
+      {lotModalProduct && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4"
+          onClick={() => setLotModalProduct(null)}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="w-full max-w-md bg-[#0f172a] border-t sm:border border-slate-700 rounded-t-3xl sm:rounded-2xl p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+              <div className="min-w-0">
+                <div className="text-sm font-extrabold text-violet-300">Chọn / Đổi Số Lô</div>
+                <div className="text-[11px] text-slate-400 truncate">{lotModalProduct.name}</div>
+              </div>
+              <button onClick={() => setLotModalProduct(null)} className="p-1 text-slate-400">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <input
+              type="text"
+              autoFocus
+              value={lotModalInput}
+              onChange={e => setLotModalInput(e.target.value)}
+              placeholder="Nhập số lô (ví dụ: L015DD260-TN)..."
+              className="w-full px-3 py-2.5 rounded-xl bg-[#1e293b] border border-violet-500/60 font-mono text-sm font-bold text-white"
+            />
+            {knownLotCodes.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {knownLotCodes.map(c => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => {
+                      setSelectedLotMap(prev => ({ ...prev, [lotModalProduct.id]: c }))
+                      setLotModalProduct(null)
+                    }}
+                    className={`px-2.5 py-1 rounded-lg font-mono text-xs font-bold border ${
+                      lotModalInput.trim() === c
+                        ? 'bg-violet-600 border-violet-400 text-white'
+                        : 'bg-violet-500/15 border-violet-500/40 text-violet-300'
+                    }`}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="grid grid-cols-3 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedLotMap(prev => ({ ...prev, [lotModalProduct.id]: '' }))
+                  setLotModalProduct(null)
+                }}
+                className="py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-bold"
+              >
+                Xóa lô
+              </button>
+              <button
+                type="button"
+                onClick={() => setLotModalProduct(null)}
+                className="py-2.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedLotMap(prev => ({ ...prev, [lotModalProduct.id]: lotModalInput.trim() }))
+                  setLotModalProduct(null)
+                }}
+                className="py-2.5 rounded-xl bg-violet-600 text-white text-xs font-extrabold"
+              >
+                Áp dụng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <EditSubShiftModal
+        visible={!!editSubShiftTarget}
+        subShift={editSubShiftTarget}
+        subShifts={subShifts}
+        allJournals={allJournals}
+        onClose={() => setEditSubShiftTarget(null)}
+        onSave={handleSaveEditSubShift}
       />
 
       <ProductHistoryModal
@@ -3350,7 +3737,7 @@ export function OperationsDataTab({
         onClose={() => setHistoryProductTarget(null)}
         onEditJournal={j => {
           setHistoryProductTarget(null)
-          setEditJournalTarget(j)
+          handleOpenEditJournal(j)
         }}
         onDeleteJournal={handleDeleteJournal}
       />

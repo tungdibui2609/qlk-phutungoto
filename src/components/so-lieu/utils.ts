@@ -25,7 +25,14 @@ export const isBoxUnit = (u?: string | null) => {
     return lower.includes('thùng') || lower.startsWith('thung')
 }
 
-// Hàm lọc sạch các tag kỹ thuật hệ thống ([CV_ID: ...], [PID: ...], [SKU: ...], [Đợt ...], Nhập/Xuất kho)
+// Trích xuất mã lô sản xuất từ tag [LOT: ...] trong ghi chú dòng delivery_journal
+export const extractLotCodeFromNotes = (notes?: string | null): string => {
+    if (!notes) return ''
+    const match = notes.match(/\[LOT:\s*([^\]]+)\]/i)
+    return match ? match[1].trim() : ''
+}
+
+// Hàm lọc sạch các tag kỹ thuật hệ thống ([CV_ID: ...], [PID: ...], [SKU: ...], [LOT: ...], [Đợt ...], Nhập/Xuất kho)
 // chỉ giữ lại ghi chú thực tế do người dùng tự gõ thêm
 export const cleanUserNotes = (notes: string | null | undefined) => {
     if (!notes) return ''
@@ -94,16 +101,36 @@ export const getPreferredUnit = (units: string[], fallbackUnit?: string | null):
     return units[0] || cleanFallback || 'Kg'
 }
 
+// Helper chuyển chuỗi ISO/timestamp sang mili-giây (tránh sai lệch so sánh chuỗi giữa '+00:00' và '.000Z')
+export const toTimestampMs = (dateStr?: string | null): number => {
+    if (!dateStr) return 0
+    const ms = new Date(dateStr).getTime()
+    return isNaN(ms) ? 0 : ms
+}
+
+// Helper kiểm tra 1 dòng có thuộc lần chốt tạm ss (tại vị trí idx) không
+export const isLineInSubShift = (
+    sentAt: string | null | undefined,
+    subShiftList: any[],
+    idx: number
+): boolean => {
+    const ss = subShiftList[idx]
+    if (!ss) return false
+    const lineMs = toTimestampMs(sentAt)
+    const toMs = toTimestampMs(ss.to_time)
+    if (idx === 0) {
+        const fromMs = toTimestampMs(ss.from_time)
+        return lineMs >= fromMs && lineMs <= toMs
+    }
+    const prevToMs = toTimestampMs(subShiftList[idx - 1]?.to_time)
+    return lineMs > prevToMs && lineMs <= toMs
+}
+
 // Ghép danh sách các lần chốt ca tạm (tự động gom thêm đợt cuối nếu sau lần chốt tạm cuối cùng vẫn còn nhập liệu rồi bấm Hoàn thành CV luôn)
 export const buildEffectiveSubShifts = (subShiftList: any[], lines: any[], shift: any) => {
     if (!subShiftList || subShiftList.length === 0) return []
     const result = subShiftList.map((ss, idx) => {
-        const prevToTime = idx > 0 ? subShiftList[idx - 1].to_time : ss.from_time
-        const subLines = lines.filter(l =>
-            idx === 0
-                ? (l.sent_at >= ss.from_time && l.sent_at <= ss.to_time)
-                : (l.sent_at > prevToTime && l.sent_at <= ss.to_time)
-        )
+        const subLines = lines.filter(l => isLineInSubShift(l.sent_at, subShiftList, idx))
         return {
             ...ss,
             _subLines: subLines,
@@ -112,17 +139,19 @@ export const buildEffectiveSubShifts = (subShiftList: any[], lines: any[], shift
     })
 
     const lastSS = subShiftList[subShiftList.length - 1]
-    const remainingLines = lines.filter(l => l.sent_at > lastSS.to_time)
+    const lastToMs = toTimestampMs(lastSS.to_time)
+    const remainingLines = lines.filter(l => toTimestampMs(l.sent_at) > lastToMs)
     if (remainingLines.length > 0) {
         const lastLine = remainingLines[remainingLines.length - 1]
-        const prodsMap: Record<string, { product_name: string; unit: string; in_qty: number; out_qty: number }> = {}
+        const prodsMap: Record<string, { product_name: string; unit: string; lot_code?: string; in_qty: number; out_qty: number }> = {}
         remainingLines.forEach(l => {
             const u = l.unit || 'Thùng'
             const pName = l.item_name || 'Hàng hóa'
+            const lotCode = extractLotCodeFromNotes(l.notes)
             const isImp = l.to_department === 'Kho'
             const q = Number(l.quantity_sent) || 0
-            const key = `${pName}_${u}`
-            if (!prodsMap[key]) prodsMap[key] = { product_name: pName, unit: u, in_qty: 0, out_qty: 0 }
+            const key = lotCode ? `${pName}_${u}_LOT_${lotCode}` : `${pName}_${u}`
+            if (!prodsMap[key]) prodsMap[key] = { product_name: pName, unit: u, lot_code: lotCode || undefined, in_qty: 0, out_qty: 0 }
             if (isImp) prodsMap[key].in_qty += q
             else prodsMap[key].out_qty += q
         })
@@ -197,6 +226,7 @@ export const buildSettlementDataForShift = (shift: any, rows: any[], type: 'in' 
             document_quantity: qty,
             price: 0,
             note: '',
+            batch_code: r.lot_code || undefined,
             categoryId: (foundProd as any)?.category_id || undefined,
         }
     })

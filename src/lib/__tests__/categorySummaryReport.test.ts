@@ -157,5 +157,6 @@ describe('buildCategorySummaryReport', () => {
         expect(result.totals.consignmentKg).toBe(13500)
         expect(result.totals.grandTotalKg).toBe(15800)
         expect(result.overviewRows).toHaveLength(3)
+        expect(result.overviewRows[2].label).toBe('HÀNG HÓA KÝ GỬI KHO LOTTE')
     })
 })

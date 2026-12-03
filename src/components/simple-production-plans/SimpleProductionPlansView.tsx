@@ -18,6 +18,10 @@ import {
     ExternalLink,
     X,
     FileText,
+    Tag,
+    Image as ImageIcon,
+    ChevronLeft,
+    ChevronRight,
 } from 'lucide-react'
 import { useSystem } from '@/contexts/SystemContext'
 import { useUser } from '@/contexts/UserContext'
@@ -88,6 +92,7 @@ export function SimpleProductionPlansView() {
     const [linkingExportPlan, setLinkingExportPlan] = useState<SimpleProductionPlan | null>(null)
     const [savingExportLinks, setSavingExportLinks] = useState(false)
     const [highlightPlanId, setHighlightPlanId] = useState<string | null>(null)
+    const [lightboxState, setLightboxState] = useState<{ images: string[]; index: number } | null>(null)
 
     const selectedDetailPlan = useMemo(
         () => (selectedDetailPlanId ? plans.find(p => p.id === selectedDetailPlanId) || null : null),
@@ -146,6 +151,7 @@ export function SimpleProductionPlansView() {
                 [
                     plan.code,
                     plan.name,
+                    plan.production_lot_code || '',
                     plan.notes || '',
                     ...plan.items.flatMap(it => [
                         it.product_name,
@@ -161,6 +167,8 @@ export function SimpleProductionPlansView() {
     const handleSubmitPlan = async (payload: {
         code: string
         name: string
+        productionLotCode: string
+        planImages: string[]
         mode: SimplePlanMode
         notes: string
         items: SimplePlanItemDraft[]
@@ -346,7 +354,7 @@ export function SimpleProductionPlansView() {
                         type="text"
                         value={searchQuery}
                         onChange={e => setSearchQuery(e.target.value)}
-                        placeholder="Tìm theo mã, tên kế hoạch, tên sản phẩm hoặc tên viết tắt..."
+                        placeholder="Tìm theo mã, lô sản xuất, tên kế hoạch, sản phẩm hoặc tên viết tắt..."
                         className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-stone-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-orange-500/30 focus:border-orange-500"
                     />
                 </div>
@@ -456,6 +464,12 @@ export function SimpleProductionPlansView() {
                                                 <BadgeIcon className="w-2.5 h-2.5" />
                                                 {badge.label}
                                             </span>
+                                            {plan.production_lot_code && (
+                                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 font-mono text-[10px] font-semibold">
+                                                    <Tag className="w-2.5 h-2.5" />
+                                                    {plan.production_lot_code}
+                                                </span>
+                                            )}
                                             {plan.status === 'COMPLETED' && (
                                                 <span className="px-1.5 py-0.5 rounded-md bg-stone-100 dark:bg-zinc-800 text-stone-500 text-[10px] font-semibold">
                                                     Hoàn thành
@@ -705,6 +719,40 @@ export function SimpleProductionPlansView() {
                                     )}
                                 </div>
 
+                                {plan.plan_images && plan.plan_images.length > 0 && (
+                                    <div
+                                        className="pt-2 border-t border-stone-100 dark:border-zinc-800 space-y-1.5"
+                                        onClick={e => e.stopPropagation()}
+                                    >
+                                        <span className="text-[10px] font-semibold uppercase tracking-wide text-sky-600 dark:text-sky-400 inline-flex items-center gap-1">
+                                            <ImageIcon className="w-3 h-3" />
+                                            Ảnh phiếu kế hoạch ({plan.plan_images.length})
+                                        </span>
+                                        <div className="flex flex-wrap gap-1.5">
+                                            {plan.plan_images.map((imgUrl, idx) => (
+                                                <button
+                                                    key={`${imgUrl}_${idx}`}
+                                                    type="button"
+                                                    onClick={() =>
+                                                        setLightboxState({
+                                                            images: plan.plan_images,
+                                                            index: idx,
+                                                        })
+                                                    }
+                                                    className="relative w-12 h-12 rounded-lg overflow-hidden border border-stone-200 dark:border-zinc-700 bg-stone-100 dark:bg-zinc-800 hover:border-sky-400 transition-colors"
+                                                    title={`Xem ảnh phiếu ${idx + 1}`}
+                                                >
+                                                    <img
+                                                        src={imgUrl}
+                                                        alt={`Phiếu KHSX ${idx + 1}`}
+                                                        className="w-full h-full object-cover"
+                                                    />
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
+
                                 {plan.notes && (
                                     <p className="text-[11px] text-stone-500 border-t border-stone-100 dark:border-zinc-800 pt-2">
                                         {plan.notes}
@@ -763,6 +811,87 @@ export function SimpleProductionPlansView() {
                 onOpenLinkExportTasks={(p) => setLinkingExportPlan(p)}
                 onToggleStatus={handleTogglePlanStatus}
             />
+
+            {lightboxState && (
+                <div
+                    className="fixed inset-0 z-[70] bg-black/85 flex items-center justify-center p-4"
+                    onClick={() => setLightboxState(null)}
+                >
+                    <button
+                        type="button"
+                        onClick={() => setLightboxState(null)}
+                        className="absolute top-4 right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white transition"
+                        title="Đóng"
+                    >
+                        <X className="w-5 h-5" />
+                    </button>
+                    {lightboxState.images.length > 1 && (
+                        <>
+                            <button
+                                type="button"
+                                onClick={e => {
+                                    e.stopPropagation()
+                                    setLightboxState(prev =>
+                                        prev
+                                            ? {
+                                                  ...prev,
+                                                  index:
+                                                      (prev.index - 1 + prev.images.length) %
+                                                      prev.images.length,
+                                              }
+                                            : null
+                                    )
+                                }}
+                                className="absolute left-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white transition"
+                                title="Ảnh trước"
+                            >
+                                <ChevronLeft className="w-6 h-6" />
+                            </button>
+                            <button
+                                type="button"
+                                onClick={e => {
+                                    e.stopPropagation()
+                                    setLightboxState(prev =>
+                                        prev
+                                            ? {
+                                                  ...prev,
+                                                  index: (prev.index + 1) % prev.images.length,
+                                              }
+                                            : null
+                                    )
+                                }}
+                                className="absolute right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white transition"
+                                title="Ảnh tiếp"
+                            >
+                                <ChevronRight className="w-6 h-6" />
+                            </button>
+                        </>
+                    )}
+                    <div
+                        className="flex flex-col items-center gap-2 max-w-full"
+                        onClick={e => e.stopPropagation()}
+                    >
+                        <img
+                            src={lightboxState.images[lightboxState.index]}
+                            alt={`Phiếu kế hoạch ${lightboxState.index + 1}`}
+                            className="max-w-full max-h-[85vh] object-contain rounded-lg shadow-2xl"
+                        />
+                        <div className="flex items-center gap-3 text-xs text-white/80">
+                            <span>
+                                Ảnh {lightboxState.index + 1} / {lightboxState.images.length}
+                            </span>
+                            <a
+                                href={lightboxState.images[lightboxState.index]}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 underline hover:text-white"
+                            >
+                                Mở tab mới <ExternalLink className="w-3 h-3" />
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     )
 }

@@ -1,5 +1,13 @@
 import { formatQuantityFull } from '@/lib/numberUtils'
 
+interface LotBreakdownItem {
+    lotCode: string
+    opening: number
+    qtyIn: number
+    qtyOut: number
+    balance: number
+}
+
 interface InventoryItem {
     productCode: string
     productName: string
@@ -12,14 +20,20 @@ interface InventoryItem {
     isUnconvertible?: boolean
     lotBalance?: number
     lotDiff?: number
+    lotBreakdown?: LotBreakdownItem[]
 }
 
 interface MobileInventoryListProps {
     items: InventoryItem[]
     showLotBalance?: boolean
+    showBatchLots?: boolean
 }
 
-export default function MobileInventoryList({ items, showLotBalance = false }: MobileInventoryListProps) {
+export default function MobileInventoryList({
+    items,
+    showLotBalance = false,
+    showBatchLots = false,
+}: MobileInventoryListProps) {
     if (items.length === 0) {
         return (
             <div className="p-8 text-center text-stone-500 bg-white rounded-xl border border-stone-200">
@@ -85,6 +99,33 @@ export default function MobileInventoryList({ items, showLotBalance = false }: M
                             <div className="font-medium text-rose-600">-{formatQuantityFull(item.qtyOut)}</div>
                         </div>
                     </div>
+
+                    {showBatchLots && item.lotBreakdown && item.lotBreakdown.length > 0 && (
+                        <div className="pt-2 border-t border-violet-100 space-y-1.5">
+                            <div className="text-[11px] font-bold text-violet-700">
+                                Chi tiết theo Số Lô ({item.lotBreakdown.length})
+                            </div>
+                            <div className="space-y-1">
+                                {item.lotBreakdown.map((lb, lbIdx) => (
+                                    <div
+                                        key={lbIdx}
+                                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-violet-50/70 border border-violet-100 text-xs"
+                                    >
+                                        <span className="font-mono font-bold text-violet-800 truncate">
+                                            {lb.lotCode ? `Lô: ${lb.lotCode}` : 'Chưa gắn số lô'}
+                                        </span>
+                                        <div className="flex items-center gap-2 shrink-0 text-[11px]">
+                                            <span className="text-emerald-600 font-semibold">+{formatQuantityFull(lb.qtyIn)}</span>
+                                            <span className="text-rose-600 font-semibold">-{formatQuantityFull(lb.qtyOut)}</span>
+                                            <span className="font-extrabold text-stone-900">
+                                                Tồn: {formatQuantityFull(lb.balance)}
+                                            </span>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
                 </div>
             ))}
         </div>

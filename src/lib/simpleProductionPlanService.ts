@@ -82,6 +82,8 @@ export interface SimpleProductionPlan {
     system_code: string
     code: string
     name: string
+    production_lot_code: string | null
+    plan_images: string[]
     mode: SimplePlanMode
     status: SimplePlanStatus
     notes: string | null
@@ -315,6 +317,8 @@ export async function fetchSimplePlans(systemCode: string): Promise<SimpleProduc
 
     return plansData.map((p: any) => ({
         ...p,
+        production_lot_code: p.production_lot_code || null,
+        plan_images: Array.isArray(p.plan_images) ? p.plan_images.filter(Boolean) : [],
         items: itemsByPlan[p.id] || [],
         linked_shifts: shiftsByPlan[p.id] || [],
         linked_export_tasks: exportTasksByPlan[p.id] || [],
@@ -453,18 +457,26 @@ export async function createSimplePlan(params: {
     systemCode: string
     code: string
     name: string
+    productionLotCode?: string | null
+    planImages?: string[]
     mode: SimplePlanMode
     notes?: string | null
     createdBy?: string | null
     createdByName?: string | null
     items: SimplePlanItemDraft[]
 }): Promise<SimpleProductionPlan> {
+    const cleanImages = Array.isArray(params.planImages)
+        ? params.planImages.map(u => String(u || '').trim()).filter(Boolean)
+        : []
+
     const { data: plan, error: planErr } = await (supabase as any)
         .from('simple_production_plans')
         .insert({
             system_code: params.systemCode,
             code: params.code.trim(),
             name: params.name.trim(),
+            production_lot_code: params.productionLotCode?.trim() || null,
+            plan_images: cleanImages,
             mode: params.mode,
             status: 'ACTIVE',
             notes: params.notes?.trim() || null,
@@ -515,6 +527,8 @@ export async function createSimplePlan(params: {
 
     return {
         ...plan,
+        production_lot_code: plan.production_lot_code || null,
+        plan_images: Array.isArray(plan.plan_images) ? plan.plan_images.filter(Boolean) : [],
         items: insertedItems,
     }
 }
@@ -524,15 +538,23 @@ export async function updateSimplePlan(params: {
     systemCode: string
     code: string
     name: string
+    productionLotCode?: string | null
+    planImages?: string[]
     mode: SimplePlanMode
     notes?: string | null
     items: SimplePlanItemDraft[]
 }): Promise<void> {
+    const cleanImages = Array.isArray(params.planImages)
+        ? params.planImages.map(u => String(u || '').trim()).filter(Boolean)
+        : []
+
     const { error: planErr } = await (supabase as any)
         .from('simple_production_plans')
         .update({
             code: params.code.trim(),
             name: params.name.trim(),
+            production_lot_code: params.productionLotCode?.trim() || null,
+            plan_images: cleanImages,
             mode: params.mode,
             notes: params.notes?.trim() || null,
         })

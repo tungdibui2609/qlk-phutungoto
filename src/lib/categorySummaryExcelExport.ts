@@ -5,6 +5,7 @@ import { saveAs } from 'file-saver'
 import { format } from 'date-fns'
 import type { CompanyInfo } from '@/hooks/usePrintCompanyInfo'
 import type { CategorySummaryReportResult } from '@/lib/categorySummaryReport'
+import type { DistributionChartImages } from '@/lib/inventoryDistributionCharts'
 import { renderChartPng, CHART_PALETTE } from '@/lib/chartImage'
 
 export interface CategorySummaryExcelOptions {
@@ -14,6 +15,8 @@ export interface CategorySummaryExcelOptions {
     branchLabel: string
     filterSummary: string
     reportTitle?: string
+    /** Hai biểu đồ phân bổ tại kho (không tính kho ký gửi ngoài) giống báo cáo Tồn kho theo LOT. */
+    distributionImages?: DistributionChartImages | null
 }
 
 const THIN_BORDER: Partial<ExcelJS.Borders> = {
@@ -54,6 +57,12 @@ const ZEBRA_FILL: ExcelJS.Fill = {
     fgColor: { argb: 'FFF8FAFC' }
 }
 
+function calcWrappedRowHeight(text: string, charsPerLine = 46, minHeight = 23): number {
+    if (!text) return minHeight
+    const lines = Math.max(1, Math.ceil(text.length / charsPerLine))
+    return Math.max(minHeight, lines * 18 + 8)
+}
+
 function setNumFormat(cell: ExcelJS.Cell, val: number) {
     cell.value = val
     cell.alignment = { horizontal: 'right', vertical: 'middle' }
@@ -87,7 +96,8 @@ export async function exportCategorySummaryToExcel(options: CategorySummaryExcel
         systemName,
         branchLabel,
         filterSummary,
-        reportTitle = 'TỔNG TỒN KHO HÀNG HÓA THEO DANH MỤC'
+        reportTitle = 'TỔNG TỒN KHO HÀNG HÓA THEO DANH MỤC',
+        distributionImages = null
     } = options
 
     const workbook = new ExcelJS.Workbook()
@@ -103,13 +113,13 @@ export async function exportCategorySummaryToExcel(options: CategorySummaryExcel
 
     ws.columns = [
         { key: 'l_stt', width: 7 },      // A
-        { key: 'l_name', width: 38 },    // B
+        { key: 'l_name', width: 54 },    // B - rộng để thấy rõ toàn bộ tên sản phẩm
         { key: 'l_kg', width: 18 },      // C
         { key: 'spacer', width: 3 },     // D
         { key: 'r_c1', width: 8 },       // E
-        { key: 'r_c2', width: 36 },      // F
+        { key: 'r_c2', width: 42 },      // F
         { key: 'r_c3', width: 16 },      // G
-        { key: 'r_c4', width: 15 },      // H
+        { key: 'r_c4', width: 16 },      // H
         { key: 'r_c5', width: 15 },      // I
         { key: 'r_c6', width: 13 }       // J
     ]
@@ -168,12 +178,18 @@ export async function exportCategorySummaryToExcel(options: CategorySummaryExcel
 
     const startTableRow = headerEndRow + 1
 
+    // Chia danh mục LOT cân đối 2 bên giống mẫu:
+    // - Cột trái: danh mục lớn nhất đầu tiên (vd: HÀNG HÓA - CTG)
+    // - Cột phải: Bảng tổng hợp -> các danh mục LOT còn lại (vd: HÀNG HÓA KÝ GỬI tại kho) -> từng Kho ký gửi ngoài (vd: KHO LOTTE)
+    const leftLotSections = report.lotSections.length > 0 ? [report.lotSections[0]] : []
+    const rightLotSections = report.lotSections.length > 1 ? report.lotSections.slice(1) : []
+
     // -------------------------------------------------------------------------
-    // CỤM TRÁI (Cột A-C): TỒN KHO THEO DANH MỤC (TỪ TỒN KHO THEO LOT)
+    // CỤM TRÁI (Cột A-C): DANH MỤC CHÍNH LỚN NHẤT (TỒN KHO THEO LOT)
     // -------------------------------------------------------------------------
     let leftRow = startTableRow
 
-    if (report.lotSections.length === 0) {
+    if (leftLotSections.length === 0) {
         ws.mergeCells(`A${leftRow}:C${leftRow}`)
         ws.getCell(`A${leftRow}`).value = 'Không có dữ liệu tồn kho theo LOT'
         ws.getCell(`A${leftRow}`).font = { name: 'Arial', italic: true, size: 10, color: { argb: 'FF64748B' } }
@@ -195,7 +211,7 @@ export async function exportCategorySummaryToExcel(options: CategorySummaryExcel
         lh.getCell(3).alignment = { horizontal: 'center', vertical: 'middle' }
         leftRow++
 
-        for (const section of report.lotSections) {
+        for (const section of leftLotSections) {
             // Dòng tiêu đề danh mục (vàng kem)
             ws.mergeCells(`A${leftRow}:B${leftRow}`)
             const gr = ws.getRow(leftRow)
@@ -212,7 +228,7 @@ export async function exportCategorySummaryToExcel(options: CategorySummaryExcel
 
             section.items.forEach((item, idx) => {
                 const r = ws.getRow(leftRow)
-                r.height = 20
+                r.height = calcWrappedRowHeight(item.productName, 48, 23)
                 r.getCell(1).value = idx + 1
                 r.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' }
                 r.getCell(2).value = item.productName
@@ -232,9 +248,13 @@ export async function exportCategorySummaryToExcel(options: CategorySummaryExcel
         ws.mergeCells(`A${leftRow}:B${leftRow}`)
         const lt = ws.getRow(leftRow)
         lt.height = 24
-        lt.getCell(1).value = 'TỔNG TỒN KHO TẠI KHO (LOT)'
+        const leftTotalKg = leftLotSections.reduce((s, sec) => s + sec.totalKg, 0)
+        lt.getCell(1).value =
+            leftLotSections.length === 1
+                ? `TỔNG ${leftLotSections[0].categoryName.toUpperCase()}`
+                : 'TỔNG TỒN KHO TẠI KHO (LOT)'
         lt.getCell(1).alignment = { horizontal: 'left', vertical: 'middle' }
-        setNumFormat(lt.getCell(3), report.totals.lotKg)
+        setNumFormat(lt.getCell(3), leftTotalKg)
         styleRange(ws, leftRow, 1, 3, {
             fill: TOTAL_YELLOW_FILL,
             font: { name: 'Arial', bold: true, size: 10, color: { argb: 'FF0F172A' } },
@@ -245,9 +265,9 @@ export async function exportCategorySummaryToExcel(options: CategorySummaryExcel
 
     // -------------------------------------------------------------------------
     // CỤM PHẢI (Cột E-J):
-    //   1. BẢNG TỔNG HỢP CÁC DANH MỤC & KÝ GỬI
-    //   2. DANH MỤC: HÀNG HÓA KÝ GỬI (Quy đổi Kg)
-    //   3. CHI TIẾT TỪNG KHO KÝ GỬI (Tổng nhập, Tổng xuất, Tồn kho, Số cont)
+    //   1. BẢNG TỔNG HỢP CÁC DANH MỤC & KHO KÝ GỬI NGOÀI
+    //   2. CÁC DANH MỤC LOT CÒN LẠI (vd: DANH MỤC HÀNG HÓA KÝ GỬI TẠI KHO)
+    //   3. CHI TIẾT TỪNG KHO KÝ GỬI NGOÀI (chỉ hiện 1 lần, đầy đủ Nhập/Xuất/Tồn/Kg/Cont)
     // -------------------------------------------------------------------------
     let rightRow = startTableRow
 
@@ -255,31 +275,35 @@ export async function exportCategorySummaryToExcel(options: CategorySummaryExcel
     const ovHeader = ws.getRow(rightRow)
     ovHeader.height = 24
     ovHeader.getCell(5).value = 'STT'
+    ws.mergeCells(`F${rightRow}:G${rightRow}`)
     ovHeader.getCell(6).value = 'Danh mục hàng hóa'
-    ovHeader.getCell(7).value = 'Quy đổi (Kg)'
-    ovHeader.getCell(8).value = 'Tỷ trọng (%)'
-    styleRange(ws, rightRow, 5, 8, {
+    ovHeader.getCell(8).value = 'Quy đổi (Kg)'
+    ws.mergeCells(`I${rightRow}:J${rightRow}`)
+    ovHeader.getCell(9).value = 'Tỷ trọng (%)'
+    styleRange(ws, rightRow, 5, 10, {
         fill: HEADER_BLUE_FILL,
         font: { name: 'Arial', bold: true, size: 10, color: { argb: 'FFFFFFFF' } },
         border: DARK_BORDER
     })
-    for (let c = 5; c <= 8; c++) {
+    for (let c = 5; c <= 10; c++) {
         ovHeader.getCell(c).alignment = { horizontal: 'center', vertical: 'middle' }
     }
     rightRow++
 
     report.overviewRows.forEach((ov, idx) => {
         const r = ws.getRow(rightRow)
-        r.height = 21
+        r.height = 22
         r.getCell(5).value = idx + 1
         r.getCell(5).alignment = { horizontal: 'center', vertical: 'middle' }
+        ws.mergeCells(`F${rightRow}:G${rightRow}`)
         r.getCell(6).value = ov.label.toUpperCase()
-        r.getCell(6).alignment = { horizontal: 'left', vertical: 'middle' }
-        setNumFormat(r.getCell(7), ov.totalKg)
-        r.getCell(8).value = ov.percent / 100
-        r.getCell(8).numFmt = '0.0%'
-        r.getCell(8).alignment = { horizontal: 'right', vertical: 'middle' }
-        styleRange(ws, rightRow, 5, 8, {
+        r.getCell(6).alignment = { horizontal: 'left', vertical: 'middle', wrapText: true }
+        setNumFormat(r.getCell(8), ov.totalKg)
+        ws.mergeCells(`I${rightRow}:J${rightRow}`)
+        r.getCell(9).value = ov.percent / 100
+        r.getCell(9).numFmt = '0.0%'
+        r.getCell(9).alignment = { horizontal: 'right', vertical: 'middle' }
+        styleRange(ws, rightRow, 5, 10, {
             fill: GROUP_YELLOW_FILL,
             font: { name: 'Arial', bold: true, size: 10, color: { argb: 'FF0F172A' } },
             border: DARK_BORDER
@@ -288,87 +312,91 @@ export async function exportCategorySummaryToExcel(options: CategorySummaryExcel
     })
 
     // Tổng cộng toàn hệ thống
-    ws.mergeCells(`E${rightRow}:F${rightRow}`)
+    ws.mergeCells(`E${rightRow}:G${rightRow}`)
     const ovTotal = ws.getRow(rightRow)
     ovTotal.height = 24
     ovTotal.getCell(5).value = 'TỔNG CỘNG TOÀN BỘ'
     ovTotal.getCell(5).alignment = { horizontal: 'left', vertical: 'middle' }
-    setNumFormat(ovTotal.getCell(7), report.totals.grandTotalKg)
-    ovTotal.getCell(8).value = 1
-    ovTotal.getCell(8).numFmt = '0.0%'
-    ovTotal.getCell(8).alignment = { horizontal: 'right', vertical: 'middle' }
-    styleRange(ws, rightRow, 5, 8, {
+    setNumFormat(ovTotal.getCell(8), report.totals.grandTotalKg)
+    ws.mergeCells(`I${rightRow}:J${rightRow}`)
+    ovTotal.getCell(9).value = 1
+    ovTotal.getCell(9).numFmt = '0.0%'
+    ovTotal.getCell(9).alignment = { horizontal: 'right', vertical: 'middle' }
+    styleRange(ws, rightRow, 5, 10, {
         fill: TOTAL_YELLOW_FILL,
         font: { name: 'Arial', bold: true, size: 11, color: { argb: 'FF0F172A' } },
         border: DARK_BORDER
     })
     rightRow += 2
 
-    // --- 2. Bảng DANH MỤC: HÀNG HÓA KÝ GỬI ---
-    if (report.consignmentSummaryRows.length > 0) {
-        const ch = ws.getRow(rightRow)
-        ch.height = 24
-        ch.getCell(5).value = 'STT'
-        ws.mergeCells(`F${rightRow}:G${rightRow}`)
-        ch.getCell(6).value = 'Tên sản phẩm'
-        ch.getCell(8).value = 'Quy đổi (Kg)'
-        styleRange(ws, rightRow, 5, 8, {
+    // --- 2. Các danh mục LOT còn lại (vd: DANH MỤC: HÀNG HÓA KÝ GỬI tại kho mình) ---
+    for (const section of rightLotSections) {
+        const sh = ws.getRow(rightRow)
+        sh.height = 24
+        sh.getCell(5).value = 'STT'
+        ws.mergeCells(`F${rightRow}:H${rightRow}`)
+        sh.getCell(6).value = 'Tên sản phẩm'
+        ws.mergeCells(`I${rightRow}:J${rightRow}`)
+        sh.getCell(9).value = 'Quy đổi (Kg)'
+        styleRange(ws, rightRow, 5, 10, {
             fill: HEADER_BLUE_FILL,
             font: { name: 'Arial', bold: true, size: 10, color: { argb: 'FFFFFFFF' } },
             border: DARK_BORDER
         })
-        ch.getCell(5).alignment = { horizontal: 'center', vertical: 'middle' }
-        ch.getCell(6).alignment = { horizontal: 'center', vertical: 'middle' }
-        ch.getCell(8).alignment = { horizontal: 'center', vertical: 'middle' }
+        sh.getCell(5).alignment = { horizontal: 'center', vertical: 'middle' }
+        sh.getCell(6).alignment = { horizontal: 'center', vertical: 'middle' }
+        sh.getCell(9).alignment = { horizontal: 'center', vertical: 'middle' }
         rightRow++
 
-        ws.mergeCells(`E${rightRow}:G${rightRow}`)
-        const cg = ws.getRow(rightRow)
-        cg.height = 22
-        cg.getCell(5).value = 'DANH MỤC: HÀNG HÓA KÝ GỬI'
-        cg.getCell(5).alignment = { horizontal: 'left', vertical: 'middle' }
-        setNumFormat(cg.getCell(8), report.totals.consignmentKg)
-        styleRange(ws, rightRow, 5, 8, {
+        ws.mergeCells(`E${rightRow}:H${rightRow}`)
+        const sg = ws.getRow(rightRow)
+        sg.height = 22
+        sg.getCell(5).value = `DANH MỤC: ${section.categoryName.toUpperCase()}`
+        sg.getCell(5).alignment = { horizontal: 'left', vertical: 'middle' }
+        ws.mergeCells(`I${rightRow}:J${rightRow}`)
+        setNumFormat(sg.getCell(9), section.totalKg)
+        styleRange(ws, rightRow, 5, 10, {
             fill: GROUP_YELLOW_FILL,
             font: { name: 'Arial', bold: true, italic: true, size: 10, color: { argb: 'FF7C2D12' } },
             border: DARK_BORDER
         })
         rightRow++
 
-        report.consignmentSummaryRows.forEach((item, idx) => {
+        section.items.forEach((item, idx) => {
             const r = ws.getRow(rightRow)
-            r.height = 20
+            r.height = calcWrappedRowHeight(item.productName, 54, 23)
             r.getCell(5).value = idx + 1
             r.getCell(5).alignment = { horizontal: 'center', vertical: 'middle' }
-            ws.mergeCells(`F${rightRow}:G${rightRow}`)
-            r.getCell(6).value = item.displayName
+            ws.mergeCells(`F${rightRow}:H${rightRow}`)
+            r.getCell(6).value = item.productName
             r.getCell(6).alignment = { horizontal: 'left', vertical: 'middle', wrapText: true }
-            setNumFormat(r.getCell(8), item.balanceKg)
-            styleRange(ws, rightRow, 5, 8, {
+            ws.mergeCells(`I${rightRow}:J${rightRow}`)
+            setNumFormat(r.getCell(9), item.qtyKg)
+            styleRange(ws, rightRow, 5, 10, {
                 fill: idx % 2 === 1 ? ZEBRA_FILL : undefined,
                 font: { name: 'Arial', size: 10, color: { argb: 'FF0F172A' } },
                 border: THIN_BORDER
             })
-            r.getCell(8).font = { name: 'Arial', bold: true, size: 10, color: { argb: 'FF0F172A' } }
+            r.getCell(9).font = { name: 'Arial', bold: true, size: 10, color: { argb: 'FF0F172A' } }
             rightRow++
         })
 
         rightRow++
     }
 
-    // --- 3. Chi tiết từng Kho ký gửi (giống bảng HÀNG HÓA TẠI KHO LOTTE) ---
+    // --- 3. Chi tiết từng Kho ký gửi ngoài (STT | Tên sản phẩm | ĐVT | Quy đổi (Kg)) ---
     for (const wh of report.consignmentWarehouseSections) {
         const whHeader = ws.getRow(rightRow)
-        whHeader.height = 26
-        ws.mergeCells(`E${rightRow}:F${rightRow}`)
-        whHeader.getCell(5).value = 'Tên SP'
-        whHeader.getCell(7).value = `Tổng nhập\n(${wh.primaryUnit || 'ĐVT'})`
-        whHeader.getCell(8).value = `Tổng xuất\n(${wh.primaryUnit || 'ĐVT'})`
-        whHeader.getCell(9).value = `Tồn kho\n(${wh.primaryUnit || 'ĐVT'})`
-        whHeader.getCell(10).value = 'Số cont'
+        whHeader.height = 24
+        whHeader.getCell(5).value = 'STT'
+        ws.mergeCells(`F${rightRow}:G${rightRow}`)
+        whHeader.getCell(6).value = 'Tên sản phẩm'
+        whHeader.getCell(8).value = 'ĐVT'
+        ws.mergeCells(`I${rightRow}:J${rightRow}`)
+        whHeader.getCell(9).value = 'Quy đổi (Kg)'
         styleRange(ws, rightRow, 5, 10, {
             fill: HEADER_BLUE_FILL,
-            font: { name: 'Arial', bold: true, size: 9, color: { argb: 'FFFFFFFF' } },
+            font: { name: 'Arial', bold: true, size: 10, color: { argb: 'FFFFFFFF' } },
             border: DARK_BORDER
         })
         for (let c = 5; c <= 10; c++) {
@@ -376,56 +404,49 @@ export async function exportCategorySummaryToExcel(options: CategorySummaryExcel
         }
         rightRow++
 
-        ws.mergeCells(`E${rightRow}:J${rightRow}`)
+        ws.mergeCells(`E${rightRow}:H${rightRow}`)
         const whGroup = ws.getRow(rightRow)
-        whGroup.height = 21
-        whGroup.getCell(5).value = `DANH MỤC: HÀNG HÓA TẠI ${wh.warehouseName.toUpperCase()}`
+        whGroup.height = 22
+        whGroup.getCell(5).value = `DANH MỤC: HÀNG HÓA KÝ GỬI TẠI ${wh.warehouseName.toUpperCase()}`
         whGroup.getCell(5).alignment = { horizontal: 'left', vertical: 'middle' }
+        ws.mergeCells(`I${rightRow}:J${rightRow}`)
+        setNumFormat(whGroup.getCell(9), wh.totalKg)
         styleRange(ws, rightRow, 5, 10, {
             fill: GROUP_YELLOW_FILL,
-            font: { name: 'Arial', bold: true, size: 10, color: { argb: 'FF7C2D12' } },
+            font: { name: 'Arial', bold: true, italic: true, size: 10, color: { argb: 'FF7C2D12' } },
             border: DARK_BORDER
         })
         rightRow++
 
         wh.items.forEach((item, idx) => {
             const r = ws.getRow(rightRow)
-            r.height = 20
-            ws.mergeCells(`E${rightRow}:F${rightRow}`)
-            r.getCell(5).value = item.productName
-            r.getCell(5).alignment = { horizontal: 'left', vertical: 'middle', wrapText: true }
-            setNumFormat(r.getCell(7), item.totalIn)
-            setNumFormat(r.getCell(8), item.totalOut)
-            setNumFormat(r.getCell(9), item.balance)
-            if (item.containers !== null) {
-                setNumFormat(r.getCell(10), item.containers)
-            } else {
-                r.getCell(10).value = '-'
-                r.getCell(10).alignment = { horizontal: 'center', vertical: 'middle' }
-            }
+            r.height = calcWrappedRowHeight(item.productName, 46, 23)
+            r.getCell(5).value = idx + 1
+            r.getCell(5).alignment = { horizontal: 'center', vertical: 'middle' }
+            ws.mergeCells(`F${rightRow}:G${rightRow}`)
+            r.getCell(6).value = item.productName
+            r.getCell(6).alignment = { horizontal: 'left', vertical: 'middle', wrapText: true }
+            r.getCell(8).value = item.unit || ''
+            r.getCell(8).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }
+            ws.mergeCells(`I${rightRow}:J${rightRow}`)
+            setNumFormat(r.getCell(9), item.balanceKg)
             styleRange(ws, rightRow, 5, 10, {
                 fill: idx % 2 === 1 ? ZEBRA_FILL : undefined,
-                font: { name: 'Arial', size: 9, color: { argb: 'FF0F172A' } },
+                font: { name: 'Arial', size: 10, color: { argb: 'FF0F172A' } },
                 border: THIN_BORDER
             })
+            r.getCell(9).font = { name: 'Arial', bold: true, size: 10, color: { argb: 'FF0F172A' } }
             rightRow++
         })
 
         // Tổng kho ký gửi
-        ws.mergeCells(`E${rightRow}:F${rightRow}`)
+        ws.mergeCells(`E${rightRow}:H${rightRow}`)
         const wt = ws.getRow(rightRow)
-        wt.height = 22
+        wt.height = 24
         wt.getCell(5).value = `TỔNG ${wh.warehouseName.toUpperCase()}`
         wt.getCell(5).alignment = { horizontal: 'left', vertical: 'middle' }
-        setNumFormat(wt.getCell(7), wh.totalIn)
-        setNumFormat(wt.getCell(8), wh.totalOut)
-        setNumFormat(wt.getCell(9), wh.totalBalance)
-        if (wh.hasAnyContainerConfig) {
-            setNumFormat(wt.getCell(10), wh.totalContainers)
-        } else {
-            wt.getCell(10).value = '-'
-            wt.getCell(10).alignment = { horizontal: 'center', vertical: 'middle' }
-        }
+        ws.mergeCells(`I${rightRow}:J${rightRow}`)
+        setNumFormat(wt.getCell(9), wh.totalKg)
         styleRange(ws, rightRow, 5, 10, {
             fill: TOTAL_YELLOW_FILL,
             font: { name: 'Arial', bold: true, size: 10, color: { argb: 'FF0F172A' } },
@@ -443,10 +464,20 @@ export async function exportCategorySummaryToExcel(options: CategorySummaryExcel
     wsChart.getRow(1).height = 26
 
     try {
+        let nextChartRow = 2
+        const placeImage = (img: { base64: string; width: number; height: number }) => {
+            const imgId = workbook.addImage({ base64: img.base64, extension: 'png' })
+            wsChart.addImage(imgId, {
+                tl: { col: 0, row: nextChartRow },
+                ext: { width: img.width, height: img.height }
+            })
+            nextChartRow += Math.ceil(img.height / 20) + 3
+        }
+
         if (report.overviewRows.length > 0) {
             const donutImg = renderChartPng({
                 kind: 'donut',
-                title: 'Cơ cấu tồn kho theo Danh mục & Hàng ký gửi (Kg)',
+                title: 'Cơ cấu tồn kho theo Danh mục & Kho ký gửi (Kg)',
                 labels: report.overviewRows.map(r => r.label),
                 series: [
                     {
@@ -457,13 +488,17 @@ export async function exportCategorySummaryToExcel(options: CategorySummaryExcel
                 ],
                 unit: 'Kg',
                 decimals: 1,
-                width: 760
+                width: 920
             })
-            const donutId = workbook.addImage({ base64: donutImg.base64, extension: 'png' })
-            wsChart.addImage(donutId, {
-                tl: { col: 0, row: 2 },
-                ext: { width: donutImg.width, height: donutImg.height }
-            })
+            placeImage(donutImg)
+        }
+
+        if (distributionImages?.position) {
+            placeImage(distributionImages.position)
+        }
+
+        if (distributionImages?.kg) {
+            placeImage(distributionImages.kg)
         }
 
         const top15 = report.topProducts.slice(0, 15)
@@ -482,13 +517,11 @@ export async function exportCategorySummaryToExcel(options: CategorySummaryExcel
                 barColors: top15.map(p => (p.source === 'consignment' ? '#f59e0b' : '#0284c7')),
                 unit: 'Kg',
                 decimals: 1,
-                width: 760
+                width: 1080,
+                maxLabelWidth: 520,
+                labelAlign: 'left'
             })
-            const barId = workbook.addImage({ base64: barImg.base64, extension: 'png' })
-            wsChart.addImage(barId, {
-                tl: { col: 0, row: 20 },
-                ext: { width: barImg.width, height: barImg.height }
-            })
+            placeImage(barImg)
         }
     } catch (e) {
         console.warn('Không thể vẽ biểu đồ PNG cho Excel:', e)
@@ -508,7 +541,7 @@ export async function exportCategorySummaryToExcel(options: CategorySummaryExcel
         { header: 'Tên sản phẩm', key: 'name', width: 42 },
         { header: 'Chi tiết ĐVT gốc', key: 'raw', width: 28 },
         { header: 'Quy đổi (Kg)', key: 'kg', width: 18 },
-        { header: 'Số LOT / Cont', key: 'extra', width: 16 }
+        { header: 'Ghi chú', key: 'extra', width: 16 }
     ]
 
     const dHeader = wsDetail.getRow(1)
@@ -555,7 +588,7 @@ export async function exportCategorySummaryToExcel(options: CategorySummaryExcel
             name: item.productName,
             raw: `${item.balance.toLocaleString('vi-VN')} ${item.unit}`,
             kg: item.balanceKg,
-            extra: item.containers !== null ? `${item.containers} cont` : '-'
+            extra: '-'
         })
         r.height = 20
         r.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' }

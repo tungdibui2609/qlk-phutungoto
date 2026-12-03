@@ -39,6 +39,10 @@ export interface ChartSpec {
     unit?: string
     decimals?: number
     width?: number
+    /** hbar: trần độ rộng cột nhãn bên trái (mặc định 280px). */
+    maxLabelWidth?: number
+    /** hbar: căn lề nhãn bên trái ('right' mặc định, hoặc 'left' để thẳng mép trái). */
+    labelAlign?: 'left' | 'right'
     /** donut: gộp phần đuôi của legend thành "Khác" khi quá nhiều mục */
     legendLimit?: number
 }
@@ -171,9 +175,10 @@ function drawHBar(ctx: CanvasRenderingContext2D, spec: ChartSpec, width: number,
     ctx.font = '11px Arial, sans-serif'
     // Trần 280px: tên mặt hàng dài (vd "TP cấp đông sầu riêng múi monthong C - Hàng có hạt")
     // cần cột nhãn rộng hơn 220px cũ mới không bị cắt cụt trong ảnh báo cáo.
+    const maxLabel = spec.maxLabelWidth ?? 280
     const labelWidth = Math.min(
-        280,
-        Math.max(70, ...labels.map(l => ctx.measureText(l).width)) + 8
+        maxLabel,
+        Math.max(70, ...labels.map(l => ctx.measureText(l).width)) + 10
     )
     const plotX = 16 + labelWidth + 10
     // Nhãn "42,7% · 329/770 ô" dài hơn con số % thường nên phải chừa lề phải rộng hơn.
@@ -202,13 +207,15 @@ function drawHBar(ctx: CanvasRenderingContext2D, spec: ChartSpec, width: number,
         ctx.fillText(axisLabel((safeMax * i) / 4, spec), x, height - bottomAxis + 6)
     }
 
+    const alignLeft = spec.labelAlign === 'left'
     labels.forEach((label, rowIdx) => {
         const groupY = top + rowIdx * (groupHeight + groupGap)
         ctx.fillStyle = '#44403c'
         ctx.font = '11px Arial, sans-serif'
-        ctx.textAlign = 'right'
+        ctx.textAlign = alignLeft ? 'left' : 'right'
         ctx.textBaseline = 'middle'
-        ctx.fillText(truncate(ctx, label, labelWidth), 16 + labelWidth, groupY + groupHeight / 2)
+        const labelX = alignLeft ? 16 : 16 + labelWidth
+        ctx.fillText(truncate(ctx, label, labelWidth), labelX, groupY + groupHeight / 2)
 
         series.forEach((s, si) => {
             const value = s.values[rowIdx] || 0

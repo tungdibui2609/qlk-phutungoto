@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState, useEffect, useMemo, useRef } from 'react'
+import { matchSearch, calculateSearchScore } from '@/lib/searchUtils'
 import { useScannerTheme } from '../ScannerThemeContext'
 import {
   X,
@@ -45,6 +46,7 @@ import {
   InterimCloseStatus,
   ConfirmInterimCloseResult,
   extractCleanUserNote,
+  extractLotCodeFromNotes,
   aggregateShiftsProducts,
   aggregateShiftsUnits,
   getShiftJournals,
@@ -1266,54 +1268,228 @@ export function InterimCloseModal({
   )
 }
 
-// ── 5. EDIT JOURNAL MODAL ─────────────────────────────────────
+function formatDateTimeLocalSec(iso?: string | Date | null): string {
+  const d = iso ? new Date(iso) : new Date()
+  if (isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+function toMsSafe(s?: string | null): number {
+  if (!s) return 0
+  const t = new Date(s).getTime()
+  return isNaN(t) ? 0 : t
+}
+
+export function computeScannerTargetTimeForSubShift(
+  subShifts: SubShiftRecord[],
+  targetId: string | 'current'
+): string {
+  if (!subShifts || subShifts.length === 0 || targetId === 'current') {
+    const latest = subShifts && subShifts.length > 0 ? subShifts[subShifts.length - 1] : null
+    const nowMs = Date.now()
+    if (latest?.to_time) {
+      const latestMs = toMsSafe(latest.to_time)
+      if (latestMs > 0 && nowMs <= latestMs) {
+        return formatDateTimeLocalSec(new Date(latestMs + 60_000))
+      }
+    }
+    return formatDateTimeLocalSec(new Date(nowMs))
+  }
+  const idx = subShifts.findIndex(s => s.id === targetId)
+  if (idx < 0) return formatDateTimeLocalSec(new Date())
+  const ss = subShifts[idx]
+  const lowerMs = toMsSafe(idx > 0 ? subShifts[idx - 1]?.to_time : ss.from_time)
+  const upperMs = toMsSafe(ss.to_time)
+  if (!upperMs) return formatDateTimeLocalSec(new Date())
+  if (!lowerMs || upperMs <= lowerMs) return formatDateTimeLocalSec(new Date(upperMs))
+  const chosen = upperMs - lowerMs >= 2000 ? upperMs - 1000 : upperMs
+  return formatDateTimeLocalSec(new Date(chosen))
+}
+
+function resolveScannerSubShiftForTime(
+  subShifts: SubShiftRecord[],
+  localStr: string
+): { kind: 'none' | 'current' | 'sub' | 'before_first'; subShift?: SubShiftRecord } {
+  if (!subShifts || subShifts.length === 0) return { kind: 'none' }
+  if (!localStr) return { kind: 'current' }
+  const ms = new Date(localStr).getTime()
+  if (isNaN(ms)) return { kind: 'current' }
+  for (let i = 0; i < subShifts.length; i++) {
+    const ss = subShifts[i]
+    const toMs = toMsSafe(ss.to_time)
+    const inRange =
+      i === 0
+        ? ms >= toMsSafe(ss.from_time) && ms <= toMs
+        : ms > toMsSafe(subShifts[i - 1]?.to_time) && ms <= toMs
+    if (inRange) return { kind: 'sub', subShift: ss }
+  }
+  const latest = subShifts[subShifts.length - 1]
+  if (ms > toMsSafe(latest.to_time)) return { kind: 'current' }
+  return { kind: 'before_first', subShift: subShifts[0] }
+}
+
+// ── 5. EDIT / ADD JOURNAL MODAL ───────────────────────────────
 export function EditJournalModal({
   visible,
+  mode = 'edit',
   journal,
+  initialSubShiftId,
+  initialLotCode,
+  enableLotTracking = false,
+  suggestedLotCodes = [],
+  subShifts = [],
+  pinnedProducts = [],
+  allProducts = [],
   availableUnits = [],
   onClose,
   onSave,
 }: {
   visible: boolean
+  mode?: 'edit' | 'add'
   journal: JournalRecord | null
+  initialSubShiftId?: string | 'current' | null
+  initialLotCode?: string
+  enableLotTracking?: boolean
+  suggestedLotCodes?: string[]
+  subShifts?: SubShiftRecord[]
+  pinnedProducts?: ShiftProductItem[]
+  allProducts?: ShiftProductItem[]
   availableUnits?: string[]
   onClose: () => void
   onSave: (data: {
-    journalId: string
+    mode: 'edit' | 'add'
+    journalId?: string
+    itemName: string
+    productId?: string
+    productSku?: string
+    lotCode?: string
+    sentAt: string
     quantity: number
     unit: string
     direction: 'in' | 'out'
     userNote: string
   }) => Promise<void>
 }) {
+  const [itemName, setItemName] = useState('')
+  const [selectedProd, setSelectedProd] = useState<ShiftProductItem | null>(null)
+  const [productSearch, setProductSearch] = useState('')
+  const [showPicker, setShowPicker] = useState(false)
+  const [sentAtLocal, setSentAtLocal] = useState('')
   const [direction, setDirection] = useState<'in' | 'out'>('in')
   const [qtyStr, setQtyStr] = useState('')
   const [unit, setUnit] = useState('Thùng (20kg)')
+  const [lotCode, setLotCode] = useState('')
   const [userNote, setUserNote] = useState('')
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    if (!visible || !journal) return
-    setDirection(journal.direction || 'in')
+    if (!visible) return
+    setSaving(false)
+    setProductSearch('')
+    if (mode === 'add') {
+      setItemName('')
+      setSelectedProd(null)
+      setShowPicker(true)
+      setDirection('in')
+      setQtyStr('1')
+      setUnit('Thùng (20kg)')
+      setLotCode(initialLotCode || '')
+      setUserNote('')
+      setSentAtLocal(computeScannerTargetTimeForSubShift(subShifts, initialSubShiftId || 'current'))
+      return
+    }
+    if (!journal) return
+    const matched =
+      pinnedProducts.find(p => p.name === journal.item_name) ||
+      allProducts.find(p => p.name === journal.item_name) ||
+      null
+    setItemName(journal.item_name || '')
+    setSelectedProd(matched)
+    setShowPicker(false)
+    setDirection(journal.direction || (journal.to_department === 'Kho' ? 'in' : 'out'))
     setQtyStr(String(journal.quantity_sent || ''))
     setUnit(journal.unit || 'Thùng (20kg)')
+    setLotCode(extractLotCodeFromNotes(journal.notes))
     setUserNote(extractCleanUserNote(journal.notes))
-    setSaving(false)
-  }, [visible, journal])
+    setSentAtLocal(formatDateTimeLocalSec(journal.sent_at))
+  }, [visible, mode, journal?.id, initialSubShiftId, initialLotCode])
 
-  if (!visible || !journal) return null
+  const searchSuggestions = useMemo(() => {
+    const q = productSearch.trim()
+    if (!q) {
+      const seen = new Set<string>()
+      const list: Array<ShiftProductItem & { _isPinned?: boolean }> = []
+      for (const p of pinnedProducts) {
+        if (!seen.has(p.name)) {
+          seen.add(p.name)
+          list.push({ ...p, _isPinned: true })
+        }
+      }
+      for (const p of allProducts) {
+        if (list.length >= 12) break
+        if (!seen.has(p.name)) {
+          seen.add(p.name)
+          list.push({ ...p, _isPinned: false })
+        }
+      }
+      return list
+    }
+    const poolMap = new Map<string, ShiftProductItem & { _isPinned?: boolean }>()
+    for (const p of allProducts) poolMap.set(p.id || p.name, { ...p, _isPinned: false })
+    for (const p of pinnedProducts) poolMap.set(p.id || p.name, { ...p, _isPinned: true })
+    return Array.from(poolMap.values())
+      .filter(p => matchSearch(p, q))
+      .sort((a, b) => {
+        const diff = calculateSearchScore(b, q) - calculateSearchScore(a, q)
+        if (diff !== 0) return diff
+        return (b._isPinned ? 1 : 0) - (a._isPinned ? 1 : 0)
+      })
+      .slice(0, 15)
+  }, [productSearch, pinnedProducts, allProducts])
 
+  if (!visible || (mode === 'edit' && !journal)) return null
+
+  const prodUnits = selectedProd?.units?.length ? selectedProd.units : (selectedProd?.unit ? [selectedProd.unit] : [])
   const unitsList = Array.from(
-    new Set([unit, ...(availableUnits || [])].filter(Boolean))
+    new Set([unit, ...prodUnits, ...(availableUnits || [])].filter(Boolean))
   )
 
+  const resolvedBatch = resolveScannerSubShiftForTime(subShifts, sentAtLocal)
+  const selectedBatchVal =
+    resolvedBatch.kind === 'sub' && resolvedBatch.subShift
+      ? resolvedBatch.subShift.id
+      : resolvedBatch.kind === 'current'
+        ? 'current'
+        : 'custom'
+
+  const handleSelectProduct = (p: ShiftProductItem) => {
+    setSelectedProd(p)
+    setItemName(p.name)
+    const pUnits = p.units || []
+    const thung = pUnits.find(u => u.toLowerCase().includes('thùng') || u.toLowerCase().startsWith('thung'))
+    const preferred = thung || p.defaultUnit || p.unit || pUnits[0]
+    if (preferred) setUnit(preferred)
+    setProductSearch('')
+    setShowPicker(false)
+  }
+
   const handleSubmit = async () => {
+    const cleanName = itemName.trim()
     const q = parseFloat(qtyStr)
-    if (!q || q <= 0 || saving) return
+    if (!cleanName || !q || q <= 0 || saving) return
+    const parsedDate = sentAtLocal ? new Date(sentAtLocal) : new Date()
+    if (isNaN(parsedDate.getTime())) return
     setSaving(true)
     try {
       await onSave({
-        journalId: journal.id,
+        mode,
+        journalId: journal?.id,
+        itemName: cleanName,
+        productId: selectedProd?.id,
+        productSku: selectedProd?.sku || undefined,
+        lotCode: lotCode.trim(),
+        sentAt: parsedDate.toISOString(),
         quantity: q,
         unit,
         direction,
@@ -1325,17 +1501,200 @@ export function EditJournalModal({
     }
   }
 
+  const isAdd = mode === 'add'
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="w-full max-w-md bg-[#0f172a] border border-slate-700 rounded-2xl overflow-hidden flex flex-col">
-        <div className="flex items-center justify-between px-4 py-3 bg-[#1e293b] border-b border-slate-700">
-          <div className="text-sm font-extrabold text-white truncate">{journal.item_name}</div>
-          <button onClick={onClose} className="p-1 text-slate-400 hover:text-white">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3">
+      <div className="w-full max-w-md max-h-[90vh] bg-[#0f172a] border border-slate-700 rounded-2xl overflow-hidden flex flex-col">
+        <div className="flex items-center justify-between px-4 py-3 bg-[#1e293b] border-b border-slate-700 shrink-0">
+          <div className="min-w-0 pr-2">
+            <div className="text-sm font-extrabold text-white truncate">
+              {isAdd ? 'Thêm Sản Phẩm Vào Đợt' : 'Chỉnh Sửa Dòng Số Liệu'}
+            </div>
+            {!isAdd && journal?.delivery_code && (
+              <div className="text-[10px] text-slate-400 truncate">{journal.delivery_code}</div>
+            )}
+          </div>
+          <button onClick={onClose} className="p-1 text-slate-400 hover:text-white shrink-0">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-4 space-y-3">
+        <div className="p-4 space-y-3 overflow-y-auto no-scrollbar flex-1">
+          {/* 1. Sản phẩm + Autocomplete theo tên viết tắt (aliases) */}
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-[11px] font-bold text-slate-400 uppercase">
+                Sản phẩm
+              </label>
+              {itemName && !showPicker && (
+                <button
+                  type="button"
+                  onClick={() => setShowPicker(true)}
+                  className="text-[11px] font-bold text-indigo-400 hover:underline"
+                >
+                  Đổi sản phẩm
+                </button>
+              )}
+            </div>
+
+            {itemName && !showPicker ? (
+              <div className="p-2.5 rounded-xl bg-[#1e293b] border border-slate-700 text-xs font-bold text-white break-words">
+                <div>{itemName}</div>
+                {(selectedProd?.aliases || selectedProd?.sku) && (
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400 font-medium">
+                    {selectedProd?.aliases && (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 font-bold">
+                        {selectedProd.aliases}
+                      </span>
+                    )}
+                    {selectedProd?.sku && <span>SKU: {selectedProd.sku}</span>}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={productSearch}
+                    onChange={e => setProductSearch(e.target.value)}
+                    placeholder="Gõ tên viết tắt, mã SKU hoặc tên sản phẩm..."
+                    className="w-full pl-8 pr-8 py-2 rounded-xl bg-[#1e293b] border border-indigo-500/70 text-xs text-white placeholder-slate-400"
+                  />
+                  {(productSearch || itemName) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (productSearch) setProductSearch('')
+                        else setShowPicker(false)
+                      }}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="max-h-40 overflow-y-auto no-scrollbar rounded-xl border border-slate-700 bg-[#0b1220] divide-y divide-slate-800">
+                  {searchSuggestions.length === 0 ? (
+                    <div className="p-2.5 text-center text-[11px] text-slate-400">
+                      Không tìm thấy sản phẩm khớp từ khóa.
+                    </div>
+                  ) : (
+                    searchSuggestions.map(p => (
+                      <button
+                        key={p.id || p.name}
+                        type="button"
+                        onClick={() => handleSelectProduct(p)}
+                        className="w-full text-left px-3 py-2 hover:bg-indigo-500/15 transition flex items-start justify-between gap-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1 flex-wrap">
+                            {p.aliases && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9.5px] font-bold">
+                                {p.aliases}
+                              </span>
+                            )}
+                            {p._isPinned && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold">
+                                Đã ghim
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs font-bold text-slate-100 leading-snug mt-0.5 break-words">
+                            {p.name}
+                          </div>
+                          {p.sku && <div className="text-[10px] text-slate-400">SKU: {p.sku}</div>}
+                        </div>
+                        {itemName === p.name && <Check className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-1" />}
+                      </button>
+                    ))
+                  )}
+                  {productSearch.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedProd({
+                          id: `custom_${Date.now()}`,
+                          name: productSearch.trim(),
+                          sku: 'TỰ DO',
+                          unit,
+                          units: [unit],
+                        })
+                        setItemName(productSearch.trim())
+                        setProductSearch('')
+                        setShowPicker(false)
+                      }}
+                      className="w-full text-left px-3 py-2 text-[11px] font-bold text-indigo-400 hover:bg-indigo-500/15 flex items-center gap-1.5"
+                    >
+                      <Plus className="w-3.5 h-3.5 shrink-0" />
+                      <span>Dùng tên tự do &quot;{productSearch.trim()}&quot;</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 2. Thuộc đợt chốt ca & Ngày giờ ghi nhận */}
+          <div className="p-2.5 rounded-xl bg-[#1e293b]/70 border border-slate-700/80 space-y-2">
+            {subShifts.length > 0 && (
+              <div>
+                <label className="text-[10.5px] font-bold text-amber-300 uppercase mb-1 flex items-center gap-1">
+                  <Layers className="w-3 h-3" />
+                  <span>Thuộc đợt chốt ca</span>
+                </label>
+                <select
+                  value={selectedBatchVal}
+                  onChange={e => {
+                    const v = e.target.value
+                    if (v !== 'custom') {
+                      setSentAtLocal(computeScannerTargetTimeForSubShift(subShifts, v))
+                    }
+                  }}
+                  className="w-full px-2.5 py-2 rounded-xl bg-[#0f172a] border border-slate-700 text-xs font-bold text-white"
+                >
+                  <option value="current">Đang nhập: Đợt #{subShifts.length + 1}</option>
+                  {[...subShifts].reverse().map(ss => (
+                    <option key={ss.id} value={ss.id}>
+                      Lần chốt ca tạm #{ss.sub_shift_number} ({formatDateTime(ss.from_time)} → {formatDateTime(ss.to_time)})
+                    </option>
+                  ))}
+                  {selectedBatchVal === 'custom' && (
+                    <option value="custom">Thời gian tùy chỉnh (trước Đợt #1)</option>
+                  )}
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label className="text-[10.5px] font-bold text-slate-300 uppercase mb-1 flex items-center gap-1">
+                <Calendar className="w-3 h-3 text-indigo-400" />
+                <span>Ngày giờ ghi nhận</span>
+              </label>
+              <input
+                type="datetime-local"
+                step="1"
+                value={sentAtLocal}
+                onChange={e => setSentAtLocal(e.target.value)}
+                className="w-full px-2.5 py-2 rounded-xl bg-[#0f172a] border border-slate-700 text-xs font-bold text-white"
+              />
+              {subShifts.length > 0 && (
+                <div className="mt-1 text-[10px] text-slate-400">
+                  {resolvedBatch.kind === 'sub' && resolvedBatch.subShift ? (
+                    <>Sẽ nằm trong <strong className="text-amber-300">Lần chốt ca tạm #{resolvedBatch.subShift.sub_shift_number}</strong></>
+                  ) : resolvedBatch.kind === 'current' ? (
+                    <>Sẽ nằm trong <strong className="text-emerald-400">Đợt đang nhập (#{subShifts.length + 1})</strong></>
+                  ) : (
+                    <span className="text-amber-400">Lưu ý: Sớm hơn mốc bắt đầu của Lần chốt ca tạm #1.</span>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 3. Phân loại Nhập / Xuất */}
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
@@ -1396,6 +1755,39 @@ export function EditJournalModal({
             </div>
           </div>
 
+          {(enableLotTracking || Boolean(lotCode)) && (
+            <div>
+              <label className="block text-[11px] font-bold text-violet-300 uppercase mb-1">
+                Số lô sản xuất
+              </label>
+              <input
+                type="text"
+                value={lotCode}
+                onChange={e => setLotCode(e.target.value)}
+                placeholder="Nhập số lô (ví dụ: L015DD260-TN)..."
+                className="w-full px-3 py-2 rounded-xl bg-[#1e293b] border border-violet-500/50 font-mono text-xs font-bold text-white"
+              />
+              {suggestedLotCodes.length > 0 && (
+                <div className="flex flex-wrap gap-1 mt-1.5">
+                  {suggestedLotCodes.slice(0, 8).map(c => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setLotCode(c)}
+                      className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold border ${
+                        lotCode.trim() === c
+                          ? 'bg-violet-600 border-violet-400 text-white'
+                          : 'bg-violet-500/15 border-violet-500/40 text-violet-300'
+                      }`}
+                    >
+                      {c}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <div>
             <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1">
               Ghi chú
@@ -1408,24 +1800,238 @@ export function EditJournalModal({
               className="w-full px-3 py-2 rounded-xl bg-[#1e293b] border border-slate-700 text-xs text-white"
             />
           </div>
+        </div>
 
-          <div className="flex gap-2 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold"
-            >
-              Hủy
-            </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={handleSubmit}
-              className="flex-2 py-2.5 px-4 rounded-xl bg-indigo-600 text-white text-xs font-extrabold"
-            >
-              {saving ? 'Đang lưu...' : 'Lưu Thay Đổi'}
-            </button>
+        <div className="flex gap-2 p-3 bg-[#1e293b]/70 border-t border-slate-700 shrink-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold"
+          >
+            Hủy
+          </button>
+          <button
+            type="button"
+            disabled={saving || !itemName.trim()}
+            onClick={handleSubmit}
+            className={`flex-2 py-2.5 px-4 rounded-xl text-white text-xs font-extrabold disabled:opacity-50 ${
+              isAdd ? 'bg-emerald-600' : 'bg-indigo-600'
+            }`}
+          >
+            {saving ? 'Đang lưu...' : isAdd ? 'Thêm Vào Đợt' : 'Lưu Thay Đổi'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ── 5b. EDIT SUB-SHIFT MODAL (CHỈNH NGÀY ĐỢT CHỐT TẠM) ───────
+export function EditSubShiftModal({
+  visible,
+  subShift,
+  subShifts,
+  allJournals,
+  onClose,
+  onSave,
+}: {
+  visible: boolean
+  subShift: SubShiftRecord | null
+  subShifts: SubShiftRecord[]
+  allJournals: JournalRecord[]
+  onClose: () => void
+  onSave: (data: {
+    fromIso: string
+    toIso: string
+    notes: string | null
+    shiftLinesWithSubShift: boolean
+  }) => Promise<void>
+}) {
+  const [fromLocal, setFromLocal] = useState('')
+  const [toLocal, setToLocal] = useState('')
+  const [notes, setNotes] = useState('')
+  const [shiftLines, setShiftLines] = useState(true)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (!visible || !subShift) return
+    setFromLocal(formatDateTimeLocalSec(subShift.from_time))
+    setToLocal(formatDateTimeLocalSec(subShift.to_time))
+    setNotes(subShift.notes || '')
+    setShiftLines(true)
+    setSaving(false)
+  }, [visible, subShift?.id])
+
+  const subIdx = useMemo(
+    () => (subShift ? subShifts.findIndex(s => s.id === subShift.id) : -1),
+    [subShift, subShifts]
+  )
+
+  const currentLines = useMemo(() => {
+    if (!subShift || subIdx < 0) return []
+    const subIds = new Set(subShift.summary_data?.journal_ids || [])
+    const hasIds = subIds.size > 0
+    const fromMs = toMsSafe(subShift.from_time)
+    const toMs = toMsSafe(subShift.to_time)
+    const prevTo = subIdx > 0 ? toMsSafe(subShifts[subIdx - 1]?.to_time) : fromMs
+    return allJournals.filter(j => {
+      if (hasIds) return subIds.has(j.id)
+      const jt = toMsSafe(j.sent_at)
+      return subIdx === 0 ? jt >= fromMs && jt <= toMs : jt > prevTo && jt <= toMs
+    })
+  }, [subShift, subIdx, subShifts, allJournals])
+
+  if (!visible || !subShift) return null
+
+  const datePart = fromLocal.includes('T') ? fromLocal.split('T')[0] : ''
+  const handleQuickDate = (d: string) => {
+    if (!d) return
+    if (fromLocal.includes('T')) setFromLocal(`${d}T${fromLocal.split('T')[1]}`)
+    if (toLocal.includes('T')) setToLocal(`${d}T${toLocal.split('T')[1]}`)
+  }
+
+  const fromMs = fromLocal ? new Date(fromLocal).getTime() : NaN
+  const toMs = toLocal ? new Date(toLocal).getTime() : NaN
+  const invalid = isNaN(fromMs) || isNaN(toMs) || toMs < fromMs
+  const prevSub = subIdx > 0 ? subShifts[subIdx - 1] : null
+  const beforePrev = !invalid && subIdx > 0 && toMs <= toMsSafe(prevSub?.to_time)
+
+  const handleSubmit = async () => {
+    if (invalid || saving) return
+    setSaving(true)
+    try {
+      await onSave({
+        fromIso: new Date(fromMs).toISOString(),
+        toIso: new Date(toMs).toISOString(),
+        notes: notes.trim() || null,
+        shiftLinesWithSubShift: shiftLines,
+      })
+      onClose()
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3">
+      <div className="w-full max-w-md max-h-[90vh] bg-[#0f172a] border border-slate-700 rounded-2xl overflow-hidden flex flex-col">
+        <div className="flex items-center justify-between px-4 py-3 bg-[#1e293b] border-b border-slate-700 shrink-0">
+          <div>
+            <div className="text-sm font-extrabold text-amber-300">
+              Chỉnh Ngày Đợt #{subShift.sub_shift_number}
+            </div>
+            <div className="text-[10.5px] text-slate-400">
+              Hiện có {currentLines.length} dòng trong đợt này
+            </div>
           </div>
+          <button onClick={onClose} className="p-1 text-slate-400 hover:text-white">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="p-4 space-y-3 overflow-y-auto no-scrollbar flex-1">
+          <div className="p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/30">
+            <label className="text-[10.5px] font-bold text-indigo-300 uppercase mb-1 flex items-center gap-1">
+              <Calendar className="w-3 h-3" />
+              <span>Đổi nhanh ngày của đợt (giữ nguyên giờ)</span>
+            </label>
+            <input
+              type="date"
+              value={datePart}
+              onChange={e => handleQuickDate(e.target.value)}
+              className="w-full px-2.5 py-2 rounded-xl bg-[#0f172a] border border-indigo-500/40 text-xs font-bold text-white"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1">
+              Từ ngày giờ
+            </label>
+            <input
+              type="datetime-local"
+              step="1"
+              value={fromLocal}
+              onChange={e => setFromLocal(e.target.value)}
+              className="w-full px-2.5 py-2 rounded-xl bg-[#1e293b] border border-slate-700 text-xs font-bold text-white"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1">
+              Đến ngày giờ (mốc chốt đợt)
+            </label>
+            <input
+              type="datetime-local"
+              step="1"
+              value={toLocal}
+              onChange={e => setToLocal(e.target.value)}
+              className="w-full px-2.5 py-2 rounded-xl bg-[#1e293b] border border-slate-700 text-xs font-bold text-white"
+            />
+          </div>
+
+          {currentLines.length > 0 && (
+            <label className="flex items-start gap-2 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={shiftLines}
+                onChange={e => setShiftLines(e.target.checked)}
+                className="mt-0.5 rounded"
+              />
+              <div className="text-[11px] leading-snug text-slate-200">
+                <div className="font-bold text-emerald-300">
+                  Dời ngày giờ cho cả {currentLines.length} dòng bên trong đợt
+                </div>
+                <div className="text-slate-400 text-[10px] mt-0.5">
+                  Giữ nguyên toàn bộ sản phẩm thuộc đợt #{subShift.sub_shift_number}, không bị nhảy sang đợt khác.
+                </div>
+              </div>
+            </label>
+          )}
+
+          {invalid && (
+            <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-[11px] font-bold text-rose-300">
+              Mốc &quot;Đến ngày giờ&quot; phải lớn hơn hoặc bằng &quot;Từ ngày giờ&quot;.
+            </div>
+          )}
+          {beforePrev && (
+            <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-[11px] font-bold text-rose-300 flex items-start gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span>
+                Mốc chốt đợt #{subShift.sub_shift_number} đang sớm hơn đợt #{prevSub?.sub_shift_number}. Nên chỉnh lùi từ Đợt #1 trước!
+              </span>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-[11px] font-bold text-slate-400 uppercase mb-1">
+              Ghi chú đợt chốt tạm
+            </label>
+            <input
+              type="text"
+              value={notes}
+              onChange={e => setNotes(e.target.value)}
+              placeholder="Ghi chú lần chốt ca tạm..."
+              className="w-full px-3 py-2 rounded-xl bg-[#1e293b] border border-slate-700 text-xs text-white"
+            />
+          </div>
+        </div>
+
+        <div className="flex gap-2 p-3 bg-[#1e293b]/70 border-t border-slate-700 shrink-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold"
+          >
+            Hủy
+          </button>
+          <button
+            type="button"
+            disabled={saving || invalid}
+            onClick={handleSubmit}
+            className="flex-2 py-2.5 px-4 rounded-xl bg-amber-600 text-white text-xs font-extrabold disabled:opacity-50"
+          >
+            {saving ? 'Đang lưu...' : 'Lưu Mốc Đợt'}
+          </button>
         </div>
       </div>
     </div>

@@ -148,6 +148,7 @@ export default function SummaryTab({
                                 : Object.values(ss.summary_data?.products_summary || {}).map((p: any) => ({
                                     product_name: p.product_name,
                                     unit: p.unit,
+                                    lot_code: p.lot_code || undefined,
                                     in_qty: p.in_qty || 0,
                                     out_qty: p.out_qty || 0,
                                     count: (p.in_count || 0) + (p.out_count || 0)
@@ -215,6 +216,11 @@ export default function SummaryTab({
                                                             <div key={pIdx} className="py-1.5 first:pt-0 last:pb-0 space-y-0.5">
                                                                 <div className="text-[11px] font-bold text-stone-800 dark:text-stone-200 leading-snug">
                                                                     {p.product_name}
+                                                                    {p.lot_code && (
+                                                                        <span className="ml-1.5 inline-flex px-1.5 py-0.2 rounded bg-violet-50 dark:bg-violet-950/60 border border-violet-200 dark:border-violet-800 font-mono text-[9.5px] font-bold text-violet-700 dark:text-violet-300 align-middle">
+                                                                            Lô: {p.lot_code}
+                                                                        </span>
+                                                                    )}
                                                                 </div>
                                                                 <div className="flex items-center justify-between text-[10px]">
                                                                     <span className="text-stone-500">
@@ -244,7 +250,14 @@ export default function SummaryTab({
                                                         <tbody className="divide-y divide-stone-100 dark:divide-zinc-800/60">
                                                             {subProds.map((p, pIdx) => (
                                                                 <tr key={pIdx}>
-                                                                    <td className="py-2 font-bold text-stone-800 dark:text-stone-200 pr-2">{p.product_name}</td>
+                                                                    <td className="py-2 font-bold text-stone-800 dark:text-stone-200 pr-2">
+                                                                        {p.product_name}
+                                                                        {p.lot_code && (
+                                                                            <span className="ml-1.5 inline-flex px-1.5 py-0.5 rounded bg-violet-50 dark:bg-violet-950/60 border border-violet-200 dark:border-violet-800 font-mono text-[10px] font-bold text-violet-700 dark:text-violet-300 align-middle">
+                                                                                Lô: {p.lot_code}
+                                                                            </span>
+                                                                        )}
+                                                                    </td>
                                                                     <td className="py-2 text-stone-500 whitespace-nowrap">{p.unit}</td>
                                                                     <td className="py-2 text-right font-bold text-emerald-600">+{p.in_qty}</td>
                                                                     <td className="py-2 text-right font-bold text-rose-600">-{p.out_qty}</td>
@@ -441,6 +454,11 @@ export default function SummaryTab({
                                             <div key={idx} className="py-2 first:pt-0 last:pb-0 space-y-1">
                                                 <div className="text-[11px] font-bold text-stone-900 dark:text-white leading-snug">
                                                     {row.product_name}
+                                                    {row.lot_code && (
+                                                        <span className="ml-1.5 inline-flex px-1.5 py-0.2 rounded bg-violet-50 dark:bg-violet-950/60 border border-violet-200 dark:border-violet-800 font-mono text-[9.5px] font-bold text-violet-700 dark:text-violet-300 align-middle">
+                                                            Lô: {row.lot_code}
+                                                        </span>
+                                                    )}
                                                 </div>
                                                 <div className="flex items-center justify-between text-[10px]">
                                                     <span className="text-stone-500">
@@ -475,6 +493,11 @@ export default function SummaryTab({
                                                 <tr key={idx} className="hover:bg-stone-50 dark:hover:bg-zinc-800/40">
                                                     <td className="py-2.5 font-bold text-stone-900 dark:text-white pr-2">
                                                         {row.product_name}
+                                                        {row.lot_code && (
+                                                            <span className="ml-1.5 inline-flex px-1.5 py-0.5 rounded bg-violet-50 dark:bg-violet-950/60 border border-violet-200 dark:border-violet-800 font-mono text-[10px] font-bold text-violet-700 dark:text-violet-300 align-middle">
+                                                                Lô: {row.lot_code}
+                                                            </span>
+                                                        )}
                                                     </td>
                                                     <td className="py-2.5 text-stone-500 whitespace-nowrap">{row.unit}</td>
                                                     <td className="py-2.5 text-right font-black text-emerald-600">

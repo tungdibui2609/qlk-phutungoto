@@ -16,6 +16,12 @@ const normalizeWarehouseName = (name: string) => {
         .toLowerCase()
 }
 
+const extractBatchLotFromOrderNote = (note?: string | null): string => {
+    if (!note) return ''
+    const m = note.match(/Lô:\s*([^•\]]+)/i)
+    return m ? m[1].trim() : ''
+}
+
 export const dynamic = 'force-dynamic'
 
 export async function GET(request: Request) {
@@ -63,6 +69,7 @@ export async function GET(request: Request) {
                         unit,
                         quantity,
                         category_id,
+                        note,
                         order:${orderRelation}!inner (
                             warehouse_name,
                             created_at
@@ -198,6 +205,14 @@ export async function GET(request: Request) {
         }
 
         // 3. Aggregate Data
+        interface LotBreakdownItem {
+            lotCode: string
+            opening: number
+            qtyIn: number
+            qtyOut: number
+            balance: number
+        }
+
         interface InventoryItem {
             productId: string
             productCode: string
@@ -218,6 +233,7 @@ export async function GET(request: Request) {
             kg?: number
             lotBalance?: number
             lotDiff?: number
+            lotBreakdown?: LotBreakdownItem[]
         }
 
         // Maps for O(1) Access
@@ -274,6 +290,7 @@ export async function GET(request: Request) {
 
 
         const inventoryMap = new Map<string, InventoryItem>()
+        const lotBreakdownMap = new Map<string, Map<string, LotBreakdownItem>>()
         const targetUnitId = searchParams.get('targetUnitId')
         const targetUnit = targetUnitId ? (unitsData as any[])?.find(u => u.id === targetUnitId) : null
 
@@ -378,6 +395,33 @@ export async function GET(request: Request) {
             // Balance always affected
             if (type === 'in') entry.balance += quantity
             else entry.balance -= quantity
+
+            // Gom tồn kho chi tiết theo Số Lô (lấy từ [Lô: ...] trong note của dòng phiếu)
+            const lotCode = extractBatchLotFromOrderNote(item.note)
+            if (!lotBreakdownMap.has(key)) {
+                lotBreakdownMap.set(key, new Map())
+            }
+            const prodLots = lotBreakdownMap.get(key)!
+            const lotKey = lotCode || '__NO_LOT__'
+            if (!prodLots.has(lotKey)) {
+                prodLots.set(lotKey, {
+                    lotCode,
+                    opening: 0,
+                    qtyIn: 0,
+                    qtyOut: 0,
+                    balance: 0,
+                })
+            }
+            const lotEntry = prodLots.get(lotKey)!
+            if (isBeforePeriod) {
+                if (type === 'in') lotEntry.opening += quantity
+                else lotEntry.opening -= quantity
+            } else {
+                if (type === 'in') lotEntry.qtyIn += quantity
+                else lotEntry.qtyOut += quantity
+            }
+            if (type === 'in') lotEntry.balance += quantity
+            else lotEntry.balance -= quantity
         }
 
             // Process Inbound
@@ -474,7 +518,7 @@ export async function GET(request: Request) {
         });
 
         // Calculate KG, lotBalance, and lotDiff for each item
-        inventoryMap.forEach((entry) => {
+        inventoryMap.forEach((entry, key) => {
             const wNorm = normalizeWarehouseName(entry.warehouse);
             const uCanonDisplay = canonicalizeUnit(entry.unit);
             const uCanonRaw = canonicalizeUnit(entry.unitRaw || entry.unit);
@@ -524,6 +568,21 @@ export async function GET(request: Request) {
             } else {
                 entry.kg = 0
             }
+
+            // Gắn chi tiết tồn theo Số Lô nếu sản phẩm có ít nhất 1 dòng mang mã lô
+            const prodLots = lotBreakdownMap.get(key)
+            if (prodLots) {
+                const lotList = Array.from(prodLots.values())
+                const hasAnyRealLot = lotList.some(l => Boolean(l.lotCode))
+                if (hasAnyRealLot) {
+                    lotList.sort((a, b) => {
+                        if (a.lotCode && !b.lotCode) return -1
+                        if (!a.lotCode && b.lotCode) return 1
+                        return a.lotCode.localeCompare(b.lotCode)
+                    })
+                    entry.lotBreakdown = lotList
+                }
+            }
         })
 
         // Filter and Sort
@@ -560,9 +619,9 @@ export async function GET(request: Request) {
                     String(rawAliases).split(/[,;]/).some((a: string) => matchSearch(a.trim(), q))
                 ) : false
                 const checkName = matchSearch(i.productName, q) || matchSearch(i.internalName, q) || checkAlias
-                const checkCode = matchSearch(i.productCode, q) || matchSearch(i.internalCode, q) || relatedLots.some(l => matchSearch(l.code, q))
+                const checkCode = matchSearch(i.productCode, q) || matchSearch(i.internalCode, q) || relatedLots.some(l => matchSearch(l.code, q)) || (i.lotBreakdown || []).some(lb => matchSearch(lb.lotCode, q))
                 const checkCategory = matchSearch(categoryName, q)
-                const checkTag = tags.some(t => matchSearch(t, q))
+                const checkTag = tags.some(t => matchSearch(t, q)) || (i.lotBreakdown || []).some(lb => matchSearch(lb.lotCode, q))
                 const checkPos = positions.some(p => matchSearch(p.code, q))
 
                 if (searchMode === 'name') return checkName

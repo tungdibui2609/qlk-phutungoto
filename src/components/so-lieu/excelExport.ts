@@ -4,6 +4,7 @@ import { formatCompactRange, formatDateTime, getShiftLocalDateString } from './u
 export interface SubShiftProductSummaryRow {
     product_name: string
     unit: string
+    lot_code?: string
     in_qty: number
     out_qty: number
     count: number
@@ -22,16 +23,18 @@ export function extractSubShiftProducts(
     const subLines: DeliveryJournalRecord[] = subShift?._subLines || []
     if (subLines.length > 0) {
         return summarizeLines(subLines).map((p: any) => ({
-            product_name: p.product_name || 'Hàng hóa',
+            product_name: p.lot_code ? `${p.product_name || 'Hàng hóa'} [Lô: ${p.lot_code}]` : (p.product_name || 'Hàng hóa'),
             unit: p.unit || '',
+            lot_code: p.lot_code || undefined,
             in_qty: Number(p.in_qty) || 0,
             out_qty: Number(p.out_qty) || 0,
             count: Number(p.count) || 0,
         }))
     }
     return Object.values(subShift?.summary_data?.products_summary || {}).map((p: any) => ({
-        product_name: p.product_name || 'Hàng hóa',
+        product_name: p.lot_code ? `${p.product_name || 'Hàng hóa'} [Lô: ${p.lot_code}]` : (p.product_name || 'Hàng hóa'),
         unit: p.unit || '',
+        lot_code: p.lot_code || undefined,
         in_qty: Number(p.in_qty) || 0,
         out_qty: Number(p.out_qty) || 0,
         count: (Number(p.in_count) || 0) + (Number(p.out_count) || 0),
@@ -352,7 +355,7 @@ export async function exportDoneShiftToExcel(params: {
         ws1.addRow([])
         const h1 = ws1.addRow(['STT', 'Sản phẩm', 'ĐVT', 'Tổng nhập (+)', 'Tổng xuất (-)', 'Số đợt'])
         h1.font = { bold: true }
-        summarizeLines(lines).forEach((r, i) => ws1.addRow([i + 1, r.product_name, r.unit, r.in_qty, r.out_qty, r.count]))
+        summarizeLines(lines).forEach((r, i) => ws1.addRow([i + 1, r.lot_code ? `${r.product_name} [Lô: ${r.lot_code}]` : r.product_name, r.unit, r.in_qty, r.out_qty, r.count]))
         ws1.columns = [{ width: 6 }, { width: 50 }, { width: 16 }, { width: 14 }, { width: 14 }, { width: 10 }]
 
         const ws2 = wb.addWorksheet('Chi tiết')

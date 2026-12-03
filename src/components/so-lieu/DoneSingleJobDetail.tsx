@@ -212,6 +212,7 @@ export default function DoneSingleJobDetail({
                 sku: matched?.sku,
                 product_name: p.product_name,
                 unit: p.unit,
+                lot_code: p.lot_code || undefined,
                 in_qty: p.in_qty || 0,
                 out_qty: p.out_qty || 0,
                 count: (p.in_count || 0) + (p.out_count || 0)
@@ -664,6 +665,11 @@ export default function DoneSingleJobDetail({
                                                                     <div className="flex items-start justify-between gap-2">
                                                                         <div className="text-[11px] font-bold text-stone-900 dark:text-white leading-snug">
                                                                             {row.product_name}
+                                                                            {row.lot_code && (
+                                                                                <span className="ml-1.5 inline-flex px-1.5 py-0.2 rounded bg-violet-50 dark:bg-violet-950/60 border border-violet-200 dark:border-violet-800 font-mono text-[9.5px] font-bold text-violet-700 dark:text-violet-300 align-middle">
+                                                                                    Lô: {row.lot_code}
+                                                                                </span>
+                                                                            )}
                                                                         </div>
                                                                         {prodItems.length > 0 && (
                                                                             <button
@@ -726,6 +732,11 @@ export default function DoneSingleJobDetail({
                                                                     <tr key={idx} className="hover:bg-stone-50 dark:hover:bg-zinc-800/40">
                                                                         <td className="py-3 font-bold text-stone-900 dark:text-white pr-3">
                                                                             {row.product_name}
+                                                                            {row.lot_code && (
+                                                                                <span className="ml-1.5 inline-flex px-1.5 py-0.5 rounded bg-violet-50 dark:bg-violet-950/60 border border-violet-200 dark:border-violet-800 font-mono text-[10px] font-bold text-violet-700 dark:text-violet-300 align-middle">
+                                                                                    Lô: {row.lot_code}
+                                                                                </span>
+                                                                            )}
                                                                         </td>
                                                                         <td className="py-3 text-stone-500 whitespace-nowrap">{row.unit}</td>
                                                                         <td className="py-3 text-right font-black text-base text-emerald-600 tabular-nums">

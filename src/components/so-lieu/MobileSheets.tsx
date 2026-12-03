@@ -14,7 +14,7 @@ interface MobileJobSheetProps {
     onEditShift?: (shift: any) => void
     onDeleteShift: (shiftId: string, title: string) => void
     onOpenCreateShift: () => void
-    simplePlansById?: Record<string, { id: string; code: string; name: string }>
+    simplePlansById?: Record<string, { id: string; code: string; name: string; production_lot_code?: string | null }>
     onSaveShiftAsTemplate?: (shift: any) => void
 }
 
@@ -68,9 +68,16 @@ export function MobileJobSheet({
                                     <span className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5">
                                         <span className="text-xs font-bold text-stone-900 dark:text-white leading-snug">{title}</span>
                                         {shiftPlan && (
-                                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border border-orange-200 dark:border-orange-800 bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 max-w-[160px]">
+                                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-semibold border border-orange-200 dark:border-orange-800 bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 max-w-[220px]">
                                                 <Link2 className="w-2.5 h-2.5 shrink-0" />
+                                                <span className="font-mono font-bold shrink-0">{shiftPlan.code}</span>
+                                                <span className="opacity-60 shrink-0">·</span>
                                                 <span className="truncate">{shiftPlan.name}</span>
+                                            </span>
+                                        )}
+                                        {shiftPlan?.production_lot_code && (
+                                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold border border-violet-200 dark:border-violet-800 bg-violet-50 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 max-w-[140px] truncate">
+                                                Lô: {shiftPlan.production_lot_code}
                                             </span>
                                         )}
                                     </span>

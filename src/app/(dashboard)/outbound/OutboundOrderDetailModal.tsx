@@ -503,7 +503,7 @@ export default function OutboundOrderDetailModal({ order, onClose, onUpdate }: O
                                                     {hasModule('outbound_batch_lot') && (
                                                         <td className="px-4 py-3 text-center">
                                                             <span className="font-semibold text-xs px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300">
-                                                                {(item as any).batch_code || order.metadata?.batch_code || '-'}
+                                                                {(item as any).batch_code || item.note?.match(/Lô:\s*([^•\]]+)/i)?.[1]?.trim() || order.metadata?.batch_code || '-'}
                                                             </span>
                                                         </td>
                                                     )}

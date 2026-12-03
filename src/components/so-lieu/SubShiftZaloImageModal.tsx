@@ -483,6 +483,11 @@ export default function SubShiftZaloImageModal({
                                                             </td>
                                                             <td className="py-2.5 pr-3 font-bold text-stone-800 leading-snug align-top">
                                                                 {p.product_name}
+                                                                {p.lot_code && !p.product_name.includes(`[Lô:`) && (
+                                                                    <span className="ml-1.5 inline-flex px-1.5 py-0.5 rounded bg-violet-50 border border-violet-200 font-mono text-[10px] font-bold text-violet-700 align-middle">
+                                                                        Lô: {p.lot_code}
+                                                                    </span>
+                                                                )}
                                                             </td>
                                                             <td className="py-2.5 px-2 text-stone-600 whitespace-nowrap align-top">
                                                                 {p.unit || '-'}

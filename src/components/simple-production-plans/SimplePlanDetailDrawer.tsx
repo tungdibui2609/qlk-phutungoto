@@ -19,6 +19,11 @@ import {
     CheckCircle2,
     RotateCcw,
     FileText,
+    Tag,
+    Image as ImageIcon,
+    ChevronLeft,
+    ChevronRight,
+    ZoomIn,
 } from 'lucide-react'
 import {
     PlanSoLieuReport,
@@ -112,6 +117,7 @@ export function SimplePlanDetailDrawer({
     const [activeTab, setActiveTab] = useState<'summary' | 'days' | 'journal'>('summary')
     const [dirFilter, setDirFilter] = useState<'ALL' | 'OUT_TO_PROD' | 'IN_TO_WAREHOUSE'>('ALL')
     const [shiftFilter, setShiftFilter] = useState<string>('ALL')
+    const [lightboxIdx, setLightboxIdx] = useState<number | null>(null)
 
     const loadReport = useCallback(async () => {
         if (!plan || !systemCode) return
@@ -136,6 +142,7 @@ export function SimplePlanDetailDrawer({
         setActiveTab('summary')
         setDirFilter('ALL')
         setShiftFilter('ALL')
+        setLightboxIdx(null)
         loadReport()
     }, [plan?.id, plan?.linked_shifts?.length, plan?.linked_export_tasks?.length, loadReport])
 
@@ -189,6 +196,12 @@ export function SimplePlanDetailDrawer({
                             <span className="px-1.5 py-0.5 rounded bg-orange-50 dark:bg-orange-950/40 border border-orange-200 dark:border-orange-800 text-[10px] font-semibold text-orange-700 dark:text-orange-300">
                                 {MODE_LABEL[plan.mode] || plan.mode}
                             </span>
+                            {plan.production_lot_code && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 font-mono text-[10px] font-semibold text-purple-700 dark:text-purple-300">
+                                    <Tag className="w-2.5 h-2.5" />
+                                    Lô SX: {plan.production_lot_code}
+                                </span>
+                            )}
                             <span
                                 className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
                                     isCompleted
@@ -263,6 +276,45 @@ export function SimplePlanDetailDrawer({
 
                 {/* Body */}
                 <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                    {/* Ảnh phiếu kế hoạch sản xuất */}
+                    {plan.plan_images && plan.plan_images.length > 0 && (
+                        <div className="rounded-xl border border-sky-200/80 dark:border-sky-900/60 bg-sky-50/40 dark:bg-sky-950/20 p-3 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-bold text-sky-700 dark:text-sky-300 inline-flex items-center gap-1.5">
+                                    <ImageIcon className="w-3.5 h-3.5" />
+                                    Ảnh phiếu kế hoạch sản xuất ({plan.plan_images.length})
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => onEditPlan(plan)}
+                                    className="text-[11px] font-medium text-sky-600 dark:text-sky-400 hover:underline"
+                                >
+                                    Thêm / sửa ảnh
+                                </button>
+                            </div>
+                            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                                {plan.plan_images.map((url, idx) => (
+                                    <button
+                                        key={`${url}_${idx}`}
+                                        type="button"
+                                        onClick={() => setLightboxIdx(idx)}
+                                        className="relative group aspect-square rounded-lg overflow-hidden border border-sky-200 dark:border-sky-800 bg-white dark:bg-zinc-900"
+                                        title={`Xem ảnh phiếu ${idx + 1}`}
+                                    >
+                                        <img
+                                            src={url}
+                                            alt={`Phiếu KHSX ${idx + 1}`}
+                                            className="w-full h-full object-cover transition-transform group-hover:scale-105"
+                                        />
+                                        <span className="absolute inset-0 bg-black/0 group-hover:bg-black/25 flex items-center justify-center transition-colors">
+                                            <ZoomIn className="w-4 h-4 text-white opacity-0 group-hover:opacity-100 transition-opacity" />
+                                        </span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
                     {/* Công việc Số liệu liên kết */}
                     <div className="rounded-xl border border-stone-200 dark:border-zinc-800 bg-stone-50/60 dark:bg-zinc-900/50 p-3 space-y-2">
                         <div className="flex items-center justify-between gap-2">
@@ -914,6 +966,77 @@ export function SimplePlanDetailDrawer({
                     )}
                 </div>
             </div>
+
+            {lightboxIdx !== null && plan.plan_images && plan.plan_images[lightboxIdx] && (
+                <div
+                    className="fixed inset-0 z-[70] bg-black/85 flex items-center justify-center p-4"
+                    onClick={() => setLightboxIdx(null)}
+                >
+                    <button
+                        type="button"
+                        onClick={() => setLightboxIdx(null)}
+                        className="absolute top-4 right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white transition"
+                        title="Đóng"
+                    >
+                        <X className="w-5 h-5" />
+                    </button>
+                    {plan.plan_images.length > 1 && (
+                        <>
+                            <button
+                                type="button"
+                                onClick={e => {
+                                    e.stopPropagation()
+                                    setLightboxIdx(prev =>
+                                        prev === null
+                                            ? 0
+                                            : (prev - 1 + plan.plan_images.length) % plan.plan_images.length
+                                    )
+                                }}
+                                className="absolute left-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white transition"
+                                title="Ảnh trước"
+                            >
+                                <ChevronLeft className="w-6 h-6" />
+                            </button>
+                            <button
+                                type="button"
+                                onClick={e => {
+                                    e.stopPropagation()
+                                    setLightboxIdx(prev =>
+                                        prev === null ? 0 : (prev + 1) % plan.plan_images.length
+                                    )
+                                }}
+                                className="absolute right-4 p-2 rounded-full bg-white/15 hover:bg-white/25 text-white transition"
+                                title="Ảnh tiếp"
+                            >
+                                <ChevronRight className="w-6 h-6" />
+                            </button>
+                        </>
+                    )}
+                    <div
+                        className="flex flex-col items-center gap-2 max-w-full"
+                        onClick={e => e.stopPropagation()}
+                    >
+                        <img
+                            src={plan.plan_images[lightboxIdx]}
+                            alt={`Phiếu kế hoạch ${lightboxIdx + 1}`}
+                            className="max-w-full max-h-[85vh] object-contain rounded-lg shadow-2xl"
+                        />
+                        <div className="flex items-center gap-3 text-xs text-white/80">
+                            <span>
+                                Ảnh {lightboxIdx + 1} / {plan.plan_images.length}
+                            </span>
+                            <a
+                                href={plan.plan_images[lightboxIdx]}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 underline hover:text-white"
+                            >
+                                Mở tab mới <ExternalLink className="w-3 h-3" />
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     )
 }

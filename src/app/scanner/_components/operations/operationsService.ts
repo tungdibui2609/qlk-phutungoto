@@ -70,7 +70,9 @@ export interface DeliveryShift {
   closed_at?: string | null
   notes?: string | null
   simple_plan_id?: string | null
+  simple_plan_code?: string | null
   simple_plan_name?: string | null
+  simple_plan_lot_code?: string | null
   summary_data?: {
     job_name?: string
     job_notes?: string
@@ -313,12 +315,45 @@ export function parseDirectionFromRow(row: any): 'in' | 'out' {
   return 'out'
 }
 
+export function extractLotCodeFromNotes(rawNotes?: string | null): string {
+  if (!rawNotes) return ''
+  const m = rawNotes.match(/\[LOT:\s*([^\]]+)\]/i)
+  return m ? m[1].trim() : ''
+}
+
+export async function checkSystemHasUtilityModule(systemCode: string, moduleId: string): Promise<boolean> {
+  const cleanSys = getActiveSystemCode(systemCode)
+  const cacheKey = `scanner_sys_mod_${cleanSys}_${moduleId}`
+  try {
+    const { data, error } = await (supabase.from('systems') as any)
+      .select('modules')
+      .eq('code', cleanSys)
+      .maybeSingle()
+    if (!error && data) {
+      const mods = data.modules || {}
+      const utilityArr: string[] = Array.isArray(mods.utility_modules) ? mods.utility_modules : []
+      const enabled = utilityArr.includes(moduleId)
+      if (typeof window !== 'undefined') {
+        try { localStorage.setItem(cacheKey, enabled ? '1' : '0') } catch {}
+      }
+      return enabled
+    }
+  } catch {
+    // fallback cache
+  }
+  if (typeof window !== 'undefined') {
+    try { return localStorage.getItem(cacheKey) === '1' } catch {}
+  }
+  return false
+}
+
 export function extractCleanUserNote(rawNotes?: string | null): string {
   if (!rawNotes) return ''
   const cleaned = rawNotes
     .replace(/\[CV_ID:[^\]]+\]/g, '')
     .replace(/\[PID:[^\]]+\]/g, '')
     .replace(/\[SKU:[^\]]+\]/g, '')
+    .replace(/\[LOT:[^\]]*\]/gi, '')
     .replace(/\[CV:[^\]]+\]/g, '')
     .trim()
   const dashMatch = cleaned.match(/^(?:Nhập kho|Xuất kho)\s*(?:-\s*(.*))?$/i)
@@ -714,16 +749,27 @@ async function attachSimplePlanNames(shifts: DeliveryShift[]): Promise<DeliveryS
   if (planIds.length === 0) return shifts
   try {
     const { data, error } = await (supabase.from('simple_production_plans') as any)
-      .select('id, name')
+      .select('id, code, name, production_lot_code')
       .in('id', planIds)
     if (error || !Array.isArray(data)) return shifts
-    const map: Record<string, string> = {}
+    const map: Record<string, { code?: string | null; name?: string | null; lotCode?: string | null }> = {}
     for (const p of data) {
-      if (p?.id && p?.name) map[p.id] = p.name
+      if (p?.id && (p?.code || p?.name || p?.production_lot_code)) {
+        map[p.id] = {
+          code: p.code || null,
+          name: p.name || null,
+          lotCode: p.production_lot_code || null,
+        }
+      }
     }
     return shifts.map(s =>
       s.simple_plan_id && map[s.simple_plan_id]
-        ? { ...s, simple_plan_name: map[s.simple_plan_id] }
+        ? {
+            ...s,
+            simple_plan_code: map[s.simple_plan_id].code || null,
+            simple_plan_name: map[s.simple_plan_id].name || null,
+            simple_plan_lot_code: map[s.simple_plan_id].lotCode || null,
+          }
         : s
     )
   } catch {
@@ -1567,16 +1613,19 @@ export async function createShiftJournalEntry(params: {
   unit: string
   direction: 'in' | 'out'
   notes?: string
+  lotCode?: string
+  sentAt?: string
   systemCode?: string
 }): Promise<JournalRecord> {
-  const { shift, user, productId, productSku, itemName, quantity, unit, direction, notes } = params
+  const { shift, user, productId, productSku, itemName, quantity, unit, direction, notes, lotCode } = params
   const cleanSys = getActiveSystemCode(params.systemCode || shift.system_code)
   const shiftSys = getShiftSystemCode(cleanSys)
-  const now = new Date().toISOString()
+  const now = params.sentAt || new Date().toISOString()
   const jobName = shift.summary_data?.job_name || shift.notes || 'Công việc'
   const dirLabel = direction === 'in' ? 'Nhập kho' : 'Xuất kho'
   const userNotePart = notes?.trim() ? ` - ${notes.trim()}` : ''
-  const fullNotes = `[CV_ID: ${shift.id}]${productId ? ` [PID: ${productId}]` : ''}${productSku ? ` [SKU: ${productSku}]` : ''} [CV: ${jobName}] ${dirLabel}${userNotePart}`
+  const cleanLot = lotCode?.trim() || ''
+  const fullNotes = `[CV_ID: ${shift.id}]${productId ? ` [PID: ${productId}]` : ''}${productSku ? ` [SKU: ${productSku}]` : ''}${cleanLot ? ` [LOT: ${cleanLot}]` : ''} [CV: ${jobName}] ${dirLabel}${userNotePart}`
 
   const clientJournalId =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -1602,6 +1651,12 @@ export async function createShiftJournalEntry(params: {
     sent_by: user?.id || null,
     sent_by_name: user?.full_name || user?.email || 'Nhân viên',
     sent_at: now,
+    received_by_warehouse: direction === 'in' ? (user?.id || null) : null,
+    received_by_warehouse_name: direction === 'in' ? (user?.full_name || user?.email || 'Nhân viên') : null,
+    received_by_warehouse_at: direction === 'in' ? now : null,
+    received_by_production: direction !== 'in' ? (user?.id || null) : null,
+    received_by_production_name: direction !== 'in' ? (user?.full_name || user?.email || 'Nhân viên') : null,
+    received_by_production_at: direction !== 'in' ? now : null,
     result_item_name: itemName.trim(),
     result_quantity: Number(quantity),
     result_unit: unit.trim(),
@@ -1646,6 +1701,11 @@ export async function createShiftJournalEntry(params: {
 
 export async function updateShiftJournalEntry(params: {
   journalId: string
+  itemName?: string
+  productId?: string
+  productSku?: string
+  lotCode?: string
+  sentAt?: string
   quantity: number
   unit: string
   direction: 'in' | 'out'
@@ -1657,19 +1717,38 @@ export async function updateShiftJournalEntry(params: {
   companyId?: string | null
   beforeData?: any
   user?: any
-}): Promise<void> {
-  const { journalId, quantity, unit, direction, userNote, existingNotes } = params
-  // Preserve tags [CV_ID:...] [PID:...] [SKU:...] [CV:...]
-  const tags: string[] = []
+}): Promise<{ bypassed: boolean }> {
+  const { journalId, itemName, productId, productSku, lotCode, sentAt, quantity, unit, direction, userNote, existingNotes } = params
+  // Preserve [CV_ID:...] [CV:...], cập nhật [PID:...] [SKU:...] [LOT:...] nếu đổi
   const raw = existingNotes || ''
-  const matches = raw.match(/\[(?:CV_ID|PID|SKU|CV):[^\]]+\]/g)
-  if (matches) tags.push(...matches)
+  const cvIdMatch = raw.match(/\[CV_ID:[^\]]+\]/i)
+  const cvMatch = raw.match(/\[CV:[^\]]+\]/i)
+  const oldPidMatch = raw.match(/\[PID:[^\]]+\]/i)
+  const oldSkuMatch = raw.match(/\[SKU:[^\]]*\]/i)
+  const oldLotMatch = raw.match(/\[LOT:[^\]]*\]/i)
+
+  const tags: string[] = []
+  if (cvIdMatch) tags.push(cvIdMatch[0])
+  else if (params.shiftId) tags.push(`[CV_ID: ${params.shiftId}]`)
+  if (productId) tags.push(`[PID: ${productId}]`)
+  else if (oldPidMatch) tags.push(oldPidMatch[0])
+  if (productSku !== undefined) {
+    if (productSku) tags.push(`[SKU: ${productSku}]`)
+  } else if (oldSkuMatch) {
+    tags.push(oldSkuMatch[0])
+  }
+  if (lotCode !== undefined) {
+    if (lotCode.trim()) tags.push(`[LOT: ${lotCode.trim()}]`)
+  } else if (oldLotMatch) {
+    tags.push(oldLotMatch[0])
+  }
+  if (cvMatch) tags.push(cvMatch[0])
 
   const dirLabel = direction === 'in' ? 'Nhập kho' : 'Xuất kho'
   const cleanNote = userNote?.trim() ? ` - ${userNote.trim()}` : ''
   const updatedNotes = `${tags.join(' ')} ${dirLabel}${cleanNote}`.trim()
 
-  const updateFields = {
+  const updateFields: Record<string, any> = {
     quantity_sent: Number(quantity),
     result_quantity: Number(quantity),
     unit: unit.trim(),
@@ -1679,10 +1758,19 @@ export async function updateShiftJournalEntry(params: {
     status: direction === 'in' ? 'received_by_warehouse' : 'received_by_production',
     notes: updatedNotes,
   }
+  if (itemName && itemName.trim()) {
+    updateFields.item_name = itemName.trim()
+    updateFields.result_item_name = itemName.trim()
+  }
+  if (sentAt) {
+    updateFields.sent_at = sentAt
+    updateFields.received_by_warehouse_at = direction === 'in' ? sentAt : null
+    updateFields.received_by_production_at = direction !== 'in' ? sentAt : null
+  }
 
   if (journalId.startsWith('local_')) {
     enqueueOfflineAction('UPDATE_JOURNAL', { journalId, updateFields })
-    return
+    return { bypassed: true }
   }
 
   const sysCode = params.systemCode || getActiveSystemCode()
@@ -1692,7 +1780,7 @@ export async function updateShiftJournalEntry(params: {
       .update(updateFields)
       .eq('id', journalId)
     if (error) throw error
-    return
+    return { bypassed: true }
   }
 
   await submitScannerApprovalRequest({
@@ -1703,13 +1791,180 @@ export async function updateShiftJournalEntry(params: {
     targetId: journalId,
     shiftId: params.shiftId || null,
     shiftName: params.shiftName || null,
-    targetLabel: params.beforeData?.item_name || 'Dòng số liệu',
+    targetLabel: updateFields.item_name || params.beforeData?.item_name || 'Dòng số liệu',
     beforeData: params.beforeData || null,
     afterData: updateFields,
     requestedBy: params.user?.id || null,
     requestedByName: params.user?.full_name || params.user?.email || 'Nhân viên Scanner',
     sourceDevice: 'scanner',
   })
+  return { bypassed: false }
+}
+
+/** Đồng bộ lại summary_data (products_summary, total_records, journal_ids) cho danh sách lần chốt tạm. */
+export async function syncScannerSubShiftsSummaries(params: {
+  subShifts: SubShiftRecord[]
+  journals: JournalRecord[]
+  systemCode?: string
+  jobName?: string
+}): Promise<void> {
+  const { subShifts, journals, jobName } = params
+  if (!subShifts || subShifts.length === 0) return
+  const cleanSys = getActiveSystemCode(params.systemCode)
+  const shiftSys = getShiftSystemCode(cleanSys)
+  const sysCodes = Array.from(new Set([shiftSys, cleanSys]))
+  const toMs = (s?: string | null) => {
+    if (!s) return 0
+    const t = new Date(s).getTime()
+    return isNaN(t) ? 0 : t
+  }
+
+  try {
+    await Promise.all(
+      subShifts.map(async (ss, idx) => {
+        const ssFrom = toMs(ss.from_time)
+        const ssTo = toMs(ss.to_time)
+        const prevTo = idx > 0 ? toMs(subShifts[idx - 1]?.to_time) : ssFrom
+        const lines = journals.filter(j => {
+          const jTime = toMs(j.sent_at)
+          return idx === 0 ? jTime >= ssFrom && jTime <= ssTo : jTime > prevTo && jTime <= ssTo
+        })
+        const products_summary: Record<
+          string,
+          { product_name: string; unit: string; lot_code?: string; in_qty: number; out_qty: number; in_count: number; out_count: number }
+        > = {}
+        lines.forEach(l => {
+          const pName = l.item_name || 'Hàng hóa'
+          const u = l.unit || 'Thùng'
+          const lotCode = extractLotCodeFromNotes(l.notes)
+          const key = lotCode ? `${pName}_${u}_LOT_${lotCode}` : `${pName}_${u}`
+          if (!products_summary[key]) {
+            products_summary[key] = { product_name: pName, unit: u, lot_code: lotCode || undefined, in_qty: 0, out_qty: 0, in_count: 0, out_count: 0 }
+          }
+          const q = Number(l.quantity_sent) || 0
+          if (l.direction === 'in' || l.to_department === 'Kho') {
+            products_summary[key].in_qty += q
+            products_summary[key].in_count += 1
+          } else {
+            products_summary[key].out_qty += q
+            products_summary[key].out_count += 1
+          }
+        })
+        const nextSummary = {
+          ...(ss.summary_data || {}),
+          job_name: ss.summary_data?.job_name || jobName || '',
+          total_records: lines.length,
+          products_summary,
+          journal_ids: lines.map(l => l.id),
+        }
+        await (supabase.from('delivery_sub_shifts') as any)
+          .update({ summary_data: nextSummary })
+          .eq('id', ss.id)
+          .in('system_code', sysCodes)
+      })
+    )
+  } catch (err) {
+    console.warn('syncScannerSubShiftsSummaries error:', err)
+  }
+}
+
+/** Chỉnh mốc ngày giờ (from_time -> to_time) & ghi chú của 1 lần chốt ca tạm, tùy chọn tự dời ngày toàn bộ dòng bên trong. */
+export async function updateScannerSubShiftTiming(params: {
+  subShift: SubShiftRecord
+  subShifts: SubShiftRecord[]
+  allJournals: JournalRecord[]
+  fromIso: string
+  toIso: string
+  notes: string | null
+  shiftLinesWithSubShift: boolean
+  systemCode?: string
+  jobName?: string
+}): Promise<{ movedCount: number }> {
+  const { subShift, subShifts, allJournals, fromIso, toIso, notes, shiftLinesWithSubShift, jobName } = params
+  const cleanSys = getActiveSystemCode(params.systemCode || subShift.system_code)
+  const shiftSys = getShiftSystemCode(cleanSys)
+  const sysCodes = Array.from(new Set([shiftSys, cleanSys]))
+  const toMs = (s?: string | null) => {
+    if (!s) return 0
+    const t = new Date(s).getTime()
+    return isNaN(t) ? 0 : t
+  }
+
+  const subIdx = subShifts.findIndex(s => s.id === subShift.id)
+  let nextJournals = allJournals
+  let movedCount = 0
+
+  if (shiftLinesWithSubShift && subIdx >= 0) {
+    const oldFromMs = toMs(subShift.from_time)
+    const oldToMs = toMs(subShift.to_time)
+    const prevToMs = subIdx > 0 ? toMs(subShifts[subIdx - 1]?.to_time) : oldFromMs
+    const subIds = new Set(subShift.summary_data?.journal_ids || [])
+    const hasExplicitIds = subIds.size > 0
+    const currentLines = allJournals.filter(l => {
+      if (hasExplicitIds) return subIds.has(l.id)
+      const jTime = toMs(l.sent_at)
+      return subIdx === 0 ? jTime >= oldFromMs && jTime <= oldToMs : jTime > prevToMs && jTime <= oldToMs
+    })
+
+    if (currentLines.length > 0) {
+      const newFromMs = toMs(fromIso)
+      const newToMs = toMs(toIso)
+      const deltaMs = newFromMs - oldFromMs
+      const lowerBoundMs =
+        subIdx === 0
+          ? newFromMs
+          : prevToMs < newToMs
+            ? Math.max(newFromMs, prevToMs + 1000)
+            : newFromMs
+
+      const updatedSentAtMap = new Map<string, string>()
+      await Promise.all(
+        currentLines.map(async line => {
+          let targetMs = toMs(line.sent_at) + deltaMs
+          if (targetMs < lowerBoundMs) targetMs = lowerBoundMs
+          if (targetMs > newToMs) targetMs = newToMs
+          const targetIso = new Date(targetMs).toISOString()
+          const isIn = line.direction === 'in' || line.to_department === 'Kho'
+          const { error: lineErr } = await (supabase.from('delivery_journal') as any)
+            .update({
+              sent_at: targetIso,
+              received_by_warehouse_at: isIn ? targetIso : null,
+              received_by_production_at: !isIn ? targetIso : null,
+            })
+            .eq('id', line.id)
+            .in('system_code', sysCodes)
+          if (lineErr) throw lineErr
+          updatedSentAtMap.set(line.id, targetIso)
+        })
+      )
+      movedCount = updatedSentAtMap.size
+      nextJournals = allJournals.map(j => {
+        const newSent = updatedSentAtMap.get(j.id)
+        return newSent ? { ...j, sent_at: newSent } : j
+      })
+    }
+  }
+
+  const { error } = await (supabase.from('delivery_sub_shifts') as any)
+    .update({
+      from_time: fromIso,
+      to_time: toIso,
+      notes,
+    })
+    .eq('id', subShift.id)
+    .in('system_code', sysCodes)
+  if (error) throw error
+
+  const updatedSubShifts = subShifts.map(ss =>
+    ss.id === subShift.id ? { ...ss, from_time: fromIso, to_time: toIso, notes } : ss
+  )
+  await syncScannerSubShiftsSummaries({
+    subShifts: updatedSubShifts,
+    journals: nextJournals,
+    systemCode: cleanSys,
+    jobName,
+  })
+  return { movedCount }
 }
 
 export async function deleteShiftJournalEntry(

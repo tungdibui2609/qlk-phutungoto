@@ -16,6 +16,7 @@ import EditJournalModal, {
     formatDateTimeLocalWithSeconds,
 } from '@/components/so-lieu/EditJournalModal'
 import EditSubShiftModal from '@/components/so-lieu/EditSubShiftModal'
+import QuickLotModal from '@/components/so-lieu/QuickLotModal'
 import ProductHistoryModal from '@/components/so-lieu/ProductHistoryModal'
 import FeedTab from '@/components/so-lieu/FeedTab'
 import SummaryTab from '@/components/so-lieu/SummaryTab'
@@ -58,6 +59,9 @@ import {
     getPreferredUnit,
     buildEffectiveSubShifts,
     buildSettlementDataForShift,
+    extractLotCodeFromNotes,
+    isLineInSubShift,
+    toTimestampMs,
 } from '@/components/so-lieu/utils'
 import {
     PendingWebImage,
@@ -436,13 +440,19 @@ export default function SoLieuPage() {
     const [editUnit, setEditUnit] = useState<string>('Kg')
     const [editType, setEditType] = useState<'in' | 'out'>('in')
     const [editNotes, setEditNotes] = useState<string>('')
+    const [editLotCode, setEditLotCode] = useState<string>('')
     const [savingEdit, setSavingEdit] = useState<boolean>(false)
+
+    // Quản lý số lô đang chọn theo từng sản phẩm (khi bật module simple_production_plan)
+    const [selectedLotMap, setSelectedLotMap] = useState<Record<string, string>>({})
+    const [lotModalProduct, setLotModalProduct] = useState<ProductItem | null>(null)
 
     // Modal chỉnh thời gian / ghi chú của 1 Lần chốt ca tạm
     const [editingSubShift, setEditingSubShift] = useState<any | null>(null)
     const [editSubShiftFrom, setEditSubShiftFrom] = useState<string>('')
     const [editSubShiftTo, setEditSubShiftTo] = useState<string>('')
     const [editSubShiftNotes, setEditSubShiftNotes] = useState<string>('')
+    const [shiftLinesWithSubShift, setShiftLinesWithSubShift] = useState<boolean>(true)
     const [savingSubShift, setSavingSubShift] = useState<boolean>(false)
 
     // Modal xem lịch sử nhập xuất của riêng từng sản phẩm
@@ -1051,9 +1061,14 @@ export default function SoLieuPage() {
     }, [loadSimplePlansList])
 
     const simplePlansById = useMemo(() => {
-        const map: Record<string, { id: string; code: string; name: string }> = {}
+        const map: Record<string, { id: string; code: string; name: string; production_lot_code?: string | null }> = {}
         for (const p of simplePlansList) {
-            map[p.id] = { id: p.id, code: p.code, name: p.name }
+            map[p.id] = {
+                id: p.id,
+                code: p.code,
+                name: p.name,
+                production_lot_code: p.production_lot_code || null,
+            }
         }
         return map
     }, [simplePlansList])
@@ -1071,6 +1086,37 @@ export default function SoLieuPage() {
         if (!pid) return null
         return simplePlansList.find(p => p.id === pid) || null
     }, [activeShift?.simple_plan_id, simplePlansList])
+
+    useEffect(() => {
+        setSelectedLotMap({})
+    }, [activeShift?.id])
+
+    const getEffectiveProductLot = useCallback(
+        (productId: string) => {
+            if (!hasSimplePlanModule) return ''
+            if (Object.prototype.hasOwnProperty.call(selectedLotMap, productId)) {
+                return (selectedLotMap[productId] || '').trim()
+            }
+            return (activeLinkedSimplePlan?.production_lot_code || '').trim()
+        },
+        [hasSimplePlanModule, selectedLotMap, activeLinkedSimplePlan?.production_lot_code]
+    )
+
+    const knownLotCodes = useMemo(() => {
+        const set = new Set<string>()
+        if (activeLinkedSimplePlan?.production_lot_code?.trim()) {
+            set.add(activeLinkedSimplePlan.production_lot_code.trim())
+        }
+        Object.values(selectedLotMap).forEach(v => {
+            if (v && v.trim()) set.add(v.trim())
+        })
+        const src = pageView === 'done' ? doneLines : allJobJournals
+        src.forEach(j => {
+            const lc = extractLotCodeFromNotes(j.notes)
+            if (lc) set.add(lc)
+        })
+        return Array.from(set)
+    }, [activeLinkedSimplePlan?.production_lot_code, selectedLotMap, pageView, doneLines, allJobJournals])
 
     // Hỗ trợ query param ?shift=<id> khi bấm mở từ trang Kế hoạch Sản xuất sang Số liệu
     const handledShiftQueryRef = useRef<string | null>(null)
@@ -1856,11 +1902,12 @@ export default function SoLieuPage() {
     // Tổng hợp các dòng số liệu theo Sản phẩm + ĐVT (Tự động gán Product ID & SKU từ danh sách ghim của ca)
     const summarizeLines = (lines: DeliveryJournalRecord[], shift?: any) => {
         const pinnedList: ProductItem[] = shift?.summary_data?.pinned_products || pinnedProducts || []
-        const map: Record<string, { product_id?: string; sku?: string; product_name: string; unit: string; in_qty: number; out_qty: number; count: number }> = {}
+        const map: Record<string, { product_id?: string; sku?: string; product_name: string; unit: string; lot_code?: string; in_qty: number; out_qty: number; count: number }> = {}
         lines.forEach(l => {
-            // Trích xuất product_id từ tag [PID: ...] nếu có trong ghi chú
+            // Trích xuất product_id từ tag [PID: ...] và mã lô từ tag [LOT: ...] nếu có trong ghi chú
             const pidMatch = (l.notes || '').match(/\[PID:\s*([^\]]+)\]/i)
             const extractedPid = pidMatch ? pidMatch[1].trim() : undefined
+            const lotCode = extractLotCodeFromNotes(l.notes)
 
             // Đối soát trong danh sách sản phẩm ĐÃ GHIM của công việc này
             const matchedPinned = (extractedPid ? pinnedList.find(p => p.id === extractedPid) : null) ||
@@ -1871,13 +1918,15 @@ export default function SoLieuPage() {
             const finalSku = matchedPinned?.sku
             const productName = matchedPinned?.name || l.item_name
 
-            const key = finalPid ? `${finalPid}___${l.unit}` : `${l.item_name}___${l.unit}`
+            const baseKey = finalPid ? `${finalPid}___${l.unit}` : `${l.item_name}___${l.unit}`
+            const key = lotCode ? `${baseKey}___LOT_${lotCode}` : baseKey
             if (!map[key]) {
                 map[key] = {
                     product_id: finalPid || undefined,
                     sku: finalSku || undefined,
                     product_name: productName,
                     unit: l.unit,
+                    lot_code: lotCode || undefined,
                     in_qty: 0,
                     out_qty: 0,
                     count: 0
@@ -2324,6 +2373,8 @@ export default function SoLieuPage() {
         }, 350)
 
         const currentUnit = unitOverride || selectedUnitMap[product.id] || product.unit || 'Kg'
+        const effectiveLot = getEffectiveProductLot(product.id)
+        const lotTag = effectiveLot ? ` [LOT: ${effectiveLot}]` : ''
         const clientJournalId = generateUuidV4()
 
         const payload = {
@@ -2337,7 +2388,7 @@ export default function SoLieuPage() {
             from_department: isImport ? 'Sản xuất' : 'Kho',
             to_department: isImport ? 'Kho' : 'Sản xuất',
             status: isImport ? 'received_by_warehouse' : 'received_by_production',
-            notes: `[CV_ID: ${activeShift.id}] [PID: ${product.id}] [SKU: ${product.sku || ''}] [CV: ${currentJobName}] [${batchCode}] ${isImport ? 'Nhập kho' : 'Xuất kho'}${extraNote ? ` | ${extraNote}` : ''}`,
+            notes: `[CV_ID: ${activeShift.id}] [PID: ${product.id}] [SKU: ${product.sku || ''}]${lotTag} [CV: ${currentJobName}] [${batchCode}] ${isImport ? 'Nhập kho' : 'Xuất kho'}${extraNote ? ` | ${extraNote}` : ''}`,
 
             sent_by: profile?.id || null,
             sent_by_name: profile?.full_name || 'Nhân viên',
@@ -2533,7 +2584,7 @@ export default function SoLieuPage() {
     const padKeyHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {})
     padKeyHandlerRef.current = (e: KeyboardEvent) => {
         if (!isDesktopView() || !padProduct || pageView !== 'active') return
-        if (openShiftModal || interimCloseModal || closeShiftModal || editingRecord || journalModalOpen || editingSubShift || showHistoryModal || showSubShiftsPanel) return
+        if (openShiftModal || interimCloseModal || closeShiftModal || editingRecord || journalModalOpen || editingSubShift || lotModalProduct || showHistoryModal || showSubShiftsPanel) return
         const target = e.target as HTMLElement | null
         if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return
         if (e.ctrlKey || e.metaKey || e.altKey) return
@@ -2568,22 +2619,18 @@ export default function SoLieuPage() {
             try {
                 await Promise.all(
                     targetSubShifts.map(async (ss, idx) => {
-                        const prevTo = idx > 0 ? targetSubShifts[idx - 1].to_time : ss.from_time
-                        const lines = targetJournals.filter(l =>
-                            idx === 0
-                                ? l.sent_at >= ss.from_time && l.sent_at <= ss.to_time
-                                : l.sent_at > prevTo && l.sent_at <= ss.to_time
-                        )
+                        const lines = targetJournals.filter(l => isLineInSubShift(l.sent_at, targetSubShifts, idx))
                         const products_summary: Record<
                             string,
-                            { product_name: string; unit: string; in_qty: number; out_qty: number; in_count: number; out_count: number }
+                            { product_name: string; unit: string; lot_code?: string; in_qty: number; out_qty: number; in_count: number; out_count: number }
                         > = {}
                         lines.forEach(l => {
                             const pName = l.item_name || 'Hàng hóa'
                             const u = l.unit || 'Thùng'
-                            const key = `${pName}_${u}`
+                            const lotCode = extractLotCodeFromNotes(l.notes)
+                            const key = lotCode ? `${pName}_${u}_LOT_${lotCode}` : `${pName}_${u}`
                             if (!products_summary[key]) {
-                                products_summary[key] = { product_name: pName, unit: u, in_qty: 0, out_qty: 0, in_count: 0, out_count: 0 }
+                                products_summary[key] = { product_name: pName, unit: u, lot_code: lotCode || undefined, in_qty: 0, out_qty: 0, in_count: 0, out_count: 0 }
                             }
                             const q = Number(l.quantity_sent) || 0
                             if (l.to_department === 'Kho') {
@@ -2629,6 +2676,7 @@ export default function SoLieuPage() {
         setEditUnit(cleanUnitLabel(record.unit) || record.unit)
         setEditType(record.to_department === 'Kho' ? 'in' : 'out')
         setEditNotes(cleanUserNotes(record.notes))
+        setEditLotCode(extractLotCodeFromNotes(record.notes))
         setJournalModalOpen(true)
     }
 
@@ -2650,6 +2698,7 @@ export default function SoLieuPage() {
         setEditUnit('Thùng')
         setEditType('in')
         setEditNotes('')
+        setEditLotCode(hasSimplePlanModule ? (activeLinkedSimplePlan?.production_lot_code || '') : '')
         setJournalModalOpen(true)
     }
 
@@ -2660,6 +2709,7 @@ export default function SoLieuPage() {
         setEditSubShiftFrom(formatDateTimeLocalWithSeconds(ss.from_time))
         setEditSubShiftTo(formatDateTimeLocalWithSeconds(ss.to_time))
         setEditSubShiftNotes(ss.notes || '')
+        setShiftLinesWithSubShift(true)
     }
 
     // Lưu chỉnh sửa mốc ngày giờ của 1 Lần chốt ca tạm
@@ -2681,7 +2731,61 @@ export default function SoLieuPage() {
             const fromIso = fromDate.toISOString()
             const toIso = toDate.toISOString()
             const notesVal = editSubShiftNotes.trim() || null
+            const subIdx = subShifts.findIndex(s => s.id === editingSubShift.id)
 
+            // 1. Nếu bật tùy chọn dời ngày theo đợt: dời sent_at của toàn bộ các dòng hiện đang thuộc đợt này
+            let nextJournals = allJobJournals
+            let movedCount = 0
+            if (shiftLinesWithSubShift && subIdx >= 0) {
+                const currentLines = allJobJournals.filter(l => isLineInSubShift(l.sent_at, subShifts, subIdx))
+                if (currentLines.length > 0) {
+                    const oldFromMs = toTimestampMs(editingSubShift.from_time)
+                    const newFromMs = fromDate.getTime()
+                    const newToMs = toDate.getTime()
+                    const deltaMs = newFromMs - oldFromMs
+                    const prevToMs = subIdx > 0 ? toTimestampMs(subShifts[subIdx - 1]?.to_time) : 0
+                    const lowerBoundMs =
+                        subIdx === 0
+                            ? newFromMs
+                            : prevToMs < newToMs
+                              ? Math.max(newFromMs, prevToMs + 1000)
+                              : newFromMs
+
+                    const updatedSentAtMap = new Map<string, string>()
+
+                    await Promise.all(
+                        currentLines.map(async (line) => {
+                            const oldSentMs = toTimestampMs(line.sent_at)
+                            let targetMs = oldSentMs + deltaMs
+                            if (targetMs < lowerBoundMs) targetMs = lowerBoundMs
+                            if (targetMs > newToMs) targetMs = newToMs
+                            const targetIso = new Date(targetMs).toISOString()
+                            const isImport = line.to_department === 'Kho'
+
+                            const { error: lineErr } = await (supabase as any)
+                                .from('delivery_journal')
+                                .update({
+                                    sent_at: targetIso,
+                                    received_by_warehouse_at: isImport ? targetIso : null,
+                                    received_by_production_at: !isImport ? targetIso : null,
+                                })
+                                .eq('id', line.id)
+                                .in('system_code', journalSystemCodes)
+
+                            if (lineErr) throw lineErr
+                            updatedSentAtMap.set(line.id, targetIso)
+                        })
+                    )
+
+                    movedCount = updatedSentAtMap.size
+                    nextJournals = allJobJournals.map(j => {
+                        const newSent = updatedSentAtMap.get(j.id)
+                        return newSent ? { ...j, sent_at: newSent } : j
+                    })
+                }
+            }
+
+            // 2. Cập nhật mốc from_time / to_time / notes của đợt chốt tạm
             const { error } = await (supabase as any)
                 .from('delivery_sub_shifts')
                 .update({
@@ -2699,14 +2803,19 @@ export default function SoLieuPage() {
                     ? { ...ss, from_time: fromIso, to_time: toIso, notes: notesVal }
                     : ss
             )
-            await syncSubShiftsSummaries(updatedSubShifts, allJobJournals, currentJobName)
+            await syncSubShiftsSummaries(updatedSubShifts, nextJournals, currentJobName)
 
             setEditingSubShift(null)
             if (activeShift?.id) {
                 await loadSubShifts(activeShift.id)
             }
             loadJournalData()
-            showToast(`Đã cập nhật thời gian Đợt #${editingSubShift.sub_shift_number}`, 'in')
+            showToast(
+                movedCount > 0
+                    ? `Đã cập nhật Đợt #${editingSubShift.sub_shift_number} và dời ngày cho ${movedCount} dòng`
+                    : `Đã cập nhật thời gian Đợt #${editingSubShift.sub_shift_number}`,
+                'in'
+            )
         } catch (err: any) {
             alert('Lỗi cập nhật thời gian đợt: ' + (err?.message || err))
         } finally {
@@ -2756,6 +2865,7 @@ export default function SoLieuPage() {
                 const batchCode = `Đợt ${productBatchCount + 1}`
                 const clientJournalId = generateUuidV4()
                 const userNotePart = editNotes.trim() ? ` | ${editNotes.trim()}` : ''
+                const lotTag = editLotCode.trim() ? ` [LOT: ${editLotCode.trim()}]` : ''
 
                 const insertPayload = {
                     id: clientJournalId,
@@ -2768,7 +2878,7 @@ export default function SoLieuPage() {
                     from_department: isImport ? 'Sản xuất' : 'Kho',
                     to_department: isImport ? 'Kho' : 'Sản xuất',
                     status: isImport ? 'received_by_warehouse' : 'received_by_production',
-                    notes: `[CV_ID: ${activeShift.id}] [PID: ${prodId}] [SKU: ${prodSku}] [CV: ${currentJobName}] [${batchCode}] ${isImport ? 'Nhập kho' : 'Xuất kho'}${userNotePart}`,
+                    notes: `[CV_ID: ${activeShift.id}] [PID: ${prodId}] [SKU: ${prodSku}]${lotTag} [CV: ${currentJobName}] [${batchCode}] ${isImport ? 'Nhập kho' : 'Xuất kho'}${userNotePart}`,
 
                     sent_by: profile?.id || null,
                     sent_by_name: profile?.full_name || 'Nhân viên',
@@ -2835,7 +2945,8 @@ export default function SoLieuPage() {
                     null
                 const pidTag = matchedProd?.id ? `[PID: ${matchedProd.id}]` : ''
                 const skuTag = matchedProd?.sku ? `[SKU: ${matchedProd.sku}]` : ''
-                const tagPrefix = [cvTag, pidTag, skuTag].filter(Boolean).join(' ')
+                const lotTag = editLotCode.trim() ? `[LOT: ${editLotCode.trim()}]` : ''
+                const tagPrefix = [cvTag, pidTag, skuTag, lotTag].filter(Boolean).join(' ')
                 const finalNotes = editNotes.trim()
                     ? `${tagPrefix} ${editNotes.trim()}`.trim()
                     : (tagPrefix || null)
@@ -3687,6 +3798,7 @@ export default function SoLieuPage() {
                               id: activeLinkedSimplePlan.id,
                               code: activeLinkedSimplePlan.code,
                               name: activeLinkedSimplePlan.name,
+                              production_lot_code: activeLinkedSimplePlan.production_lot_code || null,
                           }
                         : null
                 }
@@ -3832,6 +3944,14 @@ export default function SoLieuPage() {
                 ) : (
                     <PinnedProductsPanel
                         currentJobName={currentJobName}
+                        enableLotTracking={hasSimplePlanModule}
+                        productionLotCode={
+                            hasSimplePlanModule
+                                ? activeLinkedSimplePlan?.production_lot_code || null
+                                : null
+                        }
+                        selectedLotMap={selectedLotMap}
+                        onOpenLotModal={(prod) => setLotModalProduct(prod)}
                         allProducts={allProducts}
                         pinnedProducts={pinnedProducts}
                         displayedPinnedProducts={displayedPinnedProducts}
@@ -4110,6 +4230,10 @@ export default function SoLieuPage() {
                 setEditUnit={setEditUnit}
                 editNotes={editNotes}
                 setEditNotes={setEditNotes}
+                enableLotTracking={hasSimplePlanModule}
+                editLotCode={editLotCode}
+                setEditLotCode={setEditLotCode}
+                suggestedLotCodes={knownLotCodes}
                 savingEdit={savingEdit}
                 subShifts={doneSelectedShift ? doneSubShifts : subShifts}
                 pinnedProducts={pinnedProducts}
@@ -4133,11 +4257,25 @@ export default function SoLieuPage() {
                 setToTimeInput={setEditSubShiftTo}
                 notesInput={editSubShiftNotes}
                 setNotesInput={setEditSubShiftNotes}
+                shiftLinesWithSubShift={shiftLinesWithSubShift}
+                setShiftLinesWithSubShift={setShiftLinesWithSubShift}
                 saving={savingSubShift}
                 subShifts={subShifts}
                 allJobJournals={allJobJournals}
                 onClose={() => setEditingSubShift(null)}
                 onSave={handleSaveEditSubShift}
+            />
+
+            {/* 11c. MODAL BẤM NHANH ĐỔI / NHẬP SỐ LÔ TRÊN DÒNG SẢN PHẨM */}
+            <QuickLotModal
+                product={lotModalProduct}
+                currentLotCode={lotModalProduct ? getEffectiveProductLot(lotModalProduct.id) : ''}
+                defaultPlanLotCode={activeLinkedSimplePlan?.production_lot_code || null}
+                suggestedLotCodes={knownLotCodes}
+                onClose={() => setLotModalProduct(null)}
+                onConfirm={(prod, nextLot) => {
+                    setSelectedLotMap(prev => ({ ...prev, [prod.id]: nextLot }))
+                }}
             />
             {/* ===== MOBILE: BÀN PHÍM SỐ NHẬP NHANH ===== */}
             <MobileNumpadSheet
@@ -4213,7 +4351,15 @@ export default function SoLieuPage() {
                 onOpenSaveAsTemplate={() => setSaveTemplateModalOpen(true)}
                 linkedSimplePlanLabel={
                     hasSimplePlanModule && activeLinkedSimplePlan
-                        ? `${activeLinkedSimplePlan.code} — ${activeLinkedSimplePlan.name}`
+                        ? [
+                              activeLinkedSimplePlan.code,
+                              activeLinkedSimplePlan.production_lot_code
+                                  ? `Lô: ${activeLinkedSimplePlan.production_lot_code}`
+                                  : null,
+                              activeLinkedSimplePlan.name,
+                          ]
+                              .filter(Boolean)
+                              .join(' · ')
                         : null
                 }
                 onOpenLinkSimplePlan={

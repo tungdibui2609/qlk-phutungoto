@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useEffect, useState, useMemo } from 'react'
-import { Search, Loader2, Printer, Warehouse, ChevronDown, Hash, FileSpreadsheet, HelpCircle, LayoutGrid, Package, Tag, MapPin, Layers, Boxes } from 'lucide-react'
+import { Search, Loader2, Printer, Warehouse, ChevronDown, ChevronRight, Hash, FileSpreadsheet, HelpCircle, LayoutGrid, Package, Tag, MapPin, Layers, Boxes } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { useSystem } from '@/contexts/SystemContext'
 import { formatQuantityFull } from '@/lib/numberUtils'
@@ -35,6 +35,14 @@ interface InventoryItem {
     isUnconvertible?: boolean
     lotBalance?: number
     lotDiff?: number
+    productId?: string
+    lotBreakdown?: Array<{
+        lotCode: string
+        opening: number
+        qtyIn: number
+        qtyOut: number
+        balance: number
+    }>
 }
 
 interface Branch {
@@ -55,7 +63,20 @@ export default function InventoryPage() {
     const [loading, setLoading] = useState(false)
     const [displayInternalCode, setDisplayInternalCode] = useState(false)
     const hasLotBalanceModule = hasModule('inventory_show_lot_balance')
+    const hasAccountingBatchLot =
+        hasModule('inbound_batch_lot') ||
+        hasModule('outbound_batch_lot')
     const [showLotBalance, setShowLotBalance] = useState(true)
+    const [expandedAccountingLots, setExpandedAccountingLots] = useState<Set<string>>(new Set())
+
+    const toggleAccountingLotRow = (rowKey: string) => {
+        setExpandedAccountingLots(prev => {
+            const next = new Set(prev)
+            if (next.has(rowKey)) next.delete(rowKey)
+            else next.add(rowKey)
+            return next
+        })
+    }
 
     // Branches
     const [branches, setBranches] = useState<Branch[]>([])
@@ -634,8 +655,36 @@ export default function InventoryPage() {
                         ) : (
                             <>
                                 <div className="md:hidden">
-                                    <MobileInventoryList items={items} showLotBalance={hasLotBalanceModule && showLotBalance} />
+                                    <MobileInventoryList
+                                        items={items}
+                                        showLotBalance={hasLotBalanceModule && showLotBalance}
+                                        showBatchLots={hasAccountingBatchLot}
+                                    />
                                 </div>
+
+                                {hasAccountingBatchLot && items.some(it => (it.lotBreakdown?.length || 0) > 0) && (
+                                    <div className="hidden md:flex items-center justify-end">
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const lotKeys = items
+                                                    .map((it, i) => ((it.lotBreakdown?.length || 0) > 0 ? `${it.productId || it.productCode}_${it.warehouse}_${it.unit}_${i}` : null))
+                                                    .filter((k): k is string => Boolean(k))
+                                                if (expandedAccountingLots.size >= lotKeys.length) {
+                                                    setExpandedAccountingLots(new Set())
+                                                } else {
+                                                    setExpandedAccountingLots(new Set(lotKeys))
+                                                }
+                                            }}
+                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-violet-50 hover:bg-violet-100 dark:bg-violet-950/40 dark:hover:bg-violet-900/50 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800 transition"
+                                        >
+                                            <Layers className="w-3.5 h-3.5" />
+                                            <span>
+                                                {expandedAccountingLots.size > 0 ? 'Thu gọn chi tiết Số Lô' : 'Mở tất cả chi tiết Số Lô'}
+                                            </span>
+                                        </button>
+                                    </div>
+                                )}
 
                                 <div className="hidden md:block rounded-md border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 shadow-sm overflow-hidden">
                                     <div className="overflow-x-auto">
@@ -669,44 +718,109 @@ export default function InventoryPage() {
                                                         {items.map((item, idx) => {
                                                             const displayCode = displayInternalCode && item.internalCode ? item.internalCode : item.productCode || 'N/A'
                                                             const displayName = displayInternalCode && item.internalName ? item.internalName : item.productName
+                                                            const rowKey = `${item.productId || item.productCode}_${item.warehouse}_${item.unit}_${idx}`
+                                                            const lotList = hasAccountingBatchLot ? (item.lotBreakdown || []) : []
+                                                            const hasLots = lotList.length > 0
+                                                            const isExpanded = hasLots && expandedAccountingLots.has(rowKey)
 
                                                             return (
-                                                                <tr key={idx} className={`hover:bg-stone-50 dark:hover:bg-stone-800/50 transition-colors ${item.isUnconvertible ? 'bg-orange-50 dark:bg-orange-950/20' : ''}`}>
-                                                                    <td className="px-4 py-3 text-stone-600 dark:text-stone-400">{item.warehouse}</td>
-                                                                    <td className="px-4 py-3 font-mono text-stone-600 dark:text-stone-400">{displayCode}</td>
-                                                                    <td className="px-4 py-3 font-medium text-stone-900 dark:text-stone-100 flex items-center gap-2">
-                                                                        {displayName}
-                                                                        {item.categoryName && (
-                                                                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-600 border border-blue-200">
-                                                                                {item.categoryName}
-                                                                            </span>
-                                                                        )}
-                                                                        {item.isUnconvertible && (
-                                                                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-orange-100 text-orange-600 border border-orange-200">
-                                                                                Chưa thể quy đổi
-                                                                            </span>
-                                                                        )}
-                                                                    </td>
-                                                                    <td className="px-4 py-3 text-right tabular-nums text-stone-600">{formatQuantityFull(item.opening)}</td>
-                                                                    <td className="px-4 py-3 text-right tabular-nums text-emerald-600 font-medium">+{formatQuantityFull(item.qtyIn)}</td>
-                                                                    <td className="px-4 py-3 text-right tabular-nums text-rose-600 font-medium">-{formatQuantityFull(item.qtyOut)}</td>
-                                                                    <td className="px-4 py-3 text-right tabular-nums font-bold text-stone-900 dark:text-stone-100">{formatQuantityFull(item.balance)}</td>
-                                                                    {hasLotBalanceModule && showLotBalance && (
-                                                                        <td className={`px-4 py-3 text-right tabular-nums font-bold bg-purple-50/30 dark:bg-purple-950/10 ${
-                                                                            Math.abs(item.lotDiff !== undefined ? item.lotDiff : ((item.lotBalance || 0) - item.balance)) >= 0.001
-                                                                                ? 'text-red-600 dark:text-red-400 font-black'
-                                                                                : 'text-purple-700 dark:text-purple-300'
-                                                                        }`}>
-                                                                            {formatQuantityFull(item.lotBalance || 0)}
-                                                                            {Math.abs(item.lotDiff !== undefined ? item.lotDiff : ((item.lotBalance || 0) - item.balance)) >= 0.001 && (
-                                                                                <span className="block text-[10px] font-normal text-red-500">
-                                                                                    (Lệch: {formatQuantityFull(item.lotDiff !== undefined ? item.lotDiff : ((item.lotBalance || 0) - item.balance))})
+                                                                <React.Fragment key={rowKey}>
+                                                                    <tr
+                                                                        onClick={hasLots ? () => toggleAccountingLotRow(rowKey) : undefined}
+                                                                        className={`hover:bg-stone-50 dark:hover:bg-stone-800/50 transition-colors ${
+                                                                            hasLots ? 'cursor-pointer' : ''
+                                                                        } ${
+                                                                            isExpanded ? 'bg-violet-50/40 dark:bg-violet-950/20 border-l-2 border-l-violet-500' : ''
+                                                                        } ${item.isUnconvertible ? 'bg-orange-50 dark:bg-orange-950/20' : ''}`}
+                                                                    >
+                                                                        <td className="px-4 py-3 text-stone-600 dark:text-stone-400">{item.warehouse}</td>
+                                                                        <td className="px-4 py-3 font-mono text-stone-600 dark:text-stone-400">
+                                                                            <div className="inline-flex items-center gap-1.5">
+                                                                                <span>{displayCode}</span>
+                                                                                {hasLots && (
+                                                                                    <button
+                                                                                        type="button"
+                                                                                        onClick={e => {
+                                                                                            e.stopPropagation()
+                                                                                            toggleAccountingLotRow(rowKey)
+                                                                                        }}
+                                                                                        title="Xem tồn kho chi tiết theo từng Số Lô"
+                                                                                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-violet-600 hover:bg-violet-700 text-white text-[10px] font-bold transition"
+                                                                                    >
+                                                                                        {isExpanded ? (
+                                                                                            <ChevronDown className="w-3 h-3" />
+                                                                                        ) : (
+                                                                                            <ChevronRight className="w-3 h-3" />
+                                                                                        )}
+                                                                                        <span>{lotList.length}</span>
+                                                                                    </button>
+                                                                                )}
+                                                                            </div>
+                                                                        </td>
+                                                                        <td className="px-4 py-3 font-medium text-stone-900 dark:text-stone-100 flex items-center gap-2">
+                                                                            {displayName}
+                                                                            {item.categoryName && (
+                                                                                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-600 border border-blue-200">
+                                                                                    {item.categoryName}
+                                                                                </span>
+                                                                            )}
+                                                                            {item.isUnconvertible && (
+                                                                                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-orange-100 text-orange-600 border border-orange-200">
+                                                                                    Chưa thể quy đổi
                                                                                 </span>
                                                                             )}
                                                                         </td>
-                                                                    )}
-                                                                    <td className="px-4 py-3 text-center text-stone-500">{item.unit}</td>
-                                                                </tr>
+                                                                        <td className="px-4 py-3 text-right tabular-nums text-stone-600">{formatQuantityFull(item.opening)}</td>
+                                                                        <td className="px-4 py-3 text-right tabular-nums text-emerald-600 font-medium">+{formatQuantityFull(item.qtyIn)}</td>
+                                                                        <td className="px-4 py-3 text-right tabular-nums text-rose-600 font-medium">-{formatQuantityFull(item.qtyOut)}</td>
+                                                                        <td className="px-4 py-3 text-right tabular-nums font-bold text-stone-900 dark:text-stone-100">{formatQuantityFull(item.balance)}</td>
+                                                                        {hasLotBalanceModule && showLotBalance && (
+                                                                            <td className={`px-4 py-3 text-right tabular-nums font-bold bg-purple-50/30 dark:bg-purple-950/10 ${
+                                                                                Math.abs(item.lotDiff !== undefined ? item.lotDiff : ((item.lotBalance || 0) - item.balance)) >= 0.001
+                                                                                    ? 'text-red-600 dark:text-red-400 font-black'
+                                                                                    : 'text-purple-700 dark:text-purple-300'
+                                                                            }`}>
+                                                                                {formatQuantityFull(item.lotBalance || 0)}
+                                                                                {Math.abs(item.lotDiff !== undefined ? item.lotDiff : ((item.lotBalance || 0) - item.balance)) >= 0.001 && (
+                                                                                    <span className="block text-[10px] font-normal text-red-500">
+                                                                                        (Lệch: {formatQuantityFull(item.lotDiff !== undefined ? item.lotDiff : ((item.lotBalance || 0) - item.balance))})
+                                                                                    </span>
+                                                                                )}
+                                                                            </td>
+                                                                        )}
+                                                                        <td className="px-4 py-3 text-center text-stone-500">{item.unit}</td>
+                                                                    </tr>
+
+                                                                    {isExpanded && lotList.map((lb, lbIdx) => (
+                                                                        <tr
+                                                                            key={`${rowKey}_lot_${lbIdx}`}
+                                                                            className="bg-violet-50/20 dark:bg-violet-950/10 border-l-2 border-l-violet-300 dark:border-l-violet-800 text-xs"
+                                                                        >
+                                                                            <td className="px-4 py-2 text-right text-stone-400">↳</td>
+                                                                            <td colSpan={2} className="px-4 py-2">
+                                                                                <div className="inline-flex items-center gap-1.5">
+                                                                                    {lb.lotCode ? (
+                                                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-violet-200 dark:border-violet-800 bg-violet-50 dark:bg-violet-950/50 font-mono text-[11px] font-bold text-violet-700 dark:text-violet-300">
+                                                                                            Lô: {lb.lotCode}
+                                                                                        </span>
+                                                                                    ) : (
+                                                                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 text-[11px] italic text-stone-500">
+                                                                                            Chưa gắn số lô
+                                                                                        </span>
+                                                                                    )}
+                                                                                </div>
+                                                                            </td>
+                                                                            <td className="px-4 py-2 text-right tabular-nums text-stone-500">{formatQuantityFull(lb.opening)}</td>
+                                                                            <td className="px-4 py-2 text-right tabular-nums text-emerald-600 font-semibold">+{formatQuantityFull(lb.qtyIn)}</td>
+                                                                            <td className="px-4 py-2 text-right tabular-nums text-rose-600 font-semibold">-{formatQuantityFull(lb.qtyOut)}</td>
+                                                                            <td className="px-4 py-2 text-right tabular-nums font-bold text-stone-800 dark:text-stone-100">{formatQuantityFull(lb.balance)}</td>
+                                                                            {hasLotBalanceModule && showLotBalance && (
+                                                                                <td className="px-4 py-2 text-right text-stone-400">—</td>
+                                                                            )}
+                                                                            <td className="px-4 py-2 text-center text-stone-500">{item.unit}</td>
+                                                                        </tr>
+                                                                    ))}
+                                                                </React.Fragment>
                                                             )
                                                         })}
                                                         <tr className="bg-stone-100/50 dark:bg-stone-800 font-bold border-t-2 border-stone-300 dark:border-stone-700">
