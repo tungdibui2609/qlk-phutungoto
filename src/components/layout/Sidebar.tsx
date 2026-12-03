@@ -160,6 +160,7 @@ const menuItems: MenuItem[] = [
         icon: BarChart3,
         children: [
             { id: 'inventory_report', name: 'Tồn kho', href: '/inventory', icon: Package, requiredPermission: 'inventory.view' },
+            { id: 'category_summary_report', name: 'Tổng hợp theo danh mục', href: '/reports/category-summary', icon: PieChart, requiredPermission: 'report.view', requiredModule: 'report_category_summary' },
             { id: 'inventory_aging', name: 'Tồn kho lâu ngày', href: '/reports/inventory-aging', icon: CalendarClock, requiredPermission: 'report.view', requiredModule: 'report_inventory_aging' },
             { id: 'warehouse_status', name: 'Trạng thái kho', href: '/warehouses/status', icon: PieChart, requiredPermission: 'warehouse.view' },
             { id: 'hall_summary', name: 'Thống kê sảnh', href: '/warehouses/hall-summary', icon: LayoutGrid, requiredPermission: 'warehouse.view', requiredModule: 'report_hall_summary' },

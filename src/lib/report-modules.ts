@@ -7,6 +7,7 @@ import {
     CalendarClock,
     Factory,
     Scale,
+    PieChart,
     LucideIcon
 } from 'lucide-react'
 
@@ -87,6 +88,13 @@ export const REPORT_MODULES: ReportModule[] = [
         name: 'Tóm tắt biến động LOT theo ngày',
         description: 'Tổng hợp dao động tăng/giảm số lượng, thêm/xóa vị trí, xuất bán và dòng thời gian thao tác theo ngày trên Nhật ký xuất nhập LOT',
         icon: Activity,
+        is_basic: true
+    },
+    {
+        id: 'report_category_summary',
+        name: 'Tổng hợp tồn kho theo danh mục',
+        description: 'Báo cáo tổng tồn kho theo danh mục (từ tồn kho theo LOT) kết hợp số liệu hàng ký gửi, có biểu đồ trực quan và xuất Excel chuẩn trình bày',
+        icon: PieChart,
         is_basic: true
     }
 ]

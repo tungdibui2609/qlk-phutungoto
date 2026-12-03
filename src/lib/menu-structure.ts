@@ -123,6 +123,7 @@ export const MENU_STRUCTURE: MenuItemConfig[] = [
         icon: BarChart3,
         children: [
             { id: 'inventory_report', name: 'Tồn kho', icon: Package },
+            { id: 'category_summary_report', name: 'Tổng hợp theo danh mục', icon: BarChart3 },
             { id: 'history', name: 'Lịch sử thao tác', icon: Activity },
             { id: 'customer_docs', name: 'Chứng từ khách hàng', icon: FileText },
             { id: 'supplier_debts', name: 'Công nợ NCC', icon: DollarSign },
