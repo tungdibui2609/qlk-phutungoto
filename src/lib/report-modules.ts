@@ -8,6 +8,7 @@ import {
     Factory,
     Scale,
     PieChart,
+    Lock,
     LucideIcon
 } from 'lucide-react'
 
@@ -95,6 +96,13 @@ export const REPORT_MODULES: ReportModule[] = [
         name: 'Tổng hợp tồn kho theo danh mục',
         description: 'Báo cáo tổng tồn kho theo danh mục (từ tồn kho theo LOT) kết hợp số liệu hàng ký gửi, có biểu đồ trực quan và xuất Excel chuẩn trình bày',
         icon: PieChart,
+        is_basic: true
+    },
+    {
+        id: 'accounting_period_lock',
+        name: 'Khóa sổ & Chốt tồn đầu kỳ kế toán',
+        description: 'Khóa sổ theo ngày cho từng phân hệ kho (chặn tuyệt đối thêm/sửa/xóa phiếu cũ) và chụp tồn cuối kỳ làm tồn đầu kỳ mới. Chỉ Admin được mở khóa sổ có ghi lịch sử.',
+        icon: Lock,
         is_basic: true
     }
 ]

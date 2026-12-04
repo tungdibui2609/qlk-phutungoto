@@ -98,6 +98,14 @@ export const INBOUND_MODULES: OrderModule[] = [
         icon: ShieldCheck,
         type: 'inbound',
         is_basic: true
+    },
+    {
+        id: 'inbound_code_by_type',
+        name: 'Mã phiếu theo Loại phiếu',
+        description: 'Gắn tiền tố viết tắt loại phiếu phía trước mã phiếu (VD: NM/0001/1226/A) và nhảy STT riêng theo loại phiếu',
+        icon: Hash,
+        type: 'inbound',
+        is_basic: true
     }
 ]
 
@@ -187,6 +195,14 @@ export const OUTBOUND_MODULES: OrderModule[] = [
         name: 'Thương hiệu & Khách OEM',
         description: 'Xuất hàng phân loại theo khách hàng/thương hiệu OEM',
         icon: ShieldCheck,
+        type: 'outbound',
+        is_basic: true
+    },
+    {
+        id: 'outbound_code_by_type',
+        name: 'Mã phiếu theo Loại phiếu',
+        description: 'Gắn tiền tố viết tắt loại phiếu phía trước mã phiếu (VD: XB/0001/1226/B) và nhảy STT riêng theo loại phiếu',
+        icon: Hash,
         type: 'outbound',
         is_basic: true
     }

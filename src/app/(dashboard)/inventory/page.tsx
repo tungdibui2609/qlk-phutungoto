@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useEffect, useState, useMemo } from 'react'
-import { Search, Loader2, Printer, Warehouse, ChevronDown, ChevronRight, Hash, FileSpreadsheet, HelpCircle, LayoutGrid, Package, Tag, MapPin, Layers, Boxes } from 'lucide-react'
+import { Search, Loader2, Printer, Warehouse, ChevronDown, ChevronRight, Hash, FileSpreadsheet, HelpCircle, LayoutGrid, Package, Tag, MapPin, Layers, Boxes, Lock } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { useSystem } from '@/contexts/SystemContext'
 import { formatQuantityFull } from '@/lib/numberUtils'
@@ -18,6 +18,8 @@ import HorizontalZoneFilter from '@/components/warehouse/HorizontalZoneFilter'
 import InventoryByBoxLabel from '@/components/inventory/InventoryByBoxLabel'
 import { SearchHelpModal } from '@/components/shared/SearchHelpModal'
 import { ProductSearchInput } from '@/components/shared/ProductSearchInput'
+import AccountingPeriodLockModal from '@/components/inventory/AccountingPeriodLockModal'
+import { AccountingPeriod, formatDateVN } from '@/lib/accountingPeriodUtils'
 
 // Types based on API response
 interface InventoryItem {
@@ -63,11 +65,15 @@ export default function InventoryPage() {
     const [loading, setLoading] = useState(false)
     const [displayInternalCode, setDisplayInternalCode] = useState(false)
     const hasLotBalanceModule = hasModule('inventory_show_lot_balance')
+    const hasAccountingPeriodLock = hasModule('accounting_period_lock')
     const hasAccountingBatchLot =
         hasModule('inbound_batch_lot') ||
         hasModule('outbound_batch_lot')
     const [showLotBalance, setShowLotBalance] = useState(true)
     const [expandedAccountingLots, setExpandedAccountingLots] = useState<Set<string>>(new Set())
+    const [activePeriod, setActivePeriod] = useState<AccountingPeriod | null>(null)
+    const [basePeriodUsed, setBasePeriodUsed] = useState<AccountingPeriod | null>(null)
+    const [isPeriodModalOpen, setIsPeriodModalOpen] = useState(false)
 
     const toggleAccountingLotRow = (rowKey: string) => {
         setExpandedAccountingLots(prev => {
@@ -226,8 +232,12 @@ export default function InventoryPage() {
 
             if (data.ok && Array.isArray(data.items)) {
                 setItems(data.items)
+                setActivePeriod(data.activePeriod || null)
+                setBasePeriodUsed(data.basePeriodUsed || null)
             } else {
                 setItems([])
+                setActivePeriod(null)
+                setBasePeriodUsed(null)
             }
         } catch (error) {
             console.error('Failed to load inventory', error)
@@ -645,6 +655,38 @@ export default function InventoryPage() {
             <div className="flex-1 overflow-hidden">
                 {activeTab === 'accounting' && (
                     <div className="h-full space-y-4 overflow-y-auto">
+                        {hasAccountingPeriodLock && (
+                            <div className={`flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-lg border text-xs ${
+                                activePeriod
+                                    ? 'bg-amber-50/80 dark:bg-amber-950/20 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+                                    : 'bg-stone-50 dark:bg-stone-900 border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-400'
+                            }`}>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <Lock className={`w-4 h-4 shrink-0 ${activePeriod ? 'text-amber-600 dark:text-amber-400' : 'text-stone-400'}`} />
+                                    {activePeriod ? (
+                                        <span>
+                                            <strong>Đã khóa sổ đến hết {formatDateVN(activePeriod.closing_date)}</strong> ({activePeriod.name})
+                                            {basePeriodUsed && (
+                                                <span className="ml-1.5 text-amber-700 dark:text-amber-300">
+                                                    • Tồn đầu kỳ đang lấy từ chốt sổ {formatDateVN(basePeriodUsed.closing_date)}
+                                                </span>
+                                            )}
+                                        </span>
+                                    ) : (
+                                        <span>Chưa khóa sổ kế toán cho phân hệ này — các phiếu cũ vẫn có thể bị chỉnh sửa.</span>
+                                    )}
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setIsPeriodModalOpen(true)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-white dark:bg-stone-800 hover:bg-amber-100 dark:hover:bg-amber-900/40 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700 shadow-2xs transition-colors cursor-pointer"
+                                >
+                                    <Lock className="w-3.5 h-3.5" />
+                                    <span>{activePeriod ? 'Quản lý khóa sổ' : 'Khóa sổ & Chốt tồn đầu kỳ'}</span>
+                                </button>
+                            </div>
+                        )}
+
                         {loading ? (
                             <div className="p-8 text-center text-stone-500 bg-white dark:bg-stone-900 rounded-lg border border-stone-200 dark:border-stone-800">
                                 <div className="flex items-center justify-center gap-2">
@@ -916,6 +958,17 @@ export default function InventoryPage() {
                 isOpen={isHelpOpen}
                 onOpenChange={setIsHelpOpen}
             />
+
+            {hasAccountingPeriodLock && (
+                <AccountingPeriodLockModal
+                    isOpen={isPeriodModalOpen}
+                    onClose={() => setIsPeriodModalOpen(false)}
+                    systemType={systemType}
+                    onChanged={() => {
+                        loadInventory()
+                    }}
+                />
+            )}
         </div>
     )
 }

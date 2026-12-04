@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '@/lib/supabaseClient'
 import { useToast } from '@/components/ui/ToastProvider'
 import { useSystem } from '@/contexts/SystemContext'
@@ -7,9 +7,10 @@ import { useUser } from '@/contexts/UserContext'
 import { unbundleService } from '@/services/inventory/unbundleService'
 import { formatQuantityFull } from '@/lib/numberUtils'
 import { Product, Customer, Unit, OrderItem } from '../types'
-import { generateOrderCode } from '@/lib/orderCodeUtils'
+import { generateOrderCode, getOrderTypePrefix } from '@/lib/orderCodeUtils'
 import { lotService } from '@/services/warehouse/lotService'
 import { normalizeUnit, canonicalizeUnit, isKg } from '@/lib/unitConversion'
+import { formatPeriodLockError } from '@/lib/accountingPeriodUtils'
 
 export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, onClose, editOrderId, duplicateOrderId }: any) {
     const { showToast, showConfirm } = useToast()
@@ -35,6 +36,8 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
     const [images, setImages] = useState<string[]>([])
     // Conversion State
     const [targetUnit, setTargetUnit] = useState<string>('')
+    const [simplePlanId, setSimplePlanId] = useState<string>('')
+    const [simplePlans, setSimplePlans] = useState<Array<{ id: string; code: string; name: string; production_lot_code?: string | null; status?: string }>>([])
     const [createdAt, setCreatedAt] = useState<string>(new Date().toISOString())
 
     // Data State
@@ -48,6 +51,7 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
     const [submitting, setSubmitting] = useState(false)
     const [confirmDialog, setConfirmDialog] = useState<{ isOpen: boolean, title: string, message: string, onConfirm: () => void }>({ isOpen: false, title: '', message: '', onConfirm: () => { } })
     const [unitStockMap, setUnitStockMap] = useState<Map<string, number>>(new Map()) // "productId_unitName" -> balance
+    const originalEditMetaRef = useRef<{ code: string; orderTypeId: string; monthKey: string } | null>(null)
 
     // Helper: Config Check
     const outboundModules = currentSystem?.outbound_modules
@@ -79,6 +83,34 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
         }
     }, [isOpen, systemCode, editOrderId, duplicateOrderId])
 
+    const useCodeByType = hasModule('outbound_code_by_type')
+    const createdAtMonthKey = createdAt ? (() => {
+        const d = new Date(createdAt)
+        return isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${d.getMonth() + 1}`
+    })() : ''
+
+    useEffect(() => {
+        if (!isOpen || !useCodeByType || loadingData) return
+        if (editOrderId) {
+            const orig = originalEditMetaRef.current
+            if (!orig) return
+            if (orderTypeId === orig.orderTypeId && createdAtMonthKey === orig.monthKey) {
+                setCode(orig.code)
+                return
+            }
+        }
+        let cancelled = false
+        const selectedType = orderTypes.find((t: any) => t.id === orderTypeId)
+        const prefix = getOrderTypePrefix(selectedType?.name)
+        generateOrderCode('PXK', systemCode, {
+            orderTypePrefix: prefix || undefined,
+            date: createdAt,
+        }).then(nextCode => {
+            if (!cancelled) setCode(nextCode)
+        })
+        return () => { cancelled = true }
+    }, [isOpen, editOrderId, useCodeByType, loadingData, orderTypeId, orderTypes, createdAtMonthKey, systemCode])
+
     async function fetchOrderDetails(id: string, isDuplicate: boolean = false) {
         try {
             const { data: order, error } = await supabase
@@ -91,6 +123,15 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
             if (!order) return
 
             if (!isDuplicate) {
+                const origDate = order.created_at ? new Date(order.created_at) : null
+                const origMonthKey = origDate && !isNaN(origDate.getTime())
+                    ? `${origDate.getFullYear()}-${origDate.getMonth() + 1}`
+                    : ''
+                originalEditMetaRef.current = {
+                    code: order.code || '',
+                    orderTypeId: order.order_type_id || '',
+                    monthKey: origMonthKey,
+                }
                 setCode(order.code)
             }
             // Khi nhân bản, giữ ngày tạo hiện tại
@@ -111,6 +152,7 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
                 setDriverName(meta.driverName || '')
                 setContainerNumber(meta.containerNumber || '')
                 if (meta.targetUnit) setTargetUnit(meta.targetUnit)
+                if (meta.simplePlanId) setSimplePlanId(meta.simplePlanId)
             }
 
             if (order.items) {
@@ -163,6 +205,7 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
     }
 
     function resetForm() {
+        originalEditMetaRef.current = null
         setItems([])
         setDescription('')
         setCustomerName('')
@@ -176,6 +219,7 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
         setOrderTypeId('')
         setImages([])
         setTargetUnit('')
+        setSimplePlanId('')
         setCreatedAt(new Date().toISOString())
     }
 
@@ -195,15 +239,23 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
                 }
             }
 
-            const [prodRes, branchRes, custRes, invRes, unitRes, typeRes, catRes] = await Promise.all([
+            const [prodRes, branchRes, custRes, invRes, unitRes, typeRes, catRes, plansRes] = await Promise.all([
                 supabase.from('products').select('*, product_units(unit_id, conversion_rate)').eq('system_type', systemCode).order('name'),
                 supabase.from('branches').select('*').order('is_default', { ascending: false }).order('name'),
                 supabase.from('customers').select('*').eq('system_code', systemCode).order('name'),
                 fetch(`/api/inventory?systemType=${systemCode}`).then(res => res.json()),
                 supabase.from('units').select('*').eq('is_active', true).or(`system_code.eq.${systemCode},system_code.is.null`),
                 (supabase.from('order_types') as any).select('*').or(`scope.eq.outbound,scope.eq.both`).or(`system_code.eq.${systemCode},system_code.is.null`).eq('is_active', true).order('created_at', { ascending: true }),
-                supabase.from('categories').select('*').eq('system_type', systemCode).order('name')
+                supabase.from('categories').select('*').eq('system_type', systemCode).order('name'),
+                hasModule('simple_production_plan')
+                    ? (supabase.from('simple_production_plans') as any)
+                        .select('id, code, name, production_lot_code, status')
+                        .eq('system_code', systemCode)
+                        .order('created_at', { ascending: false })
+                        .limit(200)
+                    : Promise.resolve({ data: [] })
             ])
+            if (plansRes && Array.isArray(plansRes.data)) setSimplePlans(plansRes.data)
 
             if (prodRes.data) {
                 let productsWithStock: Product[] = prodRes.data as Product[]
@@ -363,13 +415,16 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
                 }
                 if (initialData.warehouseName) setWarehouseName(initialData.warehouseName)
                 if (initialData.targetUnit) setTargetUnit(initialData.targetUnit)
+                if (initialData.simplePlanId) setSimplePlanId(initialData.simplePlanId)
                 if (initialData.description) setDescription(initialData.description)
             }
             if (!editOrderId && !duplicateOrderId && !initialData?.orderTypeId && !initialData?.orderTypeName) {
                 const defaultType = typeRes.data?.find((t: any) => t.name?.toLowerCase().includes('bán')) || typeRes.data?.[0]
                 if (defaultType) setOrderTypeId(defaultType.id)
             }
-            generateOrderCode('PXK', systemCode).then(setCode)
+            if (!editOrderId && !useCodeByType) {
+                generateOrderCode('PXK', systemCode).then(setCode)
+            }
         } catch (error) {
             console.error(error)
             showToast('Lỗi tải dữ liệu', 'error')
@@ -549,7 +604,29 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
                 order_type_id: orderTypeId || null,
                 images,
                 updated_at: new Date().toISOString(),
-                metadata: { vehicleNumber, driverName, containerNumber, sealNumber, targetUnit },
+                metadata: (() => {
+                    const pickedPlan = simplePlanId ? simplePlans.find(p => p.id === simplePlanId) : null
+                    return {
+                        vehicleNumber,
+                        driverName,
+                        containerNumber,
+                        sealNumber,
+                        targetUnit,
+                        ...(simplePlanId
+                            ? {
+                                  simplePlanId,
+                                  simplePlanCode: pickedPlan?.code || initialData?.simplePlanCode || null,
+                                  simplePlanName: pickedPlan?.name || initialData?.simplePlanName || null,
+                                  simplePlanLotCode: pickedPlan?.production_lot_code || initialData?.simplePlanLotCode || null,
+                              }
+                            : {
+                                  simplePlanId: null,
+                                  simplePlanCode: null,
+                                  simplePlanName: null,
+                                  simplePlanLotCode: null,
+                              }),
+                    }
+                })(),
                 company_id: profile?.company_id || null,
                 created_at: createdAt
             }
@@ -647,7 +724,10 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
             }
 
             if (editOrderId) {
-                const { error: updateError } = await (supabase.from('outbound_orders') as any).update(payload).eq('id', editOrderId)
+                const { error: updateError } = await (supabase.from('outbound_orders') as any).update({
+                    ...payload,
+                    ...(code ? { code } : {}),
+                }).eq('id', editOrderId)
                 if (updateError) throw updateError
                 await supabase.from('outbound_order_items').delete().eq('order_id', editOrderId)
             } else {
@@ -695,7 +775,7 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
             onSuccess(orderId)
             onClose()
         } catch (e: any) {
-            showToast(e.message, 'error')
+            showToast(formatPeriodLockError(e?.message) || e.message, 'error')
         } finally {
             setSubmitting(false)
         }
@@ -764,6 +844,7 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
         orderTypeId, setOrderTypeId,
         images, setImages,
         targetUnit, setTargetUnit,
+        simplePlanId, setSimplePlanId, simplePlans,
         createdAt, setCreatedAt,
         products, customers, branches, units, orderTypes, categories,
         loadingData, submitting, handleSubmit,

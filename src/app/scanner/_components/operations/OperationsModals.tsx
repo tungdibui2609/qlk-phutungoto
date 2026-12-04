@@ -1017,7 +1017,7 @@ export function InterimCloseModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="w-full max-w-md max-h-[90vh] bg-[#0f172a] border border-slate-700 rounded-2xl overflow-hidden flex flex-col">
+      <div className="w-full max-w-md max-h-[88dvh] bg-[#0f172a] border border-slate-700 rounded-2xl overflow-hidden flex flex-col">
         <div className="flex items-center justify-between px-4 py-3 bg-[#1e293b] border-b border-slate-700">
           <div className="flex items-center gap-2">
             <Clock className="w-4 h-4 text-amber-400" />
@@ -1505,7 +1505,7 @@ export function EditJournalModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3">
-      <div className="w-full max-w-md max-h-[90vh] bg-[#0f172a] border border-slate-700 rounded-2xl overflow-hidden flex flex-col">
+      <div className="w-full max-w-md max-h-[88dvh] bg-[#0f172a] border border-slate-700 rounded-2xl overflow-hidden flex flex-col">
         <div className="flex items-center justify-between px-4 py-3 bg-[#1e293b] border-b border-slate-700 shrink-0">
           <div className="min-w-0 pr-2">
             <div className="text-sm font-extrabold text-white truncate">
@@ -1914,7 +1914,7 @@ export function EditSubShiftModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3">
-      <div className="w-full max-w-md max-h-[90vh] bg-[#0f172a] border border-slate-700 rounded-2xl overflow-hidden flex flex-col">
+      <div className="w-full max-w-md max-h-[88dvh] bg-[#0f172a] border border-slate-700 rounded-2xl overflow-hidden flex flex-col">
         <div className="flex items-center justify-between px-4 py-3 bg-[#1e293b] border-b border-slate-700 shrink-0">
           <div>
             <div className="text-sm font-extrabold text-amber-300">

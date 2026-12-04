@@ -49,5 +49,12 @@ export const PRINT_MODULES: PrintModule[] = [
         name: 'In nhanh khổ A5 (Mẫu Excel & Hàng loạt)',
         description: 'Ưu tiên in trực tiếp phiếu nội bộ khổ A5 mẫu Excel cho máy in kim và hỗ trợ tích chọn nhiều phiếu để in liên tiếp.',
         icon: Printer
+    },
+    {
+        id: 'print_internal_production',
+        name: 'Phiếu nội bộ sản xuất (KHSX & Số lô)',
+        description: 'Mẫu in phiếu nhập/xuất nội bộ phiên bản sản xuất có thông tin Kế hoạch Sản xuất, cột Số Lô từng dòng và hỗ trợ xuất Excel.',
+        icon: Printer,
+        is_basic: true
     }
 ]

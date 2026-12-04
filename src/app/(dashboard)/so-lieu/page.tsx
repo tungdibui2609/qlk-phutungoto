@@ -1793,7 +1793,13 @@ export default function SoLieuPage() {
 
     // Chuẩn bị dữ liệu phiếu kết toán Nhập / Xuất từ công việc đã chọn (Dựa trực tiếp vào MÃ SẢN PHẨM / ID đã ghim)
     const buildSettlementData = (shift: any, rows: any[], type: 'in' | 'out') =>
-        buildSettlementDataForShift(shift, rows, type, allProducts)
+        buildSettlementDataForShift(
+            shift,
+            rows,
+            type,
+            allProducts,
+            shift?.simple_plan_id ? simplePlansById[shift.simple_plan_id] || null : null
+        )
 
     // Mở Modal làm phiếu kết toán trực tiếp ngay tại trang Số Liệu
     const handleOpenInboundModal = (shift: any, rows: any[]) => {
@@ -3342,11 +3348,12 @@ export default function SoLieuPage() {
             const list = (data || []) as any[]
 
             const units_summary: Record<string, { sent: number; received: number }> = {}
-            const products_summary: Record<string, { product_name: string; unit: string; in_qty: number; out_qty: number }> = {}
+            const products_summary: Record<string, { product_name: string; unit: string; lot_code?: string; in_qty: number; out_qty: number }> = {}
 
             list.forEach(j => {
                 const unit = j.unit || 'Thùng'
                 const pName = j.item_name || 'Hàng hóa'
+                const lotCode = extractLotCodeFromNotes(j.notes)
                 const isImport = j.to_department === 'Kho'
                 const qty = j.quantity_sent || 0
 
@@ -3359,9 +3366,9 @@ export default function SoLieuPage() {
                     units_summary[unit].sent += qty
                 }
 
-                const pKey = `${pName}_${unit}`
+                const pKey = lotCode ? `${pName}_${unit}_LOT_${lotCode}` : `${pName}_${unit}`
                 if (!products_summary[pKey]) {
-                    products_summary[pKey] = { product_name: pName, unit, in_qty: 0, out_qty: 0 }
+                    products_summary[pKey] = { product_name: pName, unit, lot_code: lotCode || undefined, in_qty: 0, out_qty: 0 }
                 }
                 if (isImport) {
                     products_summary[pKey].in_qty += qty
@@ -3443,11 +3450,12 @@ export default function SoLieuPage() {
             const list = (data || []) as any[]
 
             const units_summary: Record<string, { sent: number; received: number }> = {}
-            const products_summary: Record<string, { product_name: string; unit: string; in_qty: number; out_qty: number }> = {}
+            const products_summary: Record<string, { product_name: string; unit: string; lot_code?: string; in_qty: number; out_qty: number }> = {}
 
             list.forEach(j => {
                 const unit = j.unit || 'Thùng'
                 const pName = j.item_name || 'Hàng hóa'
+                const lotCode = extractLotCodeFromNotes(j.notes)
                 const isImport = j.to_department === 'Kho'
                 const qty = j.quantity_sent || 0
 
@@ -3460,9 +3468,9 @@ export default function SoLieuPage() {
                     units_summary[unit].sent += qty
                 }
 
-                const pKey = `${pName}_${unit}`
+                const pKey = lotCode ? `${pName}_${unit}_LOT_${lotCode}` : `${pName}_${unit}`
                 if (!products_summary[pKey]) {
-                    products_summary[pKey] = { product_name: pName, unit, in_qty: 0, out_qty: 0 }
+                    products_summary[pKey] = { product_name: pName, unit, lot_code: lotCode || undefined, in_qty: 0, out_qty: 0 }
                 }
                 if (isImport) {
                     products_summary[pKey].in_qty += qty
@@ -3510,11 +3518,12 @@ export default function SoLieuPage() {
 
                 if (remList && remList.length > 0) {
                     const units_summary: Record<string, { sent: number; received: number }> = {}
-                    const products_summary: Record<string, { product_name: string; unit: string; in_qty: number; out_qty: number }> = {}
+                    const products_summary: Record<string, { product_name: string; unit: string; lot_code?: string; in_qty: number; out_qty: number }> = {}
 
                     remList.forEach((j: any) => {
                         const unit = j.unit || 'Thùng'
                         const pName = j.item_name || 'Hàng hóa'
+                        const lotCode = extractLotCodeFromNotes(j.notes)
                         const isImport = j.to_department === 'Kho'
                         const qty = Number(j.quantity_sent) || 0
 
@@ -3522,8 +3531,8 @@ export default function SoLieuPage() {
                         if (isImport) units_summary[unit].received += qty
                         else units_summary[unit].sent += qty
 
-                        const pKey = `${pName}_${unit}`
-                        if (!products_summary[pKey]) products_summary[pKey] = { product_name: pName, unit, in_qty: 0, out_qty: 0 }
+                        const pKey = lotCode ? `${pName}_${unit}_LOT_${lotCode}` : `${pName}_${unit}`
+                        if (!products_summary[pKey]) products_summary[pKey] = { product_name: pName, unit, lot_code: lotCode || undefined, in_qty: 0, out_qty: 0 }
                         if (isImport) products_summary[pKey].in_qty += qty
                         else products_summary[pKey].out_qty += qty
                     })

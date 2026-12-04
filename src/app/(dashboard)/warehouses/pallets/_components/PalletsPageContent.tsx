@@ -60,6 +60,13 @@ import {
 export type { ApproveLotProductLine }
 export { STAMP_CODE_TO_SKU_MAP }
 
+const INACTIVE_LOT_STATUSES = new Set(['exported', 'hidden', 'deleted'])
+
+const isInactiveLotStatus = (status?: string | null): boolean => {
+    if (!status) return false
+    return INACTIVE_LOT_STATUSES.has(status.trim().toLowerCase())
+}
+
 export default function PalletsPageContent() {
     const { currentSystem } = useSystem()
     const { profile } = useUser()
@@ -404,6 +411,7 @@ export default function PalletsPageContent() {
                             `)
                             .eq('system_code', currentSystem.code)
                             .in('daily_seq', neededSeqs)
+                            .or('status.is.null,status.not.in.(exported,hidden,deleted)')
                     )
                 }
                 if (neededCodes.length > 0) {
@@ -442,6 +450,7 @@ export default function PalletsPageContent() {
                             `)
                             .eq('system_code', currentSystem.code)
                             .in('code', neededCodes)
+                            .or('status.is.null,status.not.in.(exported,hidden,deleted)')
                     )
                 }
 
@@ -462,22 +471,24 @@ export default function PalletsPageContent() {
                 }
             }
 
-            // 2.3 Lưu danh sách LOT hoàn chỉnh cho việc Ghép & Khớp thông minh
-            const activeLotsList = allLots.map((l: any) => {
-                const existingBoxes = Array.isArray(l.box_labels) ? l.box_labels : []
-                const existingWeight = existingBoxes.reduce((sum: number, b: any) => sum + (Number(b.quantity) || 0), 0)
-                return {
-                    id: l.id,
-                    code: l.code,
-                    daily_seq: l.daily_seq,
-                    status: l.status,
-                    quantity: Number(l.quantity) || 0,
-                    created_at: l.created_at,
-                    product_name: l.products?.name || '',
-                    existingBoxesCount: existingBoxes.length,
-                    existingTotalWeight: existingWeight
-                }
-            })
+            // 2.3 Lưu danh sách LOT đang hoạt động (bỏ qua LOT đã xuất bán / ẩn / xóa) cho việc Ghép & Khớp thông minh
+            const activeLotsList = allLots
+                .filter((l: any) => !isInactiveLotStatus(l.status))
+                .map((l: any) => {
+                    const existingBoxes = Array.isArray(l.box_labels) ? l.box_labels : []
+                    const existingWeight = existingBoxes.reduce((sum: number, b: any) => sum + (Number(b.quantity) || 0), 0)
+                    return {
+                        id: l.id,
+                        code: l.code,
+                        daily_seq: l.daily_seq,
+                        status: l.status,
+                        quantity: Number(l.quantity) || 0,
+                        created_at: l.created_at,
+                        product_name: l.products?.name || '',
+                        existingBoxesCount: existingBoxes.length,
+                        existingTotalWeight: existingWeight
+                    }
+                })
             setAllActiveLots(activeLotsList)
 
             const groups: UnlinkedPalletGroup[] = []
@@ -850,7 +861,7 @@ export default function PalletsPageContent() {
     // ACTIONS: AUTO-LINK ALL MATCHED PALLETS (Tự động kết nối tất cả)
     // ─────────────────────────────────────────────────────────────
     const handleAutoLinkAll = async () => {
-        const eligible = unlinkedGroups.filter(g => !!g.matchedLot)
+        const eligible = unlinkedGroups.filter(g => !!g.matchedLot && !g.isConflict)
         if (eligible.length === 0) {
             showToast('Không có Pallet nào có STT khớp với các LOT hiện tại trên Web mẹ.', 'warning')
             return
@@ -1194,8 +1205,7 @@ export default function PalletsPageContent() {
                     .select('id, code, inbound_date')
                     .eq('system_code', currentSystem.code)
                     .eq('daily_seq', dailySeqVal)
-                    .neq('status', 'hidden')
-                    .neq('status', 'exported')
+                    .or('status.is.null,status.not.in.(exported,hidden,deleted)')
                     .limit(1)
 
                 if (existLots && existLots.length > 0) {
@@ -1605,8 +1615,7 @@ export default function PalletsPageContent() {
                 .select('id, code')
                 .eq('system_code', currentSystem.code)
                 .eq('daily_seq', dailySeqVal)
-                .neq('status', 'hidden')
-                .neq('status', 'exported')
+                .or('status.is.null,status.not.in.(exported,hidden,deleted)')
                 .limit(1)
 
             if (existLots && existLots.length > 0) {

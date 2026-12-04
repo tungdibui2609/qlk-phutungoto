@@ -3647,7 +3647,7 @@ export function OperationsDataTab({
         >
           <div
             onClick={e => e.stopPropagation()}
-            className="w-full max-w-md bg-[#0f172a] border-t sm:border border-slate-700 rounded-t-3xl sm:rounded-2xl p-4 space-y-3"
+            className="w-full max-w-md max-h-[88dvh] overflow-y-auto no-scrollbar bg-[#0f172a] border-t sm:border border-slate-700 rounded-t-3xl sm:rounded-2xl p-4 space-y-3"
           >
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
               <div className="min-w-0">

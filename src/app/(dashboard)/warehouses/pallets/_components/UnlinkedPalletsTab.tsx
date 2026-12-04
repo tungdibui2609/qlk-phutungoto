@@ -178,7 +178,7 @@ export function UnlinkedPalletsTab({
     )
 
     const matchedCount = useMemo(
-        () => unlinkedGroups.filter(g => !!g.matchedLot).length,
+        () => unlinkedGroups.filter(g => !!g.matchedLot && !g.isConflict).length,
         [unlinkedGroups]
     )
 

@@ -401,6 +401,24 @@ export default function OutboundOrderDetailModal({ order, onClose, onUpdate }: O
                             )}
 
                             {/* Description - full width */}
+                            {(order.metadata?.simplePlanCode || order.metadata?.simplePlanName) && (
+                                <div className="md:col-span-2 border-t border-stone-200 dark:border-zinc-700 pt-4">
+                                    <label className="text-xs font-semibold text-violet-600 dark:text-violet-400 uppercase">Kế hoạch Sản xuất</label>
+                                    <div className="flex flex-wrap items-center gap-2 mt-1">
+                                        {order.metadata?.simplePlanCode && (
+                                            <span className="px-2 py-0.5 rounded bg-orange-50 dark:bg-orange-950/40 border border-orange-200 dark:border-orange-800 font-mono text-xs font-bold text-orange-700 dark:text-orange-300">
+                                                {order.metadata.simplePlanCode}
+                                            </span>
+                                        )}
+                                        {order.metadata?.simplePlanName && (
+                                            <span className="font-semibold text-sm text-stone-900 dark:text-gray-100">
+                                                {order.metadata.simplePlanName}
+                                            </span>
+                                        )}
+                                    </div>
+                                </div>
+                            )}
+
                             <div className="md:col-span-2 border-t border-stone-200 dark:border-zinc-700 pt-4">
                                 <label className="text-xs font-semibold text-stone-400 uppercase">Diễn giải / Lý do</label>
                                 <p className="font-medium text-stone-900 dark:text-gray-200 flex items-start gap-2 mt-1">
@@ -670,6 +688,21 @@ export default function OutboundOrderDetailModal({ order, onClose, onUpdate }: O
                                                 <div className="text-xs text-stone-500">Không có đơn giá, thành tiền</div>
                                             </div>
                                         </button>
+                                        {hasModule('print_internal_production') && (
+                                            <button
+                                                onClick={() => {
+                                                    window.open(`/print/production-order?id=${order.id}&kind=outbound`, '_blank')
+                                                    setShowPrintMenu(false)
+                                                }}
+                                                className="w-full px-4 py-3 text-left hover:bg-violet-50 dark:hover:bg-violet-950/30 flex items-center gap-3 text-stone-700 dark:text-gray-200 border-t border-stone-100 dark:border-zinc-700"
+                                            >
+                                                <Printer size={16} className="text-violet-600" />
+                                                <div>
+                                                    <div className="font-medium text-violet-700 dark:text-violet-300">Nội bộ (Sản xuất)</div>
+                                                    <div className="text-xs text-stone-500">Có KHSX, Số lô & Xuất Excel</div>
+                                                </div>
+                                            </button>
+                                        )}
                                         <button
                                             onClick={() => {
                                                 window.open(`/print/outbound?id=${order.id}&type=official`, '_blank')

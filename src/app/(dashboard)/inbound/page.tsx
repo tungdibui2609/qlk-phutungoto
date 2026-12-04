@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabaseClient'
 import { useToast } from '@/components/ui/ToastProvider'
 import { useSystem } from '@/contexts/SystemContext'
-import { Plus, Search, FileDown, Inbox, Package, Filter, MoreHorizontal, ArrowRight, ExternalLink, Edit2, Trash2, RotateCcw, FileText, FileSpreadsheet, CheckSquare, Square, Download, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, Printer, Eye, X, ChevronDown } from 'lucide-react'
+import { Plus, Search, FileDown, Inbox, Package, Filter, MoreHorizontal, ArrowRight, ExternalLink, Edit2, Trash2, RotateCcw, FileText, FileSpreadsheet, CheckSquare, Square, Download, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, Printer, Eye, X, ChevronDown, Lock } from 'lucide-react'
 import InboundOrderModal from '@/components/inventory/inbound/InboundOrderModal'
 import InboundOrderDetailModal from './InboundOrderDetailModal'
 import { LotInboundBuffer } from '@/components/warehouse/lots/LotInboundBuffer'
@@ -12,11 +12,15 @@ import { format } from 'date-fns'
 import { vi } from 'date-fns/locale'
 import DailyExportModal from '@/components/inventory/shared/DailyExportModal'
 import { getOrderTypeBadgeColor } from '@/lib/orderTypeUtils'
+import { formatPeriodLockError, formatDateVN } from '@/lib/accountingPeriodUtils'
+import { useAccountingLockDate } from '@/hooks/useAccountingLockDate'
 
 export default function InboundPage() {
     const { showToast } = useToast()
     const { systemType, currentSystem, hasModule } = useSystem()
     const useA5BatchPrint = hasModule('print_a5_batch')
+    const hasAccountingPeriodLock = hasModule('accounting_period_lock')
+    const { activePeriod, activeLockDate } = useAccountingLockDate(systemType, hasAccountingPeriodLock)
     const [orders, setOrders] = useState<any[]>([])
     const [loading, setLoading] = useState(true)
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
@@ -494,7 +498,7 @@ export default function InboundPage() {
             fetchOrders()
             updateBufferCount()
         } catch (error: any) {
-            showToast('Lỗi khi xóa phiếu: ' + error.message, 'error')
+            showToast(formatPeriodLockError(error?.message) || ('Lỗi khi xóa phiếu: ' + error.message), 'error')
         }
     }
 
@@ -510,7 +514,7 @@ export default function InboundPage() {
             showToast(`Phiếu ${code} đã quay lại trạng thái Chờ duyệt`, 'success')
             fetchOrders()
         } catch (error: any) {
-            showToast('Lỗi khi cập nhật trạng thái: ' + error.message, 'error')
+            showToast(formatPeriodLockError(error?.message) || ('Lỗi khi cập nhật trạng thái: ' + error.message), 'error')
         }
     }
 
@@ -628,6 +632,15 @@ export default function InboundPage() {
 
     return (
         <div className="p-6 space-y-6">
+            {hasAccountingPeriodLock && activeLockDate && (
+                <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200">
+                    <Lock className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <span>
+                        Phân hệ đang <strong>khóa sổ kế toán đến hết ngày {formatDateVN(activeLockDate)}</strong>
+                        {activePeriod?.name ? ` (${activePeriod.name})` : ''}. Không thể thêm, sửa, xóa hoặc hủy duyệt phiếu nhập có ngày ≤ {formatDateVN(activeLockDate)}.
+                    </span>
+                </div>
+            )}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
                     <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white">Quản lý Nhập kho</h1>

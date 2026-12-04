@@ -54,6 +54,61 @@ export async function GET(request: Request) {
 
         const PAGE_SIZE = 1000;
 
+        // 0. Kiểm tra kỳ khóa sổ & chốt tồn đầu kỳ gần nhất của phân hệ (nếu bảng đã tồn tại)
+        let activePeriod: any = null;
+        let basePeriod: any = null;
+        let basePeriodEndIso: string | null = null;
+        try {
+            const { data: lockedPeriods, error: periodErr } = await (supabase.from('accounting_periods' as any) as any)
+                .select('id, name, closing_date, status, locked_by_name, locked_at, snapshot_count')
+                .eq('system_code', normalizedSystemType)
+                .eq('status', 'locked')
+                .order('closing_date', { ascending: false });
+
+            if (!periodErr && Array.isArray(lockedPeriods) && lockedPeriods.length > 0) {
+                activePeriod = lockedPeriods[0];
+                if (from) {
+                    // Chỉ dùng snapshot của kỳ khóa liền trước dateFrom để giữ nguyên tra cứu quá khứ
+                    basePeriod = lockedPeriods.find((p: any) => p.closing_date < from) || null;
+                } else if (to) {
+                    // Dùng kỳ khóa gần nhất <= dateTo (nếu chọn đúng ngày chốt sổ 30/11 thì hiện đúng bộ số đã chốt)
+                    basePeriod = lockedPeriods.find((p: any) => p.closing_date <= to) || null;
+                } else {
+                    // Xem mặc định: dùng kỳ khóa mới nhất làm Tồn đầu kỳ
+                    basePeriod = activePeriod;
+                }
+                if (basePeriod) {
+                    basePeriodEndIso = `${basePeriod.closing_date}T23:59:59.999+07:00`;
+                }
+            }
+        } catch {
+            // Bảng accounting_periods chưa migrate -> giữ nguyên luồng cũ an toàn
+        }
+
+        const fetchBaseSnapshots = async () => {
+            if (!basePeriod) return [];
+            let allSnaps: any[] = [];
+            let currentFrom = 0;
+            while (true) {
+                const { data, error } = await (supabase.from('accounting_period_snapshots' as any) as any)
+                    .select('warehouse_name, product_id, unit, unit_canonical, category_id, category_name, closing_quantity, lot_breakdown')
+                    .eq('period_id', basePeriod.id)
+                    .order('id', { ascending: true })
+                    .range(currentFrom, currentFrom + PAGE_SIZE - 1);
+                if (error || !data || data.length === 0) break;
+
+                let filtered = data as any[];
+                if (warehouse && warehouse !== 'Tất cả') {
+                    const targetNorm = normalizeWarehouseName(warehouse);
+                    filtered = filtered.filter((s: any) => normalizeWarehouseName(s.warehouse_name) === targetNorm);
+                }
+                allSnaps = allSnaps.concat(filtered);
+                if (data.length < PAGE_SIZE) break;
+                currentFrom += PAGE_SIZE;
+            }
+            return allSnaps;
+        };
+
         // Helper to fetch order items with pagination
         const fetchOrderItems = async (tableName: 'inbound_order_items' | 'outbound_order_items') => {
             let allItems: any[] = [];
@@ -80,8 +135,12 @@ export async function GET(request: Request) {
                     .order('id', { ascending: true })
                     .range(currentFrom, currentFrom + PAGE_SIZE - 1);
 
+                if (basePeriodEndIso) {
+                    query = query.gt('order.created_at', basePeriodEndIso)
+                }
+
                 if (to) {
-                    query = query.lte('order.created_at', `${to} 23:59:59`)
+                    query = query.lte('order.created_at', `${to}T23:59:59.999+07:00`)
                 }
 
                 const { data, error } = await query;
@@ -180,7 +239,8 @@ export async function GET(request: Request) {
             unitsData,
             prodUnitsData,
             categoriesData,
-            activeLotsData
+            activeLotsData,
+            baseSnapshotsData
         ] = await Promise.all([
             fetchOrderItems('inbound_order_items'),
             fetchOrderItems('outbound_order_items'),
@@ -188,7 +248,8 @@ export async function GET(request: Request) {
             fetchAllWithPagination('units'),
             fetchAllWithPagination('product_units'),
             fetchAllWithPagination('categories'),
-            fetchActiveLots()
+            fetchActiveLots(),
+            fetchBaseSnapshots()
         ]);
 
         // 3. Conditional fetch for search-related data
@@ -325,11 +386,12 @@ export async function GET(request: Request) {
             )
 
             const isBaseKg = isKg(baseUnitName)
+            const wKey = normalizeWarehouseName(wName) || wName
 
             if (targetUnitId && isConvertible) {
                 // CONVERTIBLE
                 unitIdVal = targetUnitId
-                key = `${pid}_${wName}_${targetUnitId}_${cid || 'null'}`
+                key = `${pid}_${wKey}_${targetUnitId}_${cid || 'null'}`
                 // Display the suffix if the target unit is not already formatted and has a weight factor (only if base unit is Kg)
                 const rate = conversionMap.get(pid)?.get(targetUnitId)
                 const suffix = (rate && rate > 1 && !targetUnit!.name.includes('(') && isBaseKg) ? ` (${rate}kg)` : ''
@@ -339,7 +401,6 @@ export async function GET(request: Request) {
                 // NOT CONVERTIBLE or NO TARGET UNIT
                 const canonicalUName = canonicalizeUnit(uName)
                 unitIdVal = unitNameMap.get(canonicalUName) || null
-                key = `${pid}_${wName}_${uName}_${cid || 'null'}`
                 if (targetUnitId) {
                     isUnconvertible = true
                 }
@@ -359,6 +420,11 @@ export async function GET(request: Request) {
                 if (rate && rate > 1 && !unitDisplay.includes('(') && isBaseKg) {
                     unitDisplay = uName + ` (${rate}kg)`
                 }
+
+                // Gom nhóm theo đơn vị đã chuẩn hóa (không phân biệt hoa/thường và khoảng trắng,
+                // ví dụ "Thùng (20 Kg)" và "Thùng (20kg)", hoặc "Thùng" sau khi gắn quy cách "Thùng (20kg)")
+                const canonicalUnitKey = canonicalizeUnit(unitDisplay) || canonicalUName
+                key = `${pid}_${wKey}_${canonicalUnitKey}_${cid || 'null'}`
             }
 
             if (!inventoryMap.has(key)) {
@@ -423,6 +489,93 @@ export async function GET(request: Request) {
             if (type === 'in') lotEntry.balance += quantity
             else lotEntry.balance -= quantity
         }
+
+            // Process Base Period Snapshots (Tồn đầu kỳ đã chốt sổ)
+            ; (baseSnapshotsData as any[])?.forEach((snap: any) => {
+                const pid = snap.product_id || 'unknown'
+                const wName = snap.warehouse_name || 'Unknown'
+                const wKey = normalizeWarehouseName(wName) || wName
+                const uName = snap.unit || ''
+                const prod = productMap.get(pid)
+                const baseUnitName = prod?.unit || null
+                const cid = snap.category_id || prod?.category_id || null
+                const cName = snap.category_name || (cid ? categoryMap.get(cid) || null : null)
+
+                const isTargetKg = targetUnit && isKg(targetUnit.name)
+                const hasWeightSuffix = extractWeightFromName(uName) !== null
+                const isConvertible = targetUnitId && prod && (
+                    baseUnitName?.toLowerCase() === targetUnit?.name?.toLowerCase() ||
+                    conversionMap.get(pid)?.has(targetUnitId) ||
+                    (isTargetKg && hasWeightSuffix)
+                )
+                const isBaseKg = isKg(baseUnitName)
+
+                let key = ''
+                let unitDisplay = uName
+                let unitIdVal: string | null = null
+                let isUnconvertible = false
+                let openingQty = Number(snap.closing_quantity || 0)
+
+                if (targetUnitId && isConvertible) {
+                    unitIdVal = targetUnitId
+                    key = `${pid}_${wKey}_${targetUnitId}_${cid || 'null'}`
+                    const rate = conversionMap.get(pid)?.get(targetUnitId)
+                    const suffix = (rate && rate > 1 && !targetUnit!.name.includes('(') && isBaseKg) ? ` (${rate}kg)` : ''
+                    unitDisplay = targetUnit!.name + suffix
+                    openingQty = convertUnitLogic(pid, uName, targetUnit!.name, openingQty, baseUnitName, unitNameMap, conversionMap)
+                } else {
+                    const canonicalUName = snap.unit_canonical || canonicalizeUnit(uName)
+                    unitIdVal = unitNameMap.get(canonicalUName) || null
+                    if (targetUnitId) isUnconvertible = true
+                    const canonicalUnitKey = canonicalizeUnit(unitDisplay) || canonicalUName
+                    key = `${pid}_${wKey}_${canonicalUnitKey}_${cid || 'null'}`
+                }
+
+                if (!inventoryMap.has(key)) {
+                    inventoryMap.set(key, {
+                        productId: pid,
+                        productCode: prod?.sku || 'N/A',
+                        productName: prod?.name || 'Unknown',
+                        internalCode: prod?.internal_code || null,
+                        internalName: prod?.internal_name || null,
+                        warehouse: wName,
+                        unit: unitDisplay,
+                        unitId: unitIdVal,
+                        unitRaw: uName,
+                        opening: 0,
+                        qtyIn: 0,
+                        qtyOut: 0,
+                        balance: 0,
+                        categoryName: cName,
+                        categoryId: cid,
+                        isUnconvertible
+                    })
+                }
+
+                const entry = inventoryMap.get(key)!
+                entry.opening += openingQty
+                entry.balance += openingQty
+
+                // Nạp tồn đầu kỳ chi tiết theo Số Lô (nếu có)
+                if (Array.isArray(snap.lot_breakdown) && snap.lot_breakdown.length > 0) {
+                    if (!lotBreakdownMap.has(key)) lotBreakdownMap.set(key, new Map())
+                    const prodLots = lotBreakdownMap.get(key)!
+                    snap.lot_breakdown.forEach((lb: any) => {
+                        const lotCode = lb.lotCode || ''
+                        const lotKey = lotCode || '__NO_LOT__'
+                        let lQty = Number(lb.balance || 0)
+                        if (targetUnitId && isConvertible) {
+                            lQty = convertUnitLogic(pid, uName, targetUnit!.name, lQty, baseUnitName, unitNameMap, conversionMap)
+                        }
+                        if (!prodLots.has(lotKey)) {
+                            prodLots.set(lotKey, { lotCode, opening: 0, qtyIn: 0, qtyOut: 0, balance: 0 })
+                        }
+                        const lotEntry = prodLots.get(lotKey)!
+                        lotEntry.opening += lQty
+                        lotEntry.balance += lQty
+                    })
+                }
+            })
 
             // Process Inbound
             ; (inboundItems as any[])?.forEach(item => processItem(item, 'in', new Date(item.order.created_at)))
@@ -652,7 +805,12 @@ export async function GET(request: Request) {
             return a.productName.localeCompare(b.productName)
         })
 
-        return NextResponse.json({ ok: true, items: result })
+        return NextResponse.json({
+            ok: true,
+            items: result,
+            activePeriod,
+            basePeriodUsed: basePeriod,
+        })
     } catch (error: any) {
         return NextResponse.json(
             { ok: false, error: error.message },

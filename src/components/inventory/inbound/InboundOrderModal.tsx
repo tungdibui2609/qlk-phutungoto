@@ -28,6 +28,7 @@ export default function InboundOrderModal(props: OrderFormProps<any>) {
         orderTypeId, setOrderTypeId,
         images, setImages,
         targetUnit, setTargetUnit,
+        simplePlanId, setSimplePlanId, simplePlans,
         createdAt, setCreatedAt,
         products, suppliers, branches, units, orderTypes, categories,
         loadingData, submitting, handleSubmit,
@@ -205,6 +206,27 @@ export default function InboundOrderModal(props: OrderFormProps<any>) {
                                 <option value="">-- Không quy đổi --</option>
                                 {units.map(u => (
                                     <option key={u.id} value={u.name}>{u.name}</option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
+
+                    {/* Liên kết Kế hoạch Sản xuất */}
+                    {hasModule('simple_production_plan') && (
+                        <div className="sm:col-span-2">
+                            <label className="block text-[11px] font-semibold text-violet-700 dark:text-violet-400 mb-1">
+                                Kế hoạch Sản xuất
+                            </label>
+                            <select
+                                value={simplePlanId}
+                                onChange={(e) => setSimplePlanId(e.target.value)}
+                                className="w-full h-9 px-3 text-xs font-medium bg-white dark:bg-zinc-800 border border-violet-200 dark:border-violet-800 rounded-lg focus:outline-none focus:ring-1 focus:ring-violet-500 text-stone-900 dark:text-white"
+                            >
+                                <option value="">-- Không liên kết kế hoạch --</option>
+                                {simplePlans.map(p => (
+                                    <option key={p.id} value={p.id}>
+                                        {p.code} — {p.name}
+                                    </option>
                                 ))}
                             </select>
                         </div>

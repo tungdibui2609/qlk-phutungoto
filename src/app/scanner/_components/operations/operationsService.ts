@@ -1065,18 +1065,19 @@ export async function updateShiftPinnedProducts(
 function computeSummariesFromJournals(journals: JournalRecord[]) {
   const productsSummary: Record<
     string,
-    { product_name: string; unit: string; in_qty: number; out_qty: number; count: number }
+    { product_name: string; unit: string; lot_code?: string; in_qty: number; out_qty: number; count: number }
   > = {}
   const unitsSummary: Record<string, { in_qty: number; out_qty: number; count: number }> = {}
 
   for (const j of journals) {
     const pName = (j.item_name || 'Sản phẩm').trim()
     const uName = (j.unit || 'Thùng').trim()
-    const key = `${pName}___${uName}`
+    const lotCode = extractLotCodeFromNotes(j.notes)
+    const key = lotCode ? `${pName}___${uName}___LOT_${lotCode}` : `${pName}___${uName}`
     const qty = Number(j.quantity_sent) || 0
 
     if (!productsSummary[key]) {
-      productsSummary[key] = { product_name: pName, unit: uName, in_qty: 0, out_qty: 0, count: 0 }
+      productsSummary[key] = { product_name: pName, unit: uName, lot_code: lotCode || undefined, in_qty: 0, out_qty: 0, count: 0 }
     }
     if (j.direction === 'in') {
       productsSummary[key].in_qty = Number((productsSummary[key].in_qty + qty).toFixed(2))

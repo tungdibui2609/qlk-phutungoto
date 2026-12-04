@@ -36,10 +36,15 @@ import {
     Truck,
     Info,
     Sparkles,
-    ShieldCheck
+    ShieldCheck,
+    Edit3,
+    Loader2,
+    CheckSquare,
+    Square
 } from 'lucide-react'
 import { decodeSTT } from '@/lib/numberUtils'
 import { syncDatesFromBoxesToLot } from '@/lib/lotDateSync'
+import { parseDateToISO, validateAndFormatDate } from '@/lib/dateUtils'
 
 // Color theme system matching stamp rules
 const COLOR_THEMES: Record<string, { label: string; hexPreview: string; bgClass: string; textClass: string; borderClass: string }> = {
@@ -441,6 +446,125 @@ function decodeBoxItem(box: any, dictMap: Record<string, Record<string, string>>
     }
 }
 
+/**
+ * Chuẩn hóa chuỗi ngày (DD/MM, DD/MM/YYYY, YYYY-MM-DD) sang ISO YYYY-MM-DD an toàn cho DB
+ */
+function normalizeDateForMeta(dateStr?: string | null): string | null {
+    if (!dateStr || typeof dateStr !== 'string') return null
+    const trimmed = dateStr.trim()
+    if (!trimmed) return null
+    const iso = parseDateToISO(trimmed)
+    if (iso) return iso
+    const dmMatch = trimmed.match(/^(\d{1,2})[\/\-](\d{1,2})$/)
+    if (dmMatch) {
+        const [, dStr, mStr] = dmMatch
+        const currentYear = new Date().getFullYear()
+        return validateAndFormatDate(currentYear, parseInt(mStr, 10), parseInt(dStr, 10))
+    }
+    return null
+}
+
+/**
+ * Giải mã lại toàn bộ metadata của thùng dấu mực dựa trên dictMap (DB + mặc định) và activeFormat
+ */
+function applyStampDecodeWithDict(
+    meta: Record<string, any>,
+    dictMap: Record<string, Record<string, string>>,
+    activeFormat: any
+): Record<string, any> {
+    const next: Record<string, any> = { ...meta, scan_type: 'stamp' }
+    const l2Config = activeFormat?.line2_config || DEFAULT_LINE2_CONFIG
+
+    // 1. Giải mã Dòng 1
+    if (next.stamp_line1) {
+        const cleanL1 = String(next.stamp_line1).trim()
+        const l1Digits = cleanL1.replace(/\D/g, '')
+
+        if (l1Digits.length >= 12) {
+            const spec12 = l1Digits.substring(0, 12)
+            const matchName = dictMap['special_12']?.[spec12] || DEFAULT_DICT['special_12']?.[spec12]
+            next.sku = spec12
+            if (matchName) {
+                next.product_name = matchName
+                next.special_12_code = spec12
+                next.special_12_name = matchName
+                const nameParts = matchName.split(' - ').map((s: string) => s.trim())
+                if (nameParts.length >= 2) {
+                    next.spec = nameParts.slice(1).join(' - ')
+                }
+            } else {
+                delete next.special_12_code
+                delete next.special_12_name
+                const fruitCode = l1Digits.substring(0, 1)
+                const styleCode = l1Digits.substring(1, 3)
+                const varCode = l1Digits.substring(3, 5)
+                const gradeCode = l1Digits.substring(5, 7)
+                const specCode = l1Digits.substring(7, 9)
+                const methodCode = l1Digits.substring(9, 12)
+
+                const lookup = (cat: string, code: string) => dictMap[cat]?.[code] || DEFAULT_DICT[cat]?.[code] || ''
+                const fruitName = lookup('fruit_type', fruitCode)
+                const styleName = lookup('freeze_style', styleCode)
+                const varName = lookup('variety', varCode)
+                const gradeName = lookup('product_grade', gradeCode)
+                const specName = lookup('package_spec', specCode)
+                const methodName = lookup('freeze_method', methodCode)
+
+                const title = [fruitName, styleName, varName, gradeName].filter(Boolean).join(' ')
+                if (title) next.product_name = title
+                if (specName || methodName) next.spec = [specName, methodName].filter(Boolean).join(' - ')
+            }
+        }
+    }
+
+    // 2. Giải mã Dòng 2
+    const l2Digits = String(next.stamp_line2 || '').replace(/\D/g, '')
+    const lookupL2 = (cat: string, code: string) => dictMap[cat]?.[code] || DEFAULT_DICT[cat]?.[code] || ''
+
+    if (l2Digits.length >= 1) {
+        const fField = (l2Config.fields || []).find((f: any) => f.key === 'factory')
+        const fCode = fField ? l2Digits.substring(fField.start, fField.start + fField.length) : l2Digits.substring(0, 1)
+        const fName = lookupL2('factory', fCode) || `Nhà máy ${fCode}`
+        next.shift_group = fName
+        next.production_place = fName
+        next.factory = fName
+    }
+    if (l2Digits.length >= 5) {
+        const dd = l2Digits.substring(1, 3)
+        const mm = l2Digits.substring(3, 5)
+        const pkg = normalizeDateForMeta(`${dd}/${mm}`)
+        if (pkg) next.packaging_date = pkg
+    }
+    if (l2Digits.length >= 11) {
+        const dd = l2Digits.substring(5, 7)
+        const mm = l2Digits.substring(7, 9)
+        const yy = l2Digits.substring(9, 11)
+        let raw = normalizeDateForMeta(`${dd}/${mm}/20${yy}`)
+        if (!raw && l2Digits.length >= 12) {
+            const altDd = l2Digits.substring(6, 8)
+            const altMm = l2Digits.substring(8, 10)
+            const altYy = l2Digits.substring(10, 12)
+            raw = normalizeDateForMeta(`${altDd}/${altMm}/20${altYy}`)
+        }
+        if (raw) next.raw_material_date = raw
+    }
+    if (l2Digits.length >= 14) {
+        const sCode = l2Digits.substring(11, 14)
+        next.supplier = sCode
+        next.supplier_code = sCode
+
+        const pCode = l2Digits.length >= 16 ? l2Digits.substring(14, 16) : l2Digits.slice(-2)
+        const pName = lookupL2('province', pCode) || `Tỉnh mã ${pCode}`
+        next.region = pName
+        next.province = pName
+        next.province_code = pCode
+        next.material_zone = pName
+        next.material_zones = [pName]
+    }
+
+    return next
+}
+
 interface LotOcrScanModalProps {
     lotId: string
     lotCode: string
@@ -465,6 +589,22 @@ export function LotOcrScanModal({ lotId, lotCode, dailySeq, lotName, onClose }: 
     const [showBannerStampDetails, setShowBannerStampDetails] = useState(false)
     const [showBannerTechnicalL1, setShowBannerTechnicalL1] = useState(false)
     const [showBoxTechnicalL1, setShowBoxTechnicalL1] = useState(false)
+
+    // Chọn nhiều thùng & Sửa hàng loạt con dấu / thông tin thùng
+    const [selectedBoxIds, setSelectedBoxIds] = useState<Set<string>>(new Set())
+    const [isBulkEditOpen, setIsBulkEditOpen] = useState(false)
+    const [bulkScope, setBulkScope] = useState<'all' | 'selected' | 'filtered'>('all')
+    const [bulkStampLine1, setBulkStampLine1] = useState('')
+    const [bulkStampLine2, setBulkStampLine2] = useState('')
+    const [bulkLotCode, setBulkLotCode] = useState('')
+    const [bulkWeight, setBulkWeight] = useState('')
+    const [bulkSpec, setBulkSpec] = useState('')
+    const [bulkShiftGroup, setBulkShiftGroup] = useState('')
+    const [bulkProductionDate, setBulkProductionDate] = useState('')
+    const [bulkPackagingDate, setBulkPackagingDate] = useState('')
+    const [bulkRegenerateCode, setBulkRegenerateCode] = useState(true)
+    const [bulkSyncToLot, setBulkSyncToLot] = useState(true)
+    const [isSavingBulkEdit, setIsSavingBulkEdit] = useState(false)
 
     // Cấu hình con dấu & từ điển từ Supabase
     const [activeFormat, setActiveFormat] = useState<any>(null)
@@ -719,6 +859,274 @@ export function LotOcrScanModal({ lotId, lotCode, dailySeq, lotName, onClose }: 
         }
     }, [boxes, enrichedBoxes])
 
+    // Chọn / Bỏ chọn từng thùng
+    const toggleSelectBox = (boxId: string) => {
+        setSelectedBoxIds(prev => {
+            const next = new Set(prev)
+            if (next.has(boxId)) next.delete(boxId)
+            else next.add(boxId)
+            return next
+        })
+    }
+
+    const allFilteredSelected = useMemo(() => {
+        if (filteredBoxes.length === 0) return false
+        return filteredBoxes.every(({ box }) => selectedBoxIds.has(box.id))
+    }, [filteredBoxes, selectedBoxIds])
+
+    const toggleSelectAllFiltered = () => {
+        if (allFilteredSelected) {
+            setSelectedBoxIds(prev => {
+                const next = new Set(prev)
+                filteredBoxes.forEach(({ box }) => next.delete(box.id))
+                return next
+            })
+        } else {
+            setSelectedBoxIds(prev => {
+                const next = new Set(prev)
+                filteredBoxes.forEach(({ box }) => next.add(box.id))
+                return next
+            })
+        }
+    }
+
+    // Danh sách thùng chịu tác động theo phạm vi đang chọn trong modal Sửa hàng loạt
+    const bulkTargetBoxes = useMemo(() => {
+        if (bulkScope === 'selected' && selectedBoxIds.size > 0) {
+            return boxes.filter(b => selectedBoxIds.has(b.id))
+        }
+        if (bulkScope === 'filtered') {
+            return filteredBoxes.map(item => item.box)
+        }
+        return boxes
+    }, [boxes, filteredBoxes, bulkScope, selectedBoxIds])
+
+    const bulkHasStampBoxes = useMemo(() => {
+        return bulkTargetBoxes.some(b => {
+            const m = b.metadata || {}
+            return m.scan_type === 'stamp' || !!m.stamp_line1 || (b.code || '').startsWith('STAMP-')
+        })
+    }, [bulkTargetBoxes])
+
+    const bulkHasLabelBoxes = useMemo(() => {
+        return bulkTargetBoxes.some(b => {
+            const m = b.metadata || {}
+            return !(m.scan_type === 'stamp' || !!m.stamp_line1 || (b.code || '').startsWith('STAMP-'))
+        })
+    }, [bulkTargetBoxes])
+
+    // Điền mẫu từ một thùng cụ thể vào form Sửa hàng loạt
+    const fillBulkFormFromBox = useCallback((sampleBox: any, silent = false) => {
+        if (!sampleBox) return
+        const m = sampleBox.metadata || {}
+        const decodedSample = decodeBoxItem(sampleBox, dictMap, activeFormat)
+        setBulkStampLine1(decodedSample.stampLine1 || m.stamp_line1 || '')
+        setBulkStampLine2(decodedSample.stampLine2 || m.stamp_line2 || '')
+        setBulkLotCode(sampleBox.finished_lot_code || sampleBox.semi_finished_lot_code || '')
+        setBulkWeight(sampleBox.quantity !== undefined && sampleBox.quantity !== null ? String(sampleBox.quantity) : '')
+        setBulkSpec(m.spec || '')
+        setBulkShiftGroup(m.shift_group || '')
+        setBulkProductionDate(m.production_date || '')
+        setBulkPackagingDate(m.packaging_date || '')
+        if (!silent) {
+            showToast(`Đã lấy mẫu từ Thùng #${getBoxNumber(sampleBox)}`, 'info')
+        }
+    }, [dictMap, activeFormat, showToast])
+
+    // Mở modal Sửa hàng loạt (có thể truyền singleBox để sửa nhanh 1 thùng)
+    const handleOpenBulkEdit = (singleBox?: any) => {
+        if (boxes.length === 0) return
+
+        if (singleBox) {
+            setSelectedBoxIds(new Set([singleBox.id]))
+            setBulkScope('selected')
+            fillBulkFormFromBox(singleBox, true)
+        } else {
+            const initialScope: 'all' | 'selected' | 'filtered' =
+                selectedBoxIds.size > 0
+                    ? 'selected'
+                    : (filteredBoxes.length > 0 && filteredBoxes.length < boxes.length ? 'filtered' : 'all')
+            setBulkScope(initialScope)
+
+            const sampleBox =
+                initialScope === 'selected'
+                    ? boxes.find(b => selectedBoxIds.has(b.id)) || boxes[0]
+                    : initialScope === 'filtered'
+                        ? filteredBoxes[0]?.box || boxes[0]
+                        : boxes[0]
+            fillBulkFormFromBox(sampleBox, true)
+        }
+
+        setBulkRegenerateCode(true)
+        setBulkSyncToLot(true)
+        setIsBulkEditOpen(true)
+    }
+
+    // Xem trước giải mã trực tiếp khi nhập Dòng 1 / Dòng 2
+    const liveStampPreview = useMemo(() => {
+        const l1 = bulkStampLine1.trim()
+        const l2 = bulkStampLine2.trim()
+        if (!l1 && !l2) return null
+        const previewBox = {
+            code: 'STAMP-PREVIEW',
+            metadata: {
+                scan_type: 'stamp',
+                stamp_line1: l1,
+                stamp_line2: l2
+            }
+        }
+        return decodeBoxItem(previewBox, dictMap, activeFormat)
+    }, [bulkStampLine1, bulkStampLine2, dictMap, activeFormat])
+
+    // Lưu sửa hàng loạt lên Supabase
+    const handleSaveBulkEdit = async () => {
+        if (bulkTargetBoxes.length === 0) {
+            showToast('Không có thùng nào trong phạm vi để cập nhật', 'warning')
+            return
+        }
+
+        const hasAnyInput =
+            bulkStampLine1.trim() ||
+            bulkStampLine2.trim() ||
+            bulkLotCode.trim() ||
+            bulkWeight.trim() ||
+            bulkSpec.trim() ||
+            bulkShiftGroup.trim() ||
+            bulkProductionDate.trim() ||
+            bulkPackagingDate.trim()
+
+        if (!hasAnyInput) {
+            showToast('Vui lòng nhập ít nhất một trường cần sửa', 'warning')
+            return
+        }
+
+        const parsedWeight = bulkWeight.trim() ? parseFloat(bulkWeight) : null
+        if (parsedWeight !== null && (isNaN(parsedWeight) || parsedWeight <= 0)) {
+            showToast('Khối lượng mỗi thùng không hợp lệ', 'warning')
+            return
+        }
+
+        setIsSavingBulkEdit(true)
+        try {
+            const usedCodes = new Set<string>(
+                boxes
+                    .filter(b => !bulkTargetBoxes.some(t => t.id === b.id))
+                    .map(b => b.code)
+                    .filter(Boolean)
+            )
+            const cleanStt = (sttDisplay || lotCode || 'PALLET').replace(/[^a-zA-Z0-9]/g, '').toUpperCase()
+            const updatedBoxSnapshots: any[] = []
+
+            const updates = bulkTargetBoxes.map((b, idx) => {
+                const meta: Record<string, any> = { ...(b.metadata || {}) }
+                const isBoxStamp =
+                    meta.scan_type === 'stamp' ||
+                    !!meta.stamp_line1 ||
+                    (b.code || '').startsWith('STAMP-') ||
+                    Boolean(bulkStampLine1.trim() || bulkStampLine2.trim())
+
+                if (isBoxStamp) {
+                    meta.scan_type = 'stamp'
+                    if (bulkStampLine1.trim()) meta.stamp_line1 = bulkStampLine1.trim()
+                    if (bulkStampLine2.trim()) meta.stamp_line2 = bulkStampLine2.trim()
+                    const decodedMeta = applyStampDecodeWithDict(meta, dictMap, activeFormat)
+                    Object.assign(meta, decodedMeta)
+                } else {
+                    if (bulkSpec.trim()) meta.spec = bulkSpec.trim()
+                    if (bulkShiftGroup.trim()) meta.shift_group = bulkShiftGroup.trim()
+                    if (bulkProductionDate.trim()) meta.production_date = bulkProductionDate.trim()
+                    if (bulkPackagingDate.trim()) meta.packaging_date = bulkPackagingDate.trim()
+                }
+
+                let finalLot = b.finished_lot_code || b.semi_finished_lot_code || null
+                if (bulkLotCode.trim()) {
+                    finalLot = bulkLotCode.trim()
+                } else if (isBoxStamp && bulkStampLine2.trim()) {
+                    finalLot = bulkStampLine2.trim()
+                }
+
+                let finalCode = b.code
+                if (bulkRegenerateCode) {
+                    const boxNumRaw = b.metadata?.box_index !== undefined && b.metadata?.box_index !== null
+                        ? Number(b.metadata.box_index)
+                        : parseInt(getBoxNumber(b), 10)
+                    const idxStr = String(!isNaN(boxNumRaw) && boxNumRaw > 0 ? boxNumRaw : idx + 1).padStart(3, '0')
+
+                    let candidateCode = b.code
+                    if (isBoxStamp) {
+                        const cleanL1 = String(meta.stamp_line1 || '').replace(/[^a-zA-Z0-9]/g, '')
+                        const cleanL2 = String(meta.stamp_line2 || '').replace(/[^a-zA-Z0-9]/g, '')
+                        if (cleanL1 || cleanL2) {
+                            candidateCode = `STAMP-${cleanL1}-${cleanL2}-${cleanStt}-${idxStr}`
+                        }
+                    } else {
+                        const cleanLot = String(finalLot || 'LOT').replace(/[^a-zA-Z0-9]/g, '').toUpperCase()
+                        const cleanSku = String(meta.sku || b.products?.sku || 'SKU').replace(/[^a-zA-Z0-9]/g, '').toUpperCase()
+                        candidateCode = `BOX-${cleanLot}-${cleanSku}-${cleanStt}-${idxStr}`
+                    }
+
+                    // Tránh trùng mã barcode giữa các thùng trong cùng đợt cập nhật
+                    let uniqueCode = candidateCode
+                    let suffix = 2
+                    while (usedCodes.has(uniqueCode)) {
+                        uniqueCode = `${candidateCode}-${suffix}`
+                        suffix++
+                    }
+                    usedCodes.add(uniqueCode)
+                    finalCode = uniqueCode
+                }
+
+                const payload: Record<string, any> = {
+                    metadata: meta,
+                    code: finalCode,
+                    semi_finished_lot_code: finalLot,
+                    finished_lot_code: finalLot
+                }
+                if (parsedWeight !== null) {
+                    payload.quantity = parsedWeight
+                }
+
+                updatedBoxSnapshots.push({
+                    ...b,
+                    ...payload
+                })
+
+                return { id: b.id, payload }
+            })
+
+            const chunkSize = 15
+            for (let i = 0; i < updates.length; i += chunkSize) {
+                const chunk = updates.slice(i, i + chunkSize)
+                const results = await Promise.all(
+                    chunk.map(item =>
+                        (supabase.from('box_labels') as any)
+                            .update(item.payload)
+                            .eq('id', item.id)
+                    )
+                )
+                const firstErr = results.find(r => r.error)?.error
+                if (firstErr) throw firstErr
+            }
+
+            // Đồng bộ lại thông tin ngày tháng, vùng NL, nhà máy vào Lô
+            if (bulkSyncToLot && lotId) {
+                const allMergedBoxes = boxes.map(b => updatedBoxSnapshots.find(u => u.id === b.id) || b)
+                await syncDatesFromBoxesToLot(lotId, allMergedBoxes)
+            }
+
+            showToast(`Đã cập nhật thành công ${updates.length} thùng!`, 'success')
+            setIsBulkEditOpen(false)
+            setSelectedBoxIds(new Set())
+            setSelectedBoxForDetail(null)
+            await fetchBoxData()
+        } catch (err: any) {
+            console.error('Lỗi sửa hàng loạt con dấu:', err)
+            showToast('Không thể cập nhật hàng loạt: ' + (err?.message || 'Lỗi không xác định'), 'error')
+        } finally {
+            setIsSavingBulkEdit(false)
+        }
+    }
+
     return (
         <div className="fixed inset-0 bg-black/75 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 z-50 animate-in fade-in duration-200">
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-6xl w-full max-h-[94vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200">
@@ -843,6 +1251,15 @@ export function LotOcrScanModal({ lotId, lotCode, dailySeq, lotName, onClose }: 
                                         </div>
 
                                         <div className="flex items-center gap-2 flex-wrap">
+                                            <button
+                                                type="button"
+                                                onClick={() => handleOpenBulkEdit()}
+                                                className="px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold border border-amber-600/30 flex items-center gap-1.5 transition-all shadow-xs cursor-pointer"
+                                                title="Sửa hàng loạt con dấu / thông tin thùng của pallet này"
+                                            >
+                                                <Edit3 size={12} />
+                                                <span>Sửa hàng loạt{selectedBoxIds.size > 0 ? ` (${selectedBoxIds.size})` : ''}</span>
+                                            </button>
                                             {stats.firstDecoded.isStamp && (
                                                 <button
                                                     onClick={() => setShowBannerStampDetails(!showBannerStampDetails)}
@@ -1174,8 +1591,36 @@ export function LotOcrScanModal({ lotId, lotCode, dailySeq, lotName, onClose }: 
                                     </div>
                                 </div>
 
-                                {/* Chế độ xem Grid / Table & Mở rộng chi tiết & Refresh */}
-                                <div className="flex items-center gap-2 self-end sm:self-auto">
+                                {/* Chế độ xem Grid / Table & Chọn nhiều & Sửa hàng loạt & Refresh */}
+                                <div className="flex items-center gap-2 self-end sm:self-auto flex-wrap">
+                                    {filteredBoxes.length > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={toggleSelectAllFiltered}
+                                            className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                                                allFilteredSelected
+                                                    ? 'bg-indigo-50 dark:bg-indigo-950/50 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300'
+                                                    : 'bg-slate-50 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
+                                            }`}
+                                            title={allFilteredSelected ? 'Bỏ chọn tất cả' : 'Chọn tất cả thùng đang hiển thị'}
+                                        >
+                                            {allFilteredSelected ? <CheckSquare size={14} className="text-indigo-600 dark:text-indigo-400" /> : <Square size={14} />}
+                                            <span>
+                                                {selectedBoxIds.size > 0 ? `Đã chọn ${selectedBoxIds.size}/${boxes.length}` : 'Chọn tất cả'}
+                                            </span>
+                                        </button>
+                                    )}
+
+                                    <button
+                                        type="button"
+                                        onClick={() => handleOpenBulkEdit()}
+                                        className="px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-2xs cursor-pointer"
+                                        title="Sửa hàng loạt con dấu & thông tin thùng"
+                                    >
+                                        <Edit3 size={13} />
+                                        <span>Sửa hàng loạt{selectedBoxIds.size > 0 ? ` (${selectedBoxIds.size})` : ''}</span>
+                                    </button>
+
                                     <button
                                         onClick={() => setIsExpandedAll(!isExpandedAll)}
                                         className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 text-xs font-semibold hover:bg-slate-100 flex items-center gap-1 transition-all"
@@ -1229,15 +1674,32 @@ export function LotOcrScanModal({ lotId, lotCode, dailySeq, lotName, onClose }: 
                                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
                                     {filteredBoxes.map(({ box, decoded }, idx) => {
                                         const boxNum = getBoxNumber(box)
+                                        const isBoxSelected = selectedBoxIds.has(box.id)
 
                                         return (
                                             <div 
                                                 key={box.id || idx}
-                                                className="p-4 rounded-2xl bg-white dark:bg-slate-850 border border-slate-200 dark:border-slate-800/90 shadow-2xs hover:shadow-lg hover:border-indigo-500/40 transition-all flex flex-col justify-between relative group space-y-3"
+                                                className={`p-4 rounded-2xl bg-white dark:bg-slate-850 border shadow-2xs hover:shadow-lg transition-all flex flex-col justify-between relative group space-y-3 ${
+                                                    isBoxSelected
+                                                        ? 'border-indigo-500 ring-2 ring-indigo-500/20 bg-indigo-50/20 dark:bg-indigo-950/20'
+                                                        : 'border-slate-200 dark:border-slate-800/90 hover:border-indigo-500/40'
+                                                }`}
                                             >
                                                 {/* Header Thẻ Thùng */}
                                                 <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-2.5">
                                                     <div className="flex items-center gap-2">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => toggleSelectBox(box.id)}
+                                                            className={`p-1 rounded-lg transition-colors cursor-pointer ${
+                                                                isBoxSelected
+                                                                    ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60'
+                                                                    : 'text-slate-300 hover:text-indigo-500'
+                                                            }`}
+                                                            title={isBoxSelected ? 'Bỏ chọn thùng này' : 'Chọn thùng này để sửa hàng loạt'}
+                                                        >
+                                                            {isBoxSelected ? <CheckSquare size={16} /> : <Square size={16} />}
+                                                        </button>
                                                         <span className="w-8 h-8 rounded-xl bg-slate-900 text-white dark:bg-slate-800 font-mono font-black text-xs flex items-center justify-center border border-slate-700 shadow-2xs">
                                                             #{boxNum}
                                                         </span>
@@ -1252,10 +1714,18 @@ export function LotOcrScanModal({ lotId, lotCode, dailySeq, lotName, onClose }: 
                                                         )}
                                                     </div>
 
-                                                    <div className="flex items-center gap-1.5">
-                                                        <span className="font-mono font-black text-xs px-2.5 py-1 rounded-xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 tabular-nums">
+                                                    <div className="flex items-center gap-1">
+                                                        <span className="font-mono font-black text-xs px-2 py-1 rounded-xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 tabular-nums">
                                                             {box.quantity} {box.unit}
                                                         </span>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleOpenBulkEdit(box)}
+                                                            className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg transition-colors cursor-pointer"
+                                                            title="Sửa con dấu / thông tin thùng này"
+                                                        >
+                                                            <Edit3 size={13} />
+                                                        </button>
                                                         <button
                                                             onClick={() => setSelectedBoxForDetail({ box, decoded })}
                                                             className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 rounded-lg transition-colors cursor-pointer"
@@ -1527,6 +1997,16 @@ export function LotOcrScanModal({ lotId, lotCode, dailySeq, lotName, onClose }: 
                                         <table className="w-full text-left border-collapse text-xs min-w-[900px]">
                                             <thead>
                                                 <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-[10px] font-black text-slate-500 uppercase tracking-wider">
+                                                    <th className="px-2.5 py-3 text-center w-9">
+                                                        <button
+                                                            type="button"
+                                                            onClick={toggleSelectAllFiltered}
+                                                            className="text-slate-400 hover:text-indigo-600 cursor-pointer inline-flex items-center justify-center"
+                                                            title={allFilteredSelected ? 'Bỏ chọn tất cả' : 'Chọn tất cả'}
+                                                        >
+                                                            {allFilteredSelected ? <CheckSquare size={15} className="text-indigo-600" /> : <Square size={15} />}
+                                                        </button>
+                                                    </th>
                                                     <th className="px-3 py-3 text-center w-12">#</th>
                                                     <th className="px-3 py-3">Mã thùng</th>
                                                     <th className="px-3 py-3">Loại</th>
@@ -1545,9 +2025,20 @@ export function LotOcrScanModal({ lotId, lotCode, dailySeq, lotName, onClose }: 
                                             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                                                 {filteredBoxes.map(({ box, decoded }, idx) => {
                                                     const boxNum = getBoxNumber(box)
+                                                    const isBoxSelected = selectedBoxIds.has(box.id)
 
                                                     return (
-                                                        <tr key={box.id || idx} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors">
+                                                        <tr key={box.id || idx} className={`transition-colors ${isBoxSelected ? 'bg-indigo-50/60 dark:bg-indigo-950/30' : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'}`}>
+                                                            <td className="px-2.5 py-2.5 text-center">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => toggleSelectBox(box.id)}
+                                                                    className="text-slate-400 hover:text-indigo-600 cursor-pointer inline-flex items-center justify-center"
+                                                                    title={isBoxSelected ? 'Bỏ chọn' : 'Chọn thùng này'}
+                                                                >
+                                                                    {isBoxSelected ? <CheckSquare size={15} className="text-indigo-600" /> : <Square size={15} />}
+                                                                </button>
+                                                            </td>
                                                             <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-700 dark:text-slate-300">
                                                                 #{boxNum}
                                                             </td>
@@ -1626,6 +2117,14 @@ export function LotOcrScanModal({ lotId, lotCode, dailySeq, lotName, onClose }: 
                                                             </td>
                                                             <td className="px-3 py-2.5 text-center whitespace-nowrap">
                                                                 <div className="flex items-center justify-center gap-1">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleOpenBulkEdit(box)}
+                                                                        className="p-1 text-slate-400 hover:text-amber-600 rounded-lg transition-colors cursor-pointer"
+                                                                        title="Sửa con dấu / thông tin thùng"
+                                                                    >
+                                                                        <Edit3 size={13} />
+                                                                    </button>
                                                                     <button
                                                                         onClick={() => setSelectedBoxForDetail({ box, decoded })}
                                                                         className="p-1 text-slate-400 hover:text-indigo-600 rounded-lg transition-colors"
@@ -1931,24 +2430,379 @@ export function LotOcrScanModal({ lotId, lotCode, dailySeq, lotName, onClose }: 
                         )}
 
                         {/* Nút hành động trong Modal chi tiết */}
-                        <div className="pt-2 flex items-center justify-between gap-2 border-t border-slate-200 dark:border-slate-800">
-                            {selectedBoxForDetail.decoded.isStamp && (
-                                <a
-                                    href={`/tra-cuu-tem?l1=${encodeURIComponent(selectedBoxForDetail.decoded.stampLine1)}&l2=${encodeURIComponent(selectedBoxForDetail.decoded.stampLine2)}`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-md"
+                        <div className="pt-2 flex items-center justify-between gap-2 flex-wrap border-t border-slate-200 dark:border-slate-800">
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <button
+                                    type="button"
+                                    onClick={() => handleOpenBulkEdit(selectedBoxForDetail.box)}
+                                    className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
                                 >
-                                    <ExternalLink size={13} />
-                                    <span>Tra cứu trên Cổng Truy Xuất Tem</span>
-                                </a>
-                            )}
+                                    <Edit3 size={13} />
+                                    <span>Sửa thùng này</span>
+                                </button>
+                                {selectedBoxForDetail.decoded.isStamp && (
+                                    <a
+                                        href={`/tra-cuu-tem?l1=${encodeURIComponent(selectedBoxForDetail.decoded.stampLine1)}&l2=${encodeURIComponent(selectedBoxForDetail.decoded.stampLine2)}`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 transition-all shadow-md"
+                                    >
+                                        <ExternalLink size={13} />
+                                        <span>Tra cứu trên Cổng Truy Xuất Tem</span>
+                                    </a>
+                                )}
+                            </div>
                             <button
                                 onClick={() => handleCopyBoxCode(selectedBoxForDetail.box.code)}
                                 className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold flex items-center gap-1.5 transition-all ml-auto"
                             >
                                 <Copy size={13} />
                                 <span>Sao chép mã thùng</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* MODAL PHỤ: SỬA HÀNG LOẠT CON DẤU & THÔNG TIN THÙNG */}
+            {isBulkEditOpen && (
+                <div className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150">
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl max-w-2xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
+                        {/* Header */}
+                        <div className="flex items-center justify-between px-5 py-4 bg-slate-50 dark:bg-slate-850/90 border-b border-slate-200/80 dark:border-slate-800 shrink-0">
+                            <div className="min-w-0">
+                                <h4 className="font-black text-base text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
+                                    <span className="w-7 h-7 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                                        <Edit3 size={14} />
+                                    </span>
+                                    <span>Sửa Hàng Loạt Con Dấu Quét Pallet</span>
+                                    {sttDisplay && (
+                                        <span className="font-mono text-xs px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25">
+                                            STT: {sttDisplay}
+                                        </span>
+                                    )}
+                                </h4>
+                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                    Đang áp dụng cho <strong className="text-amber-600 dark:text-amber-400">{bulkTargetBoxes.length} thùng</strong> • Mã Lô: <span className="font-mono font-bold">{lotCode}</span>
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setIsBulkEditOpen(false)}
+                                className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-xl hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                            >
+                                <X size={18} />
+                            </button>
+                        </div>
+
+                        {/* Body */}
+                        <div className="p-5 overflow-y-auto flex-1 space-y-4">
+                            {/* Phạm vi áp dụng */}
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200/80 dark:border-slate-700/60 text-xs">
+                                <span className="font-black text-slate-700 dark:text-slate-300">Phạm vi:</span>
+                                <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-800 dark:text-slate-200">
+                                    <input
+                                        type="radio"
+                                        name="lotBulkScope"
+                                        checked={bulkScope === 'all'}
+                                        onChange={() => setBulkScope('all')}
+                                        className="text-amber-600 focus:ring-amber-500 cursor-pointer"
+                                    />
+                                    <span>Toàn bộ Pallet ({boxes.length} thùng)</span>
+                                </label>
+                                {selectedBoxIds.size > 0 && (
+                                    <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-indigo-700 dark:text-indigo-300">
+                                        <input
+                                            type="radio"
+                                            name="lotBulkScope"
+                                            checked={bulkScope === 'selected'}
+                                            onChange={() => setBulkScope('selected')}
+                                            className="text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                                        />
+                                        <span>Chỉ {selectedBoxIds.size} thùng đang chọn</span>
+                                    </label>
+                                )}
+                                {filteredBoxes.length > 0 && filteredBoxes.length < boxes.length && (
+                                    <label className="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-800 dark:text-slate-200">
+                                        <input
+                                            type="radio"
+                                            name="lotBulkScope"
+                                            checked={bulkScope === 'filtered'}
+                                            onChange={() => setBulkScope('filtered')}
+                                            className="text-amber-600 focus:ring-amber-500 cursor-pointer"
+                                        />
+                                        <span>Theo bộ lọc ({filteredBoxes.length} thùng)</span>
+                                    </label>
+                                )}
+                            </div>
+
+                            {/* Hướng dẫn & nút lấy mẫu */}
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-200/80 dark:border-slate-700/60 text-xs">
+                                <span className="text-slate-600 dark:text-slate-400">
+                                    Nhập các trường cần sửa. Ô để trống sẽ giữ nguyên dữ liệu gốc của từng thùng.
+                                </span>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                        type="button"
+                                        onClick={() => fillBulkFormFromBox(bulkTargetBoxes[0] || boxes[0])}
+                                        className="px-2.5 py-1 bg-white dark:bg-slate-700 hover:bg-slate-100 dark:hover:bg-slate-600 border border-slate-200 dark:border-slate-600 rounded-lg font-bold text-slate-700 dark:text-slate-200 cursor-pointer shadow-2xs"
+                                    >
+                                        Lấy mẫu Thùng #{getBoxNumber(bulkTargetBoxes[0] || boxes[0])}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setBulkStampLine1('')
+                                            setBulkStampLine2('')
+                                            setBulkLotCode('')
+                                            setBulkWeight('')
+                                            setBulkSpec('')
+                                            setBulkShiftGroup('')
+                                            setBulkProductionDate('')
+                                            setBulkPackagingDate('')
+                                        }}
+                                        className="px-2.5 py-1 bg-white dark:bg-slate-700 hover:bg-slate-100 dark:hover:bg-slate-600 border border-slate-200 dark:border-slate-600 rounded-lg font-semibold text-slate-500 dark:text-slate-300 cursor-pointer"
+                                    >
+                                        Xóa trống
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* Nhóm 1: Đồng bộ Con Dấu Mực */}
+                            {(bulkHasStampBoxes || stats.stampCount > 0 || !bulkHasLabelBoxes) && (
+                                <div className="space-y-3 p-4 bg-amber-50/70 dark:bg-amber-950/25 rounded-2xl border border-amber-200/80 dark:border-amber-800/60">
+                                    <div className="flex items-center justify-between">
+                                        <span className="font-black text-xs text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                                            <Stamp size={14} /> ĐỒNG BỘ CON DẤU MỰC (2 DÒNG)
+                                        </span>
+                                        <span className="text-[10px] text-amber-700 dark:text-amber-400 font-semibold">
+                                            Sửa số bị mờ / lệch OCR
+                                        </span>
+                                    </div>
+
+                                    <div>
+                                        <div className="flex items-center justify-between mb-1">
+                                            <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                                                Dòng 1 mới (Mã quy cách / SKU con dấu - 14 số):
+                                            </label>
+                                            <span className="text-[10px] font-mono font-bold text-slate-500 dark:text-slate-400">
+                                                {bulkStampLine1.replace(/\D/g, '').length} chữ số
+                                            </span>
+                                        </div>
+                                        <input
+                                            type="text"
+                                            value={bulkStampLine1}
+                                            onChange={e => setBulkStampLine1(e.target.value)}
+                                            placeholder="VD: 102010301001-0 (Để trống nếu không đổi)"
+                                            className="w-full px-3 py-2 font-mono bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <div className="flex items-center justify-between mb-1">
+                                            <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                                                Dòng 2 mới (Nhà máy, ĐG, Nhập NL, NCC, Tỉnh - 16 số):
+                                            </label>
+                                            <span className="text-[10px] font-mono font-bold text-slate-500 dark:text-slate-400">
+                                                {bulkStampLine2.replace(/\D/g, '').length}/16 chữ số
+                                            </span>
+                                        </div>
+                                        <input
+                                            type="text"
+                                            value={bulkStampLine2}
+                                            onChange={e => setBulkStampLine2(e.target.value)}
+                                            placeholder="VD: 2150514052604766 (Để trống nếu không đổi)"
+                                            className="w-full px-3 py-2 font-mono bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                                        />
+                                    </div>
+
+                                    {/* Xem trước giải mã trực tiếp */}
+                                    {liveStampPreview && (
+                                        <div className="p-3 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-indigo-200/80 dark:border-indigo-800/60 space-y-2 text-xs">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="text-[10px] font-black uppercase tracking-wider text-indigo-600 dark:text-indigo-400 flex items-center gap-1">
+                                                    <Sparkles size={11} /> Xem trước kết quả giải mã
+                                                </span>
+                                                {liveStampPreview.isSpecial12 && (
+                                                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                                                        ⭐ Ngoại lệ 12 số ({liveStampPreview.special12Code})
+                                                    </span>
+                                                )}
+                                            </div>
+                                            {bulkStampLine1.trim() && (
+                                                <div className="font-black text-slate-900 dark:text-white text-xs sm:text-sm leading-snug">
+                                                    {liveStampPreview.productTitle}
+                                                </div>
+                                            )}
+                                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-[11px]">
+                                                <div className="px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/70">
+                                                    <span className="text-[9px] text-slate-400 uppercase block font-bold">Quy cách & Đông</span>
+                                                    <span className="font-semibold text-slate-700 dark:text-slate-200 truncate block">
+                                                        {liveStampPreview.packageSpec} • {liveStampPreview.freezeMethod}
+                                                    </span>
+                                                </div>
+                                                <div className="px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/70">
+                                                    <span className="text-[9px] text-slate-400 uppercase block font-bold">Nhà máy & ĐG</span>
+                                                    <span className="font-semibold text-slate-700 dark:text-slate-200 truncate block">
+                                                        {liveStampPreview.factory} • {liveStampPreview.packagingDate}
+                                                    </span>
+                                                </div>
+                                                <div className="px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-800/70 col-span-2 sm:col-span-1">
+                                                    <span className="text-[9px] text-slate-400 uppercase block font-bold">Nhập NL & Vùng</span>
+                                                    <span className="font-semibold text-slate-700 dark:text-slate-200 truncate block">
+                                                        {liveStampPreview.inboundDate} • {liveStampPreview.region}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* Nhóm 2: Đồng bộ Tem Nhãn OCR (chỉ hiện nếu phạm vi có tem nhãn OCR) */}
+                            {bulkHasLabelBoxes && (
+                                <div className="space-y-3 p-4 bg-blue-50/70 dark:bg-blue-950/25 rounded-2xl border border-blue-200/80 dark:border-blue-800/60">
+                                    <span className="font-black text-xs text-blue-800 dark:text-blue-300 block">
+                                        ĐỒNG BỘ TEM NHÃN OCR
+                                    </span>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <div>
+                                            <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                                                Quy cách mới:
+                                            </label>
+                                            <input
+                                                type="text"
+                                                value={bulkSpec}
+                                                onChange={e => setBulkSpec(e.target.value)}
+                                                placeholder="(Giữ nguyên nếu để trống)"
+                                                className="w-full px-3 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                                                Tổ / Ca mới:
+                                            </label>
+                                            <input
+                                                type="text"
+                                                value={bulkShiftGroup}
+                                                onChange={e => setBulkShiftGroup(e.target.value)}
+                                                placeholder="(Giữ nguyên nếu để trống)"
+                                                className="w-full px-3 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                                                Ngày sản xuất mới:
+                                            </label>
+                                            <input
+                                                type="text"
+                                                value={bulkProductionDate}
+                                                onChange={e => setBulkProductionDate(e.target.value)}
+                                                placeholder="DD/MM/YYYY"
+                                                className="w-full px-3 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block mb-1">
+                                                Ngày đóng gói mới:
+                                            </label>
+                                            <input
+                                                type="text"
+                                                value={bulkPackagingDate}
+                                                onChange={e => setBulkPackagingDate(e.target.value)}
+                                                placeholder="DD/MM/YYYY"
+                                                className="w-full px-3 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Nhóm 3: Khối lượng & Mã LOT chung */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="text-xs font-bold text-slate-600 dark:text-slate-400 block mb-1">
+                                        Khối lượng mỗi thùng ({stats.unit}):
+                                    </label>
+                                    <input
+                                        type="number"
+                                        step="0.1"
+                                        value={bulkWeight}
+                                        onChange={e => setBulkWeight(e.target.value)}
+                                        placeholder="(Giữ nguyên nếu để trống)"
+                                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="text-xs font-bold text-slate-600 dark:text-slate-400 block mb-1">
+                                        Mã LOT chung (thùng):
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={bulkLotCode}
+                                        onChange={e => setBulkLotCode(e.target.value)}
+                                        placeholder="(Tự lấy theo Dòng 2 nếu sửa Dòng 2)"
+                                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                    />
+                                </div>
+                            </div>
+
+                            {/* Tùy chọn đồng bộ */}
+                            <div className="space-y-2">
+                                <label className="flex items-start gap-2.5 p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200/80 dark:border-slate-700/60 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={bulkRegenerateCode}
+                                        onChange={e => setBulkRegenerateCode(e.target.checked)}
+                                        className="w-4 h-4 mt-0.5 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                                    />
+                                    <div className="text-xs">
+                                        <span className="font-bold text-slate-800 dark:text-slate-200 block">
+                                            Tự động tái tạo lại Mã Barcode thùng theo con dấu mới
+                                        </span>
+                                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                            Đồng bộ chuỗi STAMP-Dòng1-Dòng2-STT-STTThùng để mã thùng luôn khớp 100% với con dấu.
+                                        </span>
+                                    </div>
+                                </label>
+
+                                <label className="flex items-start gap-2.5 p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200/80 dark:border-slate-700/60 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={bulkSyncToLot}
+                                        onChange={e => setBulkSyncToLot(e.target.checked)}
+                                        className="w-4 h-4 mt-0.5 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                                    />
+                                    <div className="text-xs">
+                                        <span className="font-bold text-slate-800 dark:text-slate-200 block">
+                                            Đồng bộ Ngày đóng gói, Ngày nhập NL, Vùng NL & Nhà máy vào Lô hàng
+                                        </span>
+                                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                            Tự động cập nhật thông tin truy xuất từ con dấu mới vào thông tin Lô {lotCode}.
+                                        </span>
+                                    </div>
+                                </label>
+                            </div>
+                        </div>
+
+                        {/* Footer */}
+                        <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-850/90 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-end gap-2 shrink-0">
+                            <button
+                                type="button"
+                                onClick={() => setIsBulkEditOpen(false)}
+                                disabled={isSavingBulkEdit}
+                                className="px-4 py-2 text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800 rounded-xl cursor-pointer disabled:opacity-50"
+                            >
+                                Hủy
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleSaveBulkEdit}
+                                disabled={isSavingBulkEdit || bulkTargetBoxes.length === 0}
+                                className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl disabled:opacity-50 cursor-pointer shadow-sm"
+                            >
+                                {isSavingBulkEdit ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                                <span>Áp dụng cho {bulkTargetBoxes.length} thùng</span>
                             </button>
                         </div>
                     </div>

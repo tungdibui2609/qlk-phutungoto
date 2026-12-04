@@ -178,7 +178,13 @@ export const buildEffectiveSubShifts = (subShiftList: any[], lines: any[], shift
 }
 
 // Chuẩn bị dữ liệu phiếu kết toán Nhập / Xuất từ công việc đã chọn (Dựa trực tiếp vào MÃ SẢN PHẨM / ID đã ghim)
-export const buildSettlementDataForShift = (shift: any, rows: any[], type: 'in' | 'out', allProducts: any[]) => {
+export const buildSettlementDataForShift = (
+    shift: any,
+    rows: any[],
+    type: 'in' | 'out',
+    allProducts: any[],
+    linkedPlan?: { id: string; code: string; name: string; production_lot_code?: string | null } | null
+) => {
     const jobTitle = shift.summary_data?.job_name || shift.notes || 'Công việc'
     const isImport = type === 'in'
     const relevantRows = rows.filter(r => (Number(isImport ? r.in_qty : r.out_qty) || 0) > 0)
@@ -241,6 +247,16 @@ export const buildSettlementDataForShift = (shift: any, rows: any[], type: 'in' 
         jobName: jobTitle,
         settlementType: type,
         targetUnit: 'Kg',
+        ...(linkedPlan
+            ? {
+                  simplePlanId: linkedPlan.id,
+                  simplePlanCode: linkedPlan.code,
+                  simplePlanName: linkedPlan.name,
+                  simplePlanLotCode: linkedPlan.production_lot_code || null,
+              }
+            : shift?.simple_plan_id
+              ? { simplePlanId: shift.simple_plan_id }
+              : {}),
     }
 }
 
