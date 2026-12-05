@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo, useEffect, useCallback, Suspense } from 'react'
+import { useState, useMemo, useEffect, useCallback, startTransition, Suspense } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
 import { Database } from '@/lib/database.types'
@@ -271,6 +271,30 @@ function WarehouseMapContent() {
             setCollapsedZones(new Set())
         }
     }, [selectedCategoryId, selectedUnits, selectedTags, searchTerm, setCollapsedZones])
+
+    // Xử lý thay đổi từ khóa tìm kiếm mượt mà (tránh đơ 1-2s khi bấm X vì bung toàn bộ ~8.000 ô cùng lúc)
+    const handleSearchChange = useCallback((nextTerm: string) => {
+        const isClearing = !nextTerm.trim()
+        const hasOtherFilters = Boolean(
+            selectedCategoryId ||
+            selectedUnits.length > 0 ||
+            selectedTags.length > 0 ||
+            selectedZoneId ||
+            onlyShowMarked ||
+            startDate ||
+            endDate
+        )
+        startTransition(() => {
+            setSearchTerm(nextTerm)
+            if (isClearing && !hasOtherFilters) {
+                const rootZoneIds = new Set<string>()
+                zones.forEach((z: any) => {
+                    if (!z.parent_id) rootZoneIds.add(z.id)
+                })
+                setCollapsedZones(rootZoneIds)
+            }
+        })
+    }, [selectedCategoryId, selectedUnits.length, selectedTags.length, selectedZoneId, onlyShowMarked, startDate, endDate, zones, setSearchTerm, setCollapsedZones])
 
     // 3. UI State
     const [isMobile, setIsMobile] = useState(false)
@@ -908,6 +932,12 @@ function WarehouseMapContent() {
         })
     }
 
+    // Memoize grouped data for MapFilterBar (tránh tính lại groupWarehouseData trên ~8.000 vị trí mỗi lần re-render)
+    const groupedFilterZones = useMemo(() => {
+        if (!isGrouped) return zones
+        return (groupWarehouseData(zones, positions) as any).zones
+    }, [isGrouped, zones, positions])
+
     // Convert layouts array to record for FlexibleZoneGrid
     const layoutRecord = useMemo(() => {
         const rec: Record<string, ZoneLayout> = {}
@@ -1009,15 +1039,12 @@ function WarehouseMapContent() {
 
             {/* Memoize grouped data for filters */}
             {(() => {
-                const groupedData = isGrouped 
-                    ? groupWarehouseData(zones, positions) 
-                    : { zones, positions };
-                const groupedZones = (groupedData as any).zones;
+                const groupedZones = groupedFilterZones;
                 
                 return (
                     <MapFilterBar
                         searchTerm={searchTerm}
-                        onSearchChange={setSearchTerm}
+                        onSearchChange={handleSearchChange}
                         searchMode={searchMode}
                         onSearchModeChange={setSearchMode}
                         selectedZoneId={selectedZoneId}

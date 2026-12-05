@@ -2689,11 +2689,9 @@ export default function WebScannerPage() {
               bMeta.stamp_image_url = up.remoteUrl
             }
           }
-          // Xóa chuỗi base64 khổng lồ khỏi DB sau khi đã có link ảnh Drive
-          if (bMeta.drive_file_id || bMeta.stamp_image_url) {
-            delete bMeta.photo_base64
-            delete bMeta.crop_base64
-          }
+          // Luôn xóa chuỗi ảnh base64 khỏi metadata trước khi ghi DB (tránh phình dung lượng box_labels)
+          delete bMeta.photo_base64
+          delete bMeta.crop_base64
           return {
             code: b.code,
             quantity: b.weight,
@@ -2808,10 +2806,9 @@ export default function WebScannerPage() {
             bMeta.stamp_image_url = up.remoteUrl
           }
         }
-        if (bMeta.drive_file_id || bMeta.stamp_image_url) {
-          delete bMeta.photo_base64
-          delete bMeta.crop_base64
-        }
+        // Luôn xóa chuỗi ảnh base64 khỏi metadata trước khi ghi DB (tránh phình dung lượng box_labels)
+        delete bMeta.photo_base64
+        delete bMeta.crop_base64
         return {
           code: b.code,
           quantity: b.weight,

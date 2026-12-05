@@ -14,6 +14,66 @@ export interface PositionWithZone extends Position {
     zone_id?: string | null
 }
 
+// Chỉ lấy các trường nhẹ của box_labels.metadata (tránh kéo crop_base64 / photo_base64 ~22MB)
+const BOX_LABELS_LIGHT_SELECT = [
+    'id',
+    'lot_id',
+    'code',
+    'quantity',
+    'unit',
+    'semi_finished_lot_code',
+    'finished_lot_code',
+    'status',
+    'stamp_line1:metadata->>stamp_line1',
+    'stamp_line2:metadata->>stamp_line2',
+    'scan_type:metadata->>scan_type',
+    'spec:metadata->>spec',
+    'shift_group:metadata->>shift_group',
+    'packaging_date:metadata->>packaging_date',
+    'pkg_date:metadata->>pkg_date',
+    'raw_material_date:metadata->>raw_material_date',
+    'production_date:metadata->>production_date',
+    'peeling_date:metadata->>peeling_date',
+    'inbound_date:metadata->>inbound_date',
+    'region:metadata->>region',
+    'pallet_stt:metadata->>pallet_stt',
+    'product_name:metadata->>product_name',
+    'factory:metadata->>factory',
+    'production_place:metadata->>production_place',
+    'special_12_name:metadata->>special_12_name',
+    'sku:metadata->>sku',
+    'tag:metadata->>tag',
+    'stamp_image_url:metadata->>stamp_image_url',
+    'drive_view_url:metadata->>drive_view_url',
+    'drive_file_id:metadata->>drive_file_id'
+].join(', ')
+
+function normalizeLightBoxLabel(bl: any) {
+    const metadata: Record<string, any> = {}
+    const metaKeys = [
+        'stamp_line1', 'stamp_line2', 'scan_type', 'spec', 'shift_group',
+        'packaging_date', 'pkg_date', 'raw_material_date', 'production_date',
+        'peeling_date', 'inbound_date', 'region', 'pallet_stt', 'product_name',
+        'factory', 'production_place', 'special_12_name', 'sku', 'tag',
+        'stamp_image_url', 'drive_view_url', 'drive_file_id'
+    ]
+    for (const k of metaKeys) {
+        if (bl[k] !== null && bl[k] !== undefined) {
+            metadata[k] = bl[k]
+        }
+    }
+    return {
+        id: bl.id,
+        code: bl.code,
+        quantity: bl.quantity,
+        unit: bl.unit,
+        semi_finished_lot_code: bl.semi_finished_lot_code,
+        finished_lot_code: bl.finished_lot_code,
+        status: bl.status,
+        metadata
+    }
+}
+
 export function useWarehouseData() {
     const { systemType } = useSystem()
     const { showToast } = useToast()
@@ -47,11 +107,22 @@ export function useWarehouseData() {
     const refreshLotInfo = useCallback(async (lotId: string) => {
         if (!accessToken) return
 
-        const { data: l, error } = await supabase
-            .from('lots')
-            .select('*, productions(code, name, production_lots(id, lot_code, product_id)), suppliers(name), qc_info(name), products(id, name, unit, sku, internal_code, internal_name, aliases, category_id, categories(id, name), product_category_rel(category_id, is_primary, categories(id, name))), lot_items(id, product_id, quantity, unit, category_id, products(id, name, unit, sku, internal_code, internal_name, aliases, category_id, categories(id, name), product_category_rel(category_id, is_primary, categories(id, name)))), lot_tags(tag, lot_item_id), box_labels(id, code, quantity, unit, semi_finished_lot_code, finished_lot_code, status, metadata)')
-            .eq('id', lotId)
-            .single() as any
+        const [lotRes, boxLabelsRes] = await Promise.all([
+            supabase
+                .from('lots')
+                .select('*, productions(code, name, production_lots(id, lot_code, product_id)), suppliers(name), qc_info(name), products(id, name, unit, sku, internal_code, internal_name, aliases, category_id, categories(id, name), product_category_rel(category_id, is_primary, categories(id, name))), lot_items(id, product_id, quantity, unit, category_id, products(id, name, unit, sku, internal_code, internal_name, aliases, category_id, categories(id, name), product_category_rel(category_id, is_primary, categories(id, name)))), lot_tags(tag, lot_item_id)')
+                .eq('id', lotId)
+                .single() as any,
+            (supabase.from('box_labels') as any)
+                .select(BOX_LABELS_LIGHT_SELECT)
+                .eq('lot_id', lotId)
+        ])
+
+        const l = lotRes.data ? {
+            ...lotRes.data,
+            box_labels: (boxLabelsRes.data || []).map(normalizeLightBoxLabel)
+        } : null
+        const error = lotRes.error
 
         if (error || !l) {
             console.error(`Error refreshing lot info for ${lotId}:`, error?.message || 'Lot not found', error)
@@ -190,7 +261,7 @@ export function useWarehouseData() {
             while (true) {
                 const { data, error } = await supabase
                     .from('zone_positions')
-                    .select('zone_id, position_id, positions!inner(system_type)')
+                    .select('zone_id, position_id, positions!inner()')
                     .eq('positions.system_type', systemType)
                     .order('zone_id', { ascending: true })
                     .order('position_id', { ascending: true })
@@ -207,14 +278,36 @@ export function useWarehouseData() {
         }
 
         try {
-            const [posData, zoneData, zpData, layoutData, lotsData, pendingExportData] = await Promise.all([
+            const [posData, zoneData, zpData, layoutData, lotsData, boxLabelsData, pendingExportData] = await Promise.all([
                 fetchAll('positions', q => q.eq('system_type', systemType).order('code').order('id'), '*', 5000),
                 fetchAll('zones', q => q.eq('system_type', systemType).order('level').order('code').order('id'), '*', 5000),
                 fetchAllZonesPos(5000),
                 fetchAll('zone_layouts', q => q.order('id'), '*', 5000),
-                fetchAll('lots', q => q.eq('system_code', systemType).not('status', 'in', '("exported","Archived","archived","Đã xuất hết cho công trình")'), 'id, code, status, quantity, inbound_date, created_at, daily_seq, peeling_date, packaging_date, raw_material_date, is_locked, system_code, production_lot_id, metadata, products(id, name, sku, internal_code, internal_name, aliases, category_id, categories(id, name), product_category_rel(category_id, is_primary, categories(id, name))), lot_items(id, product_id, quantity, unit, category_id, products(id, name, sku, internal_code, internal_name, aliases, category_id, categories(id, name), product_category_rel(category_id, is_primary, categories(id, name)))), lot_tags(tag, lot_item_id), productions(code, name, production_lots(id, lot_code, product_id)), box_labels(id, code, quantity, unit, semi_finished_lot_code, finished_lot_code, metadata)', 5000) as Promise<any[]>,
+                fetchAll('lots', q => q.eq('system_code', systemType).not('status', 'in', '("exported","Archived","archived","Đã xuất hết cho công trình")'), 'id, code, status, quantity, inbound_date, created_at, daily_seq, peeling_date, packaging_date, raw_material_date, is_locked, system_code, production_lot_id, metadata, products(id, name, sku, internal_code, internal_name, aliases, category_id, categories(id, name), product_category_rel(category_id, is_primary, categories(id, name))), lot_items(id, product_id, quantity, unit, category_id, products(id, name, sku, internal_code, internal_name, aliases, category_id, categories(id, name), product_category_rel(category_id, is_primary, categories(id, name)))), lot_tags(tag, lot_item_id), productions(code, name, production_lots(id, lot_code, product_id))', 5000) as Promise<any[]>,
+                fetchAll(
+                    'box_labels',
+                    q => q
+                        .not('lot_id', 'is', null)
+                        .eq('lots.system_code', systemType)
+                        .not('lots.status', 'in', '("exported","Archived","archived","Đã xuất hết cho công trình")')
+                        .order('id', { ascending: true }),
+                    `${BOX_LABELS_LIGHT_SELECT}, lots!inner()`,
+                    5000
+                ) as Promise<any[]>,
                 supabase.from('export_task_items').select('position_id, lot_id, export_tasks!inner(status, system_code)').eq('export_tasks.system_code', systemType).in('export_tasks.status', ['Pending', 'Processing'])
             ])
+
+            // Group light box_labels by lot_id
+            const boxLabelsByLotId = new Map<string, any[]>()
+            ;(boxLabelsData || []).forEach((bl: any) => {
+                if (!bl?.lot_id) return
+                let list = boxLabelsByLotId.get(bl.lot_id)
+                if (!list) {
+                    list = []
+                    boxLabelsByLotId.set(bl.lot_id, list)
+                }
+                list.push(normalizeLightBoxLabel(bl))
+            })
 
             // Create lookup map for positions -> zone_id
             const zpLookup: Record<string, string> = {}
@@ -310,6 +403,7 @@ export function useWarehouseData() {
 
                 lotInfoMap[l.id] = {
                     ...l,
+                    box_labels: boxLabelsByLotId.get(l.id) || [],
                     items,
                     tags: accumulatedTags,
                     qc_name: l.qc_info?.name,
