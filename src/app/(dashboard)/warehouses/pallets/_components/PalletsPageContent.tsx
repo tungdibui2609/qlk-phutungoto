@@ -52,6 +52,7 @@ import {
     STAMP_CODE_TO_SKU_MAP,
     findBestMatchingProduct,
     detectPalletProductLines,
+    inspectPalletStampHealth,
     getBoxIndex,
     syncPalletTagToLot,
     exportPalletToExcel,
@@ -1000,10 +1001,16 @@ export default function PalletsPageContent() {
         const detectedLines = detectPalletProductLines(refreshedBoxes, warehouseProducts, dynamicStampMap, allProductUnits, allUnits)
         setApproveProductLines(detectedLines)
 
-        const targetProd = detectedLines[0]?.product || warehouseProducts[0] || null
+        const targetProd = detectedLines[0]?.product || null
         setSelectedProductId(targetProd?.id ?? null)
         const primaryMatch = findBestMatchingProduct(refreshedBoxes, warehouseProducts, dynamicStampMap)
-        setMatchInfo({ score: primaryMatch.matchScore, reason: primaryMatch.matchReason })
+        const stampHealth = inspectPalletStampHealth(refreshedBoxes)
+        setMatchInfo({
+            score: stampHealth.hasIncompleteL1 ? 0 : primaryMatch.matchScore,
+            reason: stampHealth.hasIncompleteL1
+                ? `⚠️ Có ${stampHealth.incompleteL1Count} thùng thiếu số Dòng 1 (< 12 số) — không tự gán sản phẩm, vui lòng sửa con dấu hoặc chọn thủ công`
+                : primaryMatch.matchReason
+        })
 
         // 3. Kế thừa mã phụ (Tag)
         setCustomLotTag(group.pallet_tag || group.boxes.map(b => b.metadata?.pallet_tag || b.metadata?.tag).find(Boolean) || '')
@@ -1489,19 +1496,28 @@ export default function PalletsPageContent() {
             lineCount: number
             matchScore: number
             matchReason: string
+            hasIncompleteL1?: boolean
+            hasIncompleteL2?: boolean
+            incompleteL1Count?: number
+            incompleteL2Count?: number
         }> = {}
 
         if (warehouseProducts.length === 0) return map
 
         for (const group of unlinkedGroups) {
+            const stampHealth = inspectPalletStampHealth(group.boxes)
             const primaryMatch = findBestMatchingProduct(group.boxes, warehouseProducts, dynamicStampMap)
             const detectedLines = detectPalletProductLines(group.boxes, warehouseProducts, dynamicStampMap, allProductUnits, allUnits)
-            const isAutoMatched = primaryMatch.matchScore > 15 && detectedLines.length > 0 && detectedLines.every(l => !!l.product_id)
+            const isAutoMatched =
+                !stampHealth.hasIncompleteL1 &&
+                primaryMatch.matchScore > 15 &&
+                detectedLines.length > 0 &&
+                detectedLines.every(l => !!l.product_id)
 
             let productSummary = ''
-            if (detectedLines.length === 1 && detectedLines[0].product) {
+            if (isAutoMatched && detectedLines.length === 1 && detectedLines[0].product) {
                 productSummary = detectedLines[0].product.name
-            } else if (detectedLines.length > 1) {
+            } else if (isAutoMatched && detectedLines.length > 1) {
                 const firstName = detectedLines[0].product?.name || 'Nhiều SP'
                 productSummary = `${firstName} (+${detectedLines.length - 1} SP)`
             }
@@ -1510,8 +1526,14 @@ export default function PalletsPageContent() {
                 isAutoMatched,
                 productSummary,
                 lineCount: detectedLines.length,
-                matchScore: primaryMatch.matchScore,
-                matchReason: primaryMatch.matchReason,
+                matchScore: stampHealth.hasIncompleteL1 ? 0 : primaryMatch.matchScore,
+                matchReason: stampHealth.hasIncompleteL1
+                    ? `Có ${stampHealth.incompleteL1Count} thùng thiếu số Dòng 1 (< 12 số)`
+                    : primaryMatch.matchReason,
+                hasIncompleteL1: stampHealth.hasIncompleteL1,
+                hasIncompleteL2: stampHealth.hasIncompleteL2,
+                incompleteL1Count: stampHealth.incompleteL1Count,
+                incompleteL2Count: stampHealth.incompleteL2Count,
             }
         }
         return map
@@ -1528,9 +1550,14 @@ export default function PalletsPageContent() {
             return b
         })
         const refreshedGroup = { ...group, boxes: refreshedBoxes }
+        const stampHealth = inspectPalletStampHealth(refreshedBoxes)
         const detectedLines = detectPalletProductLines(refreshedBoxes, warehouseProducts, dynamicStampMap, allProductUnits, allUnits)
         const primaryMatch = findBestMatchingProduct(refreshedBoxes, warehouseProducts, dynamicStampMap)
-        const isAutoMatched = primaryMatch.matchScore > 15 && detectedLines.length > 0 && detectedLines.every(l => !!l.product_id)
+        const isAutoMatched =
+            !stampHealth.hasIncompleteL1 &&
+            primaryMatch.matchScore > 15 &&
+            detectedLines.length > 0 &&
+            detectedLines.every(l => !!l.product_id)
 
         const lotTag = group.pallet_tag || refreshedBoxes.map(b => b.metadata?.pallet_tag || b.metadata?.tag).find(Boolean) || ''
         const totalQty = detectedLines.reduce((acc, l) => acc + (Number(l.quantity) || 0), 0) || refreshedBoxes.length
@@ -1834,7 +1861,11 @@ export default function PalletsPageContent() {
 
         const preview = unlinkedProductPreviewMap[group.pallet_stt]
         if (!preview?.isAutoMatched) {
-            showToast(`Pallet ${group.pallet_stt} chưa tự khớp chắc chắn sản phẩm — mở bảng duyệt để bạn chọn tay.`, 'warning')
+            if (preview?.hasIncompleteL1) {
+                showToast(`Pallet ${group.pallet_stt} có ${preview.incompleteL1Count || 1} thùng thiếu số con dấu Dòng 1 (< 12 số) — mở bảng duyệt để bạn kiểm tra/chọn tay.`, 'warning')
+            } else {
+                showToast(`Pallet ${group.pallet_stt} chưa tự khớp chắc chắn sản phẩm — mở bảng duyệt để bạn chọn tay.`, 'warning')
+            }
             await handleOpenApproveModal(group)
             return
         }

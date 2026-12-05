@@ -147,6 +147,7 @@ export function normalizeProposalItem(raw: any): ProposalItem {
     target_position_id: raw?.target_position_id ?? null,
     target_position_code: raw?.target_position_code ?? null,
     note,
+    ...(raw?.voice_note_url ? { voice_note_url: raw.voice_note_url } : {}),
     updated_at: raw?.updated_at || new Date().toISOString(),
   }
 }

@@ -618,8 +618,6 @@ export default function WarehouseDraftListModal({
     return { all: submittedList.length, pending, approved, rejected }
   }, [submittedList])
 
-  if (!visible) return null
-
   const todayStr = getTodayDateStr()
   const hasProductFilter = Boolean(selectedProductFilter || productQuery.trim())
 
@@ -956,6 +954,8 @@ export default function WarehouseDraftListModal({
       </div>
     )
   }
+
+  if (!visible) return null
 
   return (
     <div

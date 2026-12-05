@@ -382,10 +382,13 @@ export function decodeStampBox(box: any, dictMap?: Record<string, Record<string,
     }
 
     const palletStt = meta.pallet_stt || ''
+    const isStampIncompleteL1 = isStamp && digitsOnlyL1.length < 12
     const fallbackTitle = digitsOnlyL1.length >= 12
         ? [fruitTypeName, varietyName, freezeStyleName, productGradeName].filter(Boolean).join(' ')
         : ''
-    const productTitle = meta.product_name || box.products?.name || (isSpecial12 ? special12Name : fallbackTitle) || ''
+    const productTitle = isStampIncompleteL1
+        ? ''
+        : (meta.product_name || box.products?.name || (isSpecial12 ? special12Name : fallbackTitle) || '')
     const shiftGroup = meta.shift_group || factoryName || ''
     const spec = meta.spec || packageSpecName || ''
 

@@ -30,6 +30,10 @@ export interface UnlinkedProductPreview {
     lineCount: number
     matchScore: number
     matchReason: string
+    hasIncompleteL1?: boolean
+    hasIncompleteL2?: boolean
+    incompleteL1Count?: number
+    incompleteL2Count?: number
 }
 
 interface UnlinkedPalletsTabProps {
@@ -527,7 +531,23 @@ export function UnlinkedPalletsTab({
                                                         <span className="font-semibold text-stone-700 dark:text-zinc-200 truncate">
                                                             {preview.productSummary}
                                                         </span>
+                                                        {preview.hasIncompleteL2 && (
+                                                            <span
+                                                                className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 text-[10px] font-bold shrink-0"
+                                                                title={`Có ${preview.incompleteL2Count} thùng thiếu số Dòng 2 (< 16 số)`}
+                                                            >
+                                                                Thiếu D2
+                                                            </span>
+                                                        )}
                                                     </div>
+                                                ) : preview?.hasIncompleteL1 ? (
+                                                    <span
+                                                        className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 dark:text-rose-400"
+                                                        title={preview.matchReason}
+                                                    >
+                                                        <AlertTriangle size={11} />
+                                                        Thiếu số Dòng 1 ({preview.incompleteL1Count} thùng)
+                                                    </span>
                                                 ) : (
                                                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
                                                         <Package size={11} />
@@ -773,9 +793,23 @@ export function UnlinkedPalletsTab({
                                     {canSelectForApprove && (
                                         <div className="mb-1.5 text-[11px] truncate">
                                             {preview?.isAutoMatched ? (
-                                                <span className="inline-flex items-center gap-1 text-stone-600 dark:text-zinc-300 font-medium max-w-full" title={preview.productSummary}>
-                                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                                                    <span className="truncate">{preview.productSummary}</span>
+                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                    <span className="inline-flex items-center gap-1 text-stone-600 dark:text-zinc-300 font-medium min-w-0 truncate" title={preview.productSummary}>
+                                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                                        <span className="truncate">{preview.productSummary}</span>
+                                                    </span>
+                                                    {preview.hasIncompleteL2 && (
+                                                        <span
+                                                            className="px-1 py-0.2 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 text-[9px] font-bold shrink-0"
+                                                            title={`Có ${preview.incompleteL2Count} thùng thiếu số Dòng 2 (< 16 số)`}
+                                                        >
+                                                            Thiếu D2
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            ) : preview?.hasIncompleteL1 ? (
+                                                <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-400 font-bold" title={preview.matchReason}>
+                                                    <AlertTriangle size={11} /> Thiếu số D1 ({preview.incompleteL1Count} thùng)
                                                 </span>
                                             ) : (
                                                 <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 font-semibold">

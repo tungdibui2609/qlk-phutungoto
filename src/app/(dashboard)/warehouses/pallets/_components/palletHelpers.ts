@@ -7,52 +7,127 @@ import { decodeSTT } from '@/lib/numberUtils'
 import type { BoxLabelItem, PalletLot, WarehouseProduct, ApproveLotProductLine } from './types'
 
 /**
+ * Kiểm tra độ đầy đủ ký tự số của con dấu mực (Dòng 1 cần >= 12 số, Dòng 2 cần >= 16 số)
+ */
+export function inspectStampCompleteness(box: { code?: string | null; metadata?: Record<string, any> | null }): {
+    isStamp: boolean
+    l1DigitsLen: number
+    l2DigitsLen: number
+    isL1Incomplete: boolean
+    isL2Incomplete: boolean
+} {
+    const meta = box?.metadata || {}
+    const code = box?.code || ''
+    const isStamp = meta.scan_type === 'stamp' || !!meta.stamp_line1 || !!meta.stamp_line2 || code.startsWith('STAMP-')
+    if (!isStamp) {
+        return { isStamp: false, l1DigitsLen: 0, l2DigitsLen: 0, isL1Incomplete: false, isL2Incomplete: false }
+    }
+
+    let rawL1 = String(meta.stamp_line1 || '')
+    let rawL2 = String(meta.stamp_line2 || '')
+    if (!rawL1 && code.startsWith('STAMP-')) {
+        const parts = code.split('-')
+        if (parts.length >= 3) {
+            rawL1 = parts[1] || ''
+            rawL2 = rawL2 || parts[2] || ''
+        }
+    }
+
+    const l1DigitsLen = rawL1.replace(/\D/g, '').length
+    const l2DigitsLen = rawL2.replace(/\D/g, '').length
+    return {
+        isStamp: true,
+        l1DigitsLen,
+        l2DigitsLen,
+        isL1Incomplete: l1DigitsLen < 12,
+        isL2Incomplete: l2DigitsLen < 16,
+    }
+}
+
+export function inspectPalletStampHealth(boxes: Array<{ code?: string | null; metadata?: Record<string, any> | null }>): {
+    totalStampBoxes: number
+    incompleteL1Count: number
+    incompleteL2Count: number
+    hasIncompleteL1: boolean
+    hasIncompleteL2: boolean
+    hasAnyIncomplete: boolean
+} {
+    let totalStampBoxes = 0
+    let incompleteL1Count = 0
+    let incompleteL2Count = 0
+
+    for (const b of boxes || []) {
+        const info = inspectStampCompleteness(b)
+        if (!info.isStamp) continue
+        totalStampBoxes++
+        if (info.isL1Incomplete) incompleteL1Count++
+        if (info.isL2Incomplete) incompleteL2Count++
+    }
+
+    return {
+        totalStampBoxes,
+        incompleteL1Count,
+        incompleteL2Count,
+        hasIncompleteL1: incompleteL1Count > 0,
+        hasIncompleteL2: incompleteL2Count > 0,
+        hasAnyIncomplete: incompleteL1Count > 0 || incompleteL2Count > 0,
+    }
+}
+
+/**
  * Tự động giải mã lại toàn bộ thông tin con dấu:
- * - Dòng 1 (stamp_line1): Giải mã Mã quy cách / SKU, tên sản phẩm ngoại lệ (12 số), đặc tính (có hạt/không hạt, giống, loại...).
- * - Dòng 2 (stamp_line2): Giải mã vùng nguyên liệu (tỉnh), nhà máy (tổ), ngày đóng gói, ngày nguyên liệu.
- * Đảm bảo đồng bộ và ghi đè triệt để thông tin cũ khi người dùng chỉnh sửa Dòng 1 hoặc Dòng 2.
+ * - Dòng 1 (stamp_line1): CHỈ giải mã Mã quy cách / SKU / tên sản phẩm khi đủ >= 12 chữ số. Nếu thiếu số -> xóa kết luận cũ để tránh gán nhầm.
+ * - Dòng 2 (stamp_line2): Giải mã nhà máy, ngày đóng gói, ngày nguyên liệu, NCC và CHỈ giải mã tỉnh khi đủ >= 16 chữ số.
  */
 export function applyStampDecodeToMeta(meta: Record<string, any>): Record<string, any> {
     const next: Record<string, any> = { ...meta, scan_type: 'stamp' }
 
     // 1. GIẢI MÃ DÒNG 1 (MÃ QUY CÁCH / SKU / TÊN SẢN PHẨM / ĐẶC TÍNH)
-    if (meta.stamp_line1) {
-        const cleanL1 = String(meta.stamp_line1).trim()
-        const l1Digits = cleanL1.replace(/\D/g, '')
+    const cleanL1 = String(meta.stamp_line1 || '').trim()
+    const l1Digits = cleanL1.replace(/\D/g, '')
 
-        if (l1Digits.length >= 12) {
-            const spec12 = l1Digits.substring(0, 12)
-            const matchName = DEFAULT_STAMP_DICT.special_12?.[spec12]
-            next.sku = spec12
-            if (matchName) {
-                next.product_name = matchName
-                next.special_12_code = spec12
-                next.special_12_name = matchName
-                const nameParts = matchName.split(' - ').map((s: string) => s.trim())
-                if (nameParts.length >= 2) {
-                    next.spec = nameParts.slice(1).join(' - ')
-                }
-            } else {
-                // Phân rã theo từ điển mặc định
-                const fruitCode = l1Digits.substring(0, 1)
-                const styleCode = l1Digits.substring(1, 3)
-                const varCode = l1Digits.substring(3, 5)
-                const gradeCode = l1Digits.substring(5, 7)
-                const specCode = l1Digits.substring(7, 9)
-                const methodCode = l1Digits.substring(9, 12)
-
-                const fruitName = DEFAULT_STAMP_DICT.fruit_type?.[fruitCode] || ''
-                const styleName = DEFAULT_STAMP_DICT.freeze_style?.[styleCode] || ''
-                const varName = DEFAULT_STAMP_DICT.variety?.[varCode] || ''
-                const gradeName = DEFAULT_STAMP_DICT.product_grade?.[gradeCode] || ''
-                const specName = DEFAULT_STAMP_DICT.package_spec?.[specCode] || ''
-                const methodName = DEFAULT_STAMP_DICT.freeze_method?.[methodCode] || ''
-
-                const title = [fruitName, styleName, varName, gradeName].filter(Boolean).join(' ')
-                if (title) next.product_name = title
-                if (specName || methodName) next.spec = [specName, methodName].filter(Boolean).join(' - ')
+    if (l1Digits.length >= 12) {
+        delete next.stamp_l1_incomplete
+        const spec12 = l1Digits.substring(0, 12)
+        const matchName = DEFAULT_STAMP_DICT.special_12?.[spec12]
+        next.sku = spec12
+        if (matchName) {
+            next.product_name = matchName
+            next.special_12_code = spec12
+            next.special_12_name = matchName
+            const nameParts = matchName.split(' - ').map((s: string) => s.trim())
+            if (nameParts.length >= 2) {
+                next.spec = nameParts.slice(1).join(' - ')
             }
+        } else {
+            delete next.special_12_code
+            delete next.special_12_name
+            // Phân rã theo từ điển mặc định
+            const fruitCode = l1Digits.substring(0, 1)
+            const styleCode = l1Digits.substring(1, 3)
+            const varCode = l1Digits.substring(3, 5)
+            const gradeCode = l1Digits.substring(5, 7)
+            const specCode = l1Digits.substring(7, 9)
+            const methodCode = l1Digits.substring(9, 12)
+
+            const fruitName = DEFAULT_STAMP_DICT.fruit_type?.[fruitCode] || ''
+            const styleName = DEFAULT_STAMP_DICT.freeze_style?.[styleCode] || ''
+            const varName = DEFAULT_STAMP_DICT.variety?.[varCode] || ''
+            const gradeName = DEFAULT_STAMP_DICT.product_grade?.[gradeCode] || ''
+            const specName = DEFAULT_STAMP_DICT.package_spec?.[specCode] || ''
+            const methodName = DEFAULT_STAMP_DICT.freeze_method?.[methodCode] || ''
+
+            const title = [fruitName, styleName, varName, gradeName].filter(Boolean).join(' ')
+            if (title) next.product_name = title
+            if (specName || methodName) next.spec = [specName, methodName].filter(Boolean).join(' - ')
         }
+    } else {
+        // Thiếu số Dòng 1 (< 12 chữ số): TUYỆT ĐỐI không tự kết luận tên sản phẩm hay SKU
+        next.stamp_l1_incomplete = true
+        delete next.product_name
+        delete next.sku
+        delete next.special_12_code
+        delete next.special_12_name
     }
 
     // 2. GIẢI MÃ DÒNG 2 (NHÀ MÁY / NGÀY THÁNG / NHÀ CUNG CẤP / VÙNG NGUYÊN LIỆU)
@@ -89,15 +164,24 @@ export function applyStampDecodeToMeta(meta: Record<string, any>): Record<string
         const sCode = l2Digits.substring(11, 14)
         next.supplier = sCode
         next.supplier_code = sCode
-
-        // Lấy 2 số đuôi của Dòng 2 (vị trí 14..15 hoặc 2 số cuối cùng)
-        const pCode = l2Digits.length >= 16 ? l2Digits.substring(14, 16) : l2Digits.slice(-2)
+    }
+    if (l2Digits.length >= 16) {
+        delete next.stamp_l2_incomplete
+        const pCode = l2Digits.substring(14, 16)
         const pName = DEFAULT_STAMP_DICT.province?.[pCode] || `Tỉnh mã ${pCode}`
         next.region = pName
         next.province = pName
         next.province_code = pCode
         next.material_zone = pName
         next.material_zones = [pName]
+    } else {
+        // Thiếu số Dòng 2 (< 16 chữ số): không cắt nhầm 2 số cuối thành mã tỉnh
+        next.stamp_l2_incomplete = true
+        delete next.region
+        delete next.province
+        delete next.province_code
+        delete next.material_zone
+        delete next.material_zones
     }
     return next
 }
@@ -410,14 +494,24 @@ export function findBestMatchingProduct(
 
     const sampleBox = boxes.find(b => b.metadata?.stamp_line1 || b.metadata?.product_name || b.metadata?.sku) || boxes[0]
     const boxMeta = sampleBox.metadata || {}
+    const isStampBox = boxMeta.scan_type === 'stamp' || !!boxMeta.stamp_line1 || !!boxMeta.stamp_line2 || !!sampleBox.code?.startsWith('STAMP-')
     let rawStampL1 = boxMeta.stamp_line1 || ''
     if (!rawStampL1 && sampleBox.code?.startsWith('STAMP-')) {
         const parts = sampleBox.code.split('-')
         if (parts[1]) rawStampL1 = parts[1]
     }
 
-    // ── CẤP 0: ƯU TIÊN TUYỆT ĐỐI (100% ĐỊNH DANH TRỰC TIẾP TỪ CON DẤU MỰC SANG SKU) ──
+    // ── CHẶN TUYỆT ĐỐI: Nếu là thùng con dấu mực mà Dòng 1 thiếu số (< 12 chữ số) -> KHÔNG tự đoán hay gán SKU ──
     const l1Digits = rawStampL1.replace(/\D/g, '')
+    if (isStampBox && l1Digits.length < 12) {
+        return {
+            product: null,
+            matchScore: 0,
+            matchReason: `Con dấu Dòng 1 thiếu số (${l1Digits.length}/12) — không tự gán sản phẩm`
+        }
+    }
+
+    // ── CẤP 0: ƯU TIÊN TUYỆT ĐỐI (100% ĐỊNH DANH TRỰC TIẾP TỪ CON DẤU MỰC SANG SKU) ──
     if (l1Digits.length >= 12) {
         const spec12 = l1Digits.substring(0, 12)
         
@@ -591,9 +685,9 @@ export function findBestMatchingProduct(
     }
 
     return {
-        product: maxScore > 15 ? bestMatch : (products[0] || null),
-        matchScore: maxScore,
-        matchReason: bestReason || (bestMatch ? 'Gợi ý từ danh mục' : '')
+        product: maxScore > 15 ? bestMatch : null,
+        matchScore: maxScore > 15 ? maxScore : 0,
+        matchReason: maxScore > 15 ? bestReason : 'Chưa khớp được sản phẩm — vui lòng chọn thủ công'
     }
 }
 
@@ -601,6 +695,7 @@ export function findBestMatchingProduct(
 /**
  * Tự động nhận diện và phân loại toàn bộ thùng trong Pallet thành các dòng sản phẩm riêng biệt:
  * Hỗ trợ các Pallet hỗn hợp (mix 2 hoặc nhiều sản phẩm cùng 1 Pallet / LOT).
+ * KHÔNG tự ép gán products[0] khi con dấu thiếu số hoặc không khớp sản phẩm.
  */
 export function detectPalletProductLines(
     boxes: BoxLabelItem[],
@@ -614,7 +709,7 @@ export function detectPalletProductLines(
     }
 
     const groupMap = new Map<string, {
-        product: WarehouseProduct
+        product: WarehouseProduct | null
         boxes: BoxLabelItem[]
         matchReason: string
         stamp_code?: string
@@ -622,47 +717,29 @@ export function detectPalletProductLines(
 
     for (const b of boxes) {
         const match = findBestMatchingProduct([b], products, configuredStampMap)
-        const targetProd = match.product || products[0]
-        if (!targetProd) continue
+        const targetProd = match.product
 
-        const pId = targetProd.id
-        if (!groupMap.has(pId)) {
+        const pKey = targetProd ? targetProd.id : '__UNMATCHED__'
+        if (!groupMap.has(pKey)) {
             let spec12 = ''
             const rawStampL1 = b.metadata?.stamp_line1 || (b.code?.startsWith('STAMP-') ? b.code.split('-')[1] : '')
             if (rawStampL1) {
                 const digits = rawStampL1.replace(/\D/g, '')
                 if (digits.length >= 12) spec12 = digits.substring(0, 12)
             }
-            groupMap.set(pId, {
+            groupMap.set(pKey, {
                 product: targetProd,
                 boxes: [],
                 matchReason: match.matchReason,
                 stamp_code: spec12 || undefined
             })
         }
-        groupMap.get(pId)!.boxes.push(b)
-    }
-
-    if (groupMap.size === 0) {
-        const defaultProd = products[0]
-        const totalW = boxes.reduce((acc, b) => acc + (Number(b.quantity) || 20), 0)
-        const availUnits = getAvailableUnitsForProduct(defaultProd, productUnits, units, boxes[0]?.quantity || 20)
-        const thungUnit = availUnits.find(u => normalizeUnit(u).includes('thung') || normalizeUnit(u).includes('thùng'))
-        return [{
-            id: `line-${Date.now()}-0`,
-            product_id: defaultProd.id,
-            product: defaultProd,
-            quantity: boxes.length,
-            weight: Math.round(totalW * 100) / 100,
-            unit: thungUnit || availUnits[0] || 'Thùng (20kg)',
-            box_ids: boxes.map(b => b.id),
-            matchReason: 'Mặc định'
-        }]
+        groupMap.get(pKey)!.boxes.push(b)
     }
 
     const lines: ApproveLotProductLine[] = []
     let index = 0
-    groupMap.forEach((val, pId) => {
+    groupMap.forEach((val, pKey) => {
         const prod = val.product
         const lineBoxes = val.boxes
         const lineWeight = lineBoxes.reduce((acc, b) => acc + (Number(b.quantity) || 20), 0)
@@ -672,7 +749,7 @@ export function detectPalletProductLines(
 
         lines.push({
             id: `line-${Date.now()}-${index++}`,
-            product_id: pId,
+            product_id: pKey === '__UNMATCHED__' ? '' : pKey,
             product: prod,
             quantity: lineBoxes.length,
             weight: Math.round(lineWeight * 100) / 100,

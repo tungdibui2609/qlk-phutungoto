@@ -214,6 +214,10 @@ export interface DecodedBoxInfo {
     isStamp: boolean
     stampLine1: string
     stampLine2: string
+    isL1Incomplete?: boolean
+    isL2Incomplete?: boolean
+    l1DigitsLen?: number
+    l2DigitsLen?: number
     isSpecial12?: boolean
     special12Code?: string
     special12Name?: string
@@ -392,17 +396,25 @@ function decodeBoxItem(box: any, dictMap: Record<string, Record<string, string>>
     const supplier = l2Segments.find(s => s.key === 'supplier')?.value || '---'
     const region = l2Segments.find(s => s.key === 'province')?.value || meta.region || '---'
 
-    // Tiêu đề sản phẩm
-    let productTitle = meta.product_name || box.products?.name || ''
-    if (!productTitle && isStamp) {
-        if (isSpecial12 && special12Name) {
-            productTitle = special12Name
-        } else {
-            const parts = [fruitType, variety, freezeStyle, productGrade].filter(p => p && !p.startsWith('Mã ?') && !p.startsWith('---'))
-            productTitle = parts.join(' • ')
+    const isL1Incomplete = isStamp && digitsOnlyL1.length < 12
+    const isL2Incomplete = isStamp && cleanL2.length < 16
+
+    // Tiêu đề sản phẩm: Nếu là con dấu mực mà Dòng 1 thiếu số (< 12 chữ số) -> TUYỆT ĐỐI không tự suy luận ghép tên sản phẩm
+    let productTitle = ''
+    if (isL1Incomplete) {
+        productTitle = `Chưa xác định (Thiếu số Dòng 1: ${digitsOnlyL1.length}/12)`
+    } else {
+        productTitle = meta.product_name || box.products?.name || ''
+        if (!productTitle && isStamp) {
+            if (isSpecial12 && special12Name) {
+                productTitle = special12Name
+            } else {
+                const parts = [fruitType, variety, freezeStyle, productGrade].filter(p => p && !p.startsWith('Mã ?') && !p.startsWith('---'))
+                productTitle = parts.join(' • ')
+            }
         }
+        if (!productTitle) productTitle = 'Sản phẩm tiêu chuẩn'
     }
-    if (!productTitle) productTitle = 'Sản phẩm tiêu chuẩn'
 
     const traceParts = [
         factory !== '---' ? factory : '',
@@ -418,6 +430,10 @@ function decodeBoxItem(box: any, dictMap: Record<string, Record<string, string>>
         isStamp,
         stampLine1,
         stampLine2,
+        isL1Incomplete,
+        isL2Incomplete,
+        l1DigitsLen: digitsOnlyL1.length,
+        l2DigitsLen: cleanL2.length,
         isSpecial12,
         special12Code,
         special12Name,
@@ -476,45 +492,51 @@ function applyStampDecodeWithDict(
     const l2Config = activeFormat?.line2_config || DEFAULT_LINE2_CONFIG
 
     // 1. Giải mã Dòng 1
-    if (next.stamp_line1) {
-        const cleanL1 = String(next.stamp_line1).trim()
-        const l1Digits = cleanL1.replace(/\D/g, '')
+    const cleanL1 = String(next.stamp_line1 || '').trim()
+    const l1Digits = cleanL1.replace(/\D/g, '')
 
-        if (l1Digits.length >= 12) {
-            const spec12 = l1Digits.substring(0, 12)
-            const matchName = dictMap['special_12']?.[spec12] || DEFAULT_DICT['special_12']?.[spec12]
-            next.sku = spec12
-            if (matchName) {
-                next.product_name = matchName
-                next.special_12_code = spec12
-                next.special_12_name = matchName
-                const nameParts = matchName.split(' - ').map((s: string) => s.trim())
-                if (nameParts.length >= 2) {
-                    next.spec = nameParts.slice(1).join(' - ')
-                }
-            } else {
-                delete next.special_12_code
-                delete next.special_12_name
-                const fruitCode = l1Digits.substring(0, 1)
-                const styleCode = l1Digits.substring(1, 3)
-                const varCode = l1Digits.substring(3, 5)
-                const gradeCode = l1Digits.substring(5, 7)
-                const specCode = l1Digits.substring(7, 9)
-                const methodCode = l1Digits.substring(9, 12)
-
-                const lookup = (cat: string, code: string) => dictMap[cat]?.[code] || DEFAULT_DICT[cat]?.[code] || ''
-                const fruitName = lookup('fruit_type', fruitCode)
-                const styleName = lookup('freeze_style', styleCode)
-                const varName = lookup('variety', varCode)
-                const gradeName = lookup('product_grade', gradeCode)
-                const specName = lookup('package_spec', specCode)
-                const methodName = lookup('freeze_method', methodCode)
-
-                const title = [fruitName, styleName, varName, gradeName].filter(Boolean).join(' ')
-                if (title) next.product_name = title
-                if (specName || methodName) next.spec = [specName, methodName].filter(Boolean).join(' - ')
+    if (l1Digits.length >= 12) {
+        delete next.stamp_l1_incomplete
+        const spec12 = l1Digits.substring(0, 12)
+        const matchName = dictMap['special_12']?.[spec12] || DEFAULT_DICT['special_12']?.[spec12]
+        next.sku = spec12
+        if (matchName) {
+            next.product_name = matchName
+            next.special_12_code = spec12
+            next.special_12_name = matchName
+            const nameParts = matchName.split(' - ').map((s: string) => s.trim())
+            if (nameParts.length >= 2) {
+                next.spec = nameParts.slice(1).join(' - ')
             }
+        } else {
+            delete next.special_12_code
+            delete next.special_12_name
+            const fruitCode = l1Digits.substring(0, 1)
+            const styleCode = l1Digits.substring(1, 3)
+            const varCode = l1Digits.substring(3, 5)
+            const gradeCode = l1Digits.substring(5, 7)
+            const specCode = l1Digits.substring(7, 9)
+            const methodCode = l1Digits.substring(9, 12)
+
+            const lookup = (cat: string, code: string) => dictMap[cat]?.[code] || DEFAULT_DICT[cat]?.[code] || ''
+            const fruitName = lookup('fruit_type', fruitCode)
+            const styleName = lookup('freeze_style', styleCode)
+            const varName = lookup('variety', varCode)
+            const gradeName = lookup('product_grade', gradeCode)
+            const specName = lookup('package_spec', specCode)
+            const methodName = lookup('freeze_method', methodCode)
+
+            const title = [fruitName, styleName, varName, gradeName].filter(Boolean).join(' ')
+            if (title) next.product_name = title
+            if (specName || methodName) next.spec = [specName, methodName].filter(Boolean).join(' - ')
         }
+    } else {
+        // Thiếu số Dòng 1 (< 12 số): không tự kết luận tên sản phẩm hay SKU
+        next.stamp_l1_incomplete = true
+        delete next.product_name
+        delete next.sku
+        delete next.special_12_code
+        delete next.special_12_name
     }
 
     // 2. Giải mã Dòng 2
@@ -552,14 +574,23 @@ function applyStampDecodeWithDict(
         const sCode = l2Digits.substring(11, 14)
         next.supplier = sCode
         next.supplier_code = sCode
-
-        const pCode = l2Digits.length >= 16 ? l2Digits.substring(14, 16) : l2Digits.slice(-2)
+    }
+    if (l2Digits.length >= 16) {
+        delete next.stamp_l2_incomplete
+        const pCode = l2Digits.substring(14, 16)
         const pName = lookupL2('province', pCode) || `Tỉnh mã ${pCode}`
         next.region = pName
         next.province = pName
         next.province_code = pCode
         next.material_zone = pName
         next.material_zones = [pName]
+    } else {
+        next.stamp_l2_incomplete = true
+        delete next.region
+        delete next.province
+        delete next.province_code
+        delete next.material_zone
+        delete next.material_zones
     }
 
     return next
@@ -844,6 +875,8 @@ export function LotOcrScanModal({ lotId, lotCode, dailySeq, lotName, onClose }: 
         const unit = boxes[0]?.unit || 'Kg'
         const stampCount = enrichedBoxes.filter(e => e.decoded.isStamp).length
         const labelCount = total - stampCount
+        const incompleteL1Count = enrichedBoxes.filter(e => e.decoded.isL1Incomplete).length
+        const incompleteL2Count = enrichedBoxes.filter(e => e.decoded.isL2Incomplete).length
 
         // Lấy thông tin tiêu chuẩn từ thùng đầu tiên
         const firstDecoded = enrichedBoxes[0]?.decoded
@@ -854,6 +887,8 @@ export function LotOcrScanModal({ lotId, lotCode, dailySeq, lotName, onClose }: 
             unit,
             stampCount,
             labelCount,
+            incompleteL1Count,
+            incompleteL2Count,
             firstDecoded,
             percentStandardPallet: Math.min(100, Math.round((total / 30) * 100))
         }
@@ -1226,6 +1261,36 @@ export function LotOcrScanModal({ lotId, lotCode, dailySeq, lotName, onClose }: 
                         </div>
                     ) : boxes.length > 0 ? (
                         <div className="space-y-4">
+
+                            {/* CẢNH BÁO CON DẤU THIẾU SỐ */}
+                            {(stats.incompleteL1Count > 0 || stats.incompleteL2Count > 0) && (
+                                <div className="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/70 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                                    <div className="flex items-start gap-2.5">
+                                        <AlertCircle size={18} className="text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                                        <div className="text-xs">
+                                            <div className="font-black text-rose-800 dark:text-rose-200">
+                                                Phát hiện con dấu bị thiếu số khi quét OCR
+                                            </div>
+                                            <p className="text-rose-700 dark:text-rose-300 mt-0.5">
+                                                {stats.incompleteL1Count > 0 && (
+                                                    <span><strong>{stats.incompleteL1Count} thùng</strong> thiếu số Dòng 1 (&lt; 12 số — đã tắt tự suy đoán tên SP). </span>
+                                                )}
+                                                {stats.incompleteL2Count > 0 && (
+                                                    <span><strong>{stats.incompleteL2Count} thùng</strong> thiếu số Dòng 2 (&lt; 16 số — chưa xác định tỉnh/vùng).</span>
+                                                )}
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleOpenBulkEdit()}
+                                        className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shrink-0 shadow-xs cursor-pointer"
+                                    >
+                                        <Edit3 size={13} />
+                                        <span>Sửa hàng loạt ngay</span>
+                                    </button>
+                                </div>
+                            )}
                             
                             {/* BANNER TỔNG HỢP GIẢI MÃ SẢN PHẨM & TRUY XUẤT CỦA LÔ */}
                             {stats.firstDecoded && (
@@ -1750,10 +1815,26 @@ export function LotOcrScanModal({ lotId, lotCode, dailySeq, lotName, onClose }: 
 
                                                 {/* Tiêu Đề Sản Phẩm Đã Bóc Tách */}
                                                 <div>
-                                                    <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                                                        Sản phẩm giải mã
+                                                    <div className="flex items-center justify-between gap-1.5">
+                                                        <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                                                            Sản phẩm giải mã
+                                                        </div>
+                                                        {(decoded.isL1Incomplete || decoded.isL2Incomplete) && (
+                                                            <div className="flex items-center gap-1 flex-wrap">
+                                                                {decoded.isL1Incomplete && (
+                                                                    <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30 text-[9px] font-black">
+                                                                        Thiếu D1 ({decoded.l1DigitsLen}/12)
+                                                                    </span>
+                                                                )}
+                                                                {decoded.isL2Incomplete && (
+                                                                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[9px] font-black">
+                                                                        Thiếu D2 ({decoded.l2DigitsLen}/16)
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        )}
                                                     </div>
-                                                    <h5 className="text-xs sm:text-sm font-black text-slate-900 dark:text-white mt-0.5 line-clamp-2">
+                                                    <h5 className={`text-xs sm:text-sm font-black mt-0.5 line-clamp-2 ${decoded.isL1Incomplete ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-white'}`}>
                                                         {decoded.productTitle}
                                                     </h5>
                                                 </div>
