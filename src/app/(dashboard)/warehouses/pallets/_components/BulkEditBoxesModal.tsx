@@ -130,11 +130,16 @@ export function BulkEditBoxesModal({
                                     const first = previewGroup.boxes[0]
                                     if (!first) return
                                     const m = first.metadata || {}
+                                    const isFirstStamp = m.scan_type === 'stamp' || !!m.stamp_line1 || first.code?.startsWith('STAMP-')
                                     if (m.stamp_line1) setBulkStampLine1(m.stamp_line1)
                                     if (m.stamp_line2) setBulkStampLine2(m.stamp_line2)
                                     if (first.quantity) setBulkWeight(String(first.quantity))
-                                    const lot = first.finished_lot_code || first.semi_finished_lot_code
-                                    if (lot) setBulkLotCode(lot)
+                                    if (!isFirstStamp) {
+                                        const lot = first.finished_lot_code || first.semi_finished_lot_code
+                                        if (lot) setBulkLotCode(lot)
+                                    } else {
+                                        setBulkLotCode('')
+                                    }
                                     if (m.spec) setBulkSpec(m.spec)
                                     if (m.shift_group) setBulkShiftGroup(m.shift_group)
                                     if (m.production_date) setBulkProductionDate(m.production_date)
@@ -248,34 +253,43 @@ export function BulkEditBoxesModal({
                                 </div>
                             ) : null}
 
-                            <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                    <label className="text-xs font-bold text-stone-600 dark:text-zinc-400 block mb-1">
-                                        Khối lượng mỗi thùng ({previewGroup.boxes[0]?.unit || 'Kg'}):
-                                    </label>
-                                    <input
-                                        type="number"
-                                        step="0.1"
-                                        value={bulkWeight}
-                                        onChange={e => setBulkWeight(e.target.value)}
-                                        placeholder="(Giữ nguyên nếu để trống)"
-                                        className="w-full px-3 py-2 bg-stone-50 dark:bg-zinc-800 border border-stone-200 dark:border-zinc-700 rounded-lg text-sm font-bold text-stone-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                                    />
-                                </div>
+                            {(() => {
+                                const hasLabelBoxes = previewGroup.boxes.some(
+                                    b => !(b.metadata?.scan_type === 'stamp' || !!b.metadata?.stamp_line1 || b.code?.startsWith('STAMP-'))
+                                )
+                                return (
+                                    <div className={`grid ${hasLabelBoxes ? 'grid-cols-2' : 'grid-cols-1'} gap-3`}>
+                                        <div>
+                                            <label className="text-xs font-bold text-stone-600 dark:text-zinc-400 block mb-1">
+                                                Khối lượng mỗi thùng ({previewGroup.boxes[0]?.unit || 'Kg'}):
+                                            </label>
+                                            <input
+                                                type="number"
+                                                step="0.1"
+                                                value={bulkWeight}
+                                                onChange={e => setBulkWeight(e.target.value)}
+                                                placeholder="(Giữ nguyên nếu để trống)"
+                                                className="w-full px-3 py-2 bg-stone-50 dark:bg-zinc-800 border border-stone-200 dark:border-zinc-700 rounded-lg text-sm font-bold text-stone-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                            />
+                                        </div>
 
-                                <div>
-                                    <label className="text-xs font-bold text-stone-600 dark:text-zinc-400 block mb-1">
-                                        Mã LOT chung:
-                                    </label>
-                                    <input
-                                        type="text"
-                                        value={bulkLotCode}
-                                        onChange={e => setBulkLotCode(e.target.value)}
-                                        placeholder="(Giữ nguyên nếu để trống)"
-                                        className="w-full px-3 py-2 bg-stone-50 dark:bg-zinc-800 border border-stone-200 dark:border-zinc-700 rounded-lg text-sm font-bold text-stone-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                                    />
-                                </div>
-                            </div>
+                                        {hasLabelBoxes && (
+                                            <div>
+                                                <label className="text-xs font-bold text-stone-600 dark:text-zinc-400 block mb-1">
+                                                    Mã LOT (tem nhãn):
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    value={bulkLotCode}
+                                                    onChange={e => setBulkLotCode(e.target.value)}
+                                                    placeholder="(Giữ nguyên nếu để trống)"
+                                                    className="w-full px-3 py-2 bg-stone-50 dark:bg-zinc-800 border border-stone-200 dark:border-zinc-700 rounded-lg text-sm font-bold text-stone-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                                />
+                                            </div>
+                                        )}
+                                    </div>
+                                )
+                            })()}
 
                             <label className="flex items-center gap-2 p-3 bg-stone-50 dark:bg-zinc-800/40 rounded-xl border border-stone-200/80 dark:border-zinc-700/60 cursor-pointer">
                                 <input

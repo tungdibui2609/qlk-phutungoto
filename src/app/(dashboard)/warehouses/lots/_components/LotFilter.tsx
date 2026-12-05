@@ -1,4 +1,4 @@
-import { Search, Filter, Warehouse, HelpCircle, Tag, Package, Hash, MapPin, Layers, LayoutGrid, ClipboardList, X, Sparkles, CornerDownLeft } from 'lucide-react'
+import { Search, Filter, Warehouse, HelpCircle, Tag, Package, Hash, MapPin, Layers, LayoutGrid, ClipboardList, X, Sparkles, CornerDownLeft, Stamp } from 'lucide-react'
 import HorizontalZoneFilter from '@/components/warehouse/HorizontalZoneFilter'
 import { DateRangeFilter, DateFilterField } from '@/components/warehouse/DateRangeFilter'
 import { SearchHelpModal } from '@/components/shared/SearchHelpModal'
@@ -277,6 +277,7 @@ export function LotFilter({
                         {searchMode === 'all' && <Layers size={14} className="text-slate-400 mr-1.5" />}
                         {searchMode === 'name' && <Package size={14} className="text-emerald-600 mr-1.5" />}
                         {searchMode === 'code' && <Hash size={14} className="text-purple-500 mr-1.5" />}
+                        {searchMode === 'stamp' && <Stamp size={14} className="text-fuchsia-600 mr-1.5" />}
                         {searchMode === 'tag' && <Tag size={14} className="text-amber-500 mr-1.5" />}
                         {searchMode === 'position' && <MapPin size={14} className="text-emerald-600 mr-1.5" />}
                         {searchMode === 'category' && <LayoutGrid size={14} className="text-indigo-500 mr-1.5" />}
@@ -292,6 +293,7 @@ export function LotFilter({
                             <option value="all">Tổng hợp</option>
                             <option value="name">Theo Tên</option>
                             <option value="code">Theo Mã</option>
+                            <option value="stamp">Theo Lô / Con dấu</option>
                             <option value="tag">Mã phụ</option>
                             <option value="position">Vị trí</option>
                             <option value="category">Danh mục</option>
@@ -307,7 +309,8 @@ export function LotFilter({
                             type="text"
                             placeholder={
                                 searchMode === 'name' ? "Tên sản phẩm hoặc tên gõ tắt..." :
-                                searchMode === 'code' ? "Mã Lot, SKU..." :
+                                searchMode === 'code' ? "Mã Lot, SKU, con dấu..." :
+                                searchMode === 'stamp' ? "Dãy số con dấu / mã lô (VD: 102010402001-0 & 2051229112600066)..." :
                                 searchMode === 'tag' ? "Mã phụ (tag)..." :
                                 searchMode === 'position' ? "Mã vị trí..." :
                                 searchMode === 'category' ? "Tên danh mục..." :

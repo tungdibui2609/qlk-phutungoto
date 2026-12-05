@@ -1,6 +1,6 @@
 export type DateFilterType = 'packaging_date' | 'peeling_date' | 'raw_material_date' | 'inbound_date'
 
-export type WarehouseSearchMode = 'all' | 'name' | 'code' | 'tag' | 'stt'
+export type WarehouseSearchMode = 'all' | 'name' | 'code' | 'stamp' | 'tag' | 'stt'
 
 export const WAREHOUSE_SEARCH_MODES: {
   id: WarehouseSearchMode
@@ -27,8 +27,15 @@ export const WAREHOUSE_SEARCH_MODES: {
     id: 'code',
     label: 'Theo Mã',
     shortLabel: 'Theo Mã',
-    placeholder: 'Nhập mã SP (SKU), mã LOT, mã vị trí...',
-    subHint: 'SKU, mã LOT, vị trí',
+    placeholder: 'Nhập mã SP (SKU), mã LOT, mã vị trí, con dấu...',
+    subHint: 'SKU, mã LOT, vị trí, con dấu',
+  },
+  {
+    id: 'stamp',
+    label: 'Theo Lô / Con dấu',
+    shortLabel: 'Con dấu / Lô',
+    placeholder: 'Dãy số con dấu / mã lô (VD: 102010402001-0 & 2051229112600066)...',
+    subHint: 'Dòng 1, Dòng 2, mã lô (hỗ trợ &)',
   },
   {
     id: 'tag',
@@ -150,6 +157,7 @@ export interface PositionItem {
   material_zone?: string | null
   production_code?: string | null
   batch_code?: string | null
+  stamp_codes?: string[]
   production_place?: string | null
   extra_info?: string | null
   quantity?: number | null

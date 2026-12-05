@@ -954,10 +954,11 @@ export function LotOcrScanModal({ lotId, lotCode, dailySeq, lotName, onClose }: 
     const fillBulkFormFromBox = useCallback((sampleBox: any, silent = false) => {
         if (!sampleBox) return
         const m = sampleBox.metadata || {}
+        const isSampleStamp = m.scan_type === 'stamp' || !!m.stamp_line1 || (sampleBox.code || '').startsWith('STAMP-')
         const decodedSample = decodeBoxItem(sampleBox, dictMap, activeFormat)
         setBulkStampLine1(decodedSample.stampLine1 || m.stamp_line1 || '')
         setBulkStampLine2(decodedSample.stampLine2 || m.stamp_line2 || '')
-        setBulkLotCode(sampleBox.finished_lot_code || sampleBox.semi_finished_lot_code || '')
+        setBulkLotCode(isSampleStamp ? '' : (sampleBox.finished_lot_code || sampleBox.semi_finished_lot_code || ''))
         setBulkWeight(sampleBox.quantity !== undefined && sampleBox.quantity !== null ? String(sampleBox.quantity) : '')
         setBulkSpec(m.spec || '')
         setBulkShiftGroup(m.shift_group || '')
@@ -1074,10 +1075,14 @@ export function LotOcrScanModal({ lotId, lotCode, dailySeq, lotName, onClose }: 
                 }
 
                 let finalLot = b.finished_lot_code || b.semi_finished_lot_code || null
-                if (bulkLotCode.trim()) {
+                if (isBoxStamp) {
+                    if (bulkStampLine2.trim()) {
+                        finalLot = bulkStampLine2.trim()
+                    } else if (!finalLot && meta.stamp_line2) {
+                        finalLot = String(meta.stamp_line2)
+                    }
+                } else if (bulkLotCode.trim()) {
                     finalLot = bulkLotCode.trim()
-                } else if (isBoxStamp && bulkStampLine2.trim()) {
-                    finalLot = bulkStampLine2.trim()
                 }
 
                 let finalCode = b.code
@@ -2799,8 +2804,8 @@ export function LotOcrScanModal({ lotId, lotCode, dailySeq, lotName, onClose }: 
                                 </div>
                             )}
 
-                            {/* Nhóm 3: Khối lượng & Mã LOT chung */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {/* Nhóm 3: Khối lượng & Mã LOT (chỉ hiện Mã LOT cho thùng tem nhãn giấy, thùng dấu mực tự đồng bộ theo Dòng 2 từng thùng) */}
+                            <div className={`grid grid-cols-1 ${bulkHasLabelBoxes ? 'sm:grid-cols-2' : ''} gap-3`}>
                                 <div>
                                     <label className="text-xs font-bold text-slate-600 dark:text-slate-400 block mb-1">
                                         Khối lượng mỗi thùng ({stats.unit}):
@@ -2814,18 +2819,20 @@ export function LotOcrScanModal({ lotId, lotCode, dailySeq, lotName, onClose }: 
                                         className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                                     />
                                 </div>
-                                <div>
-                                    <label className="text-xs font-bold text-slate-600 dark:text-slate-400 block mb-1">
-                                        Mã LOT chung (thùng):
-                                    </label>
-                                    <input
-                                        type="text"
-                                        value={bulkLotCode}
-                                        onChange={e => setBulkLotCode(e.target.value)}
-                                        placeholder="(Tự lấy theo Dòng 2 nếu sửa Dòng 2)"
-                                        className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                                    />
-                                </div>
+                                {bulkHasLabelBoxes && (
+                                    <div>
+                                        <label className="text-xs font-bold text-slate-600 dark:text-slate-400 block mb-1">
+                                            Mã LOT (tem nhãn):
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={bulkLotCode}
+                                            onChange={e => setBulkLotCode(e.target.value)}
+                                            placeholder="(Giữ nguyên nếu để trống)"
+                                            className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                                        />
+                                    </div>
+                                )}
                             </div>
 
                             {/* Tùy chọn đồng bộ */}

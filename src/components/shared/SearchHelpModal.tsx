@@ -8,7 +8,7 @@ import {
     DialogTitle,
     DialogDescription,
 } from '@/components/ui/Dialog'
-import { HelpCircle, Search, Info, CheckCircle2, Tag, Package, Hash, MapPin, Layers, LayoutGrid, ClipboardList } from 'lucide-react'
+import { HelpCircle, Search, Info, CheckCircle2, Tag, Package, Hash, MapPin, Layers, LayoutGrid, ClipboardList, Stamp } from 'lucide-react'
 
 interface SearchHelpModalProps {
     isOpen: boolean
@@ -61,7 +61,13 @@ export function SearchHelpModal({ isOpen, onOpenChange }: SearchHelpModalProps) 
                                 <div className="flex items-center gap-2 mb-1 font-medium text-amber-600 dark:text-amber-400">
                                     <Hash className="h-4 w-4" /> Theo Mã
                                 </div>
-                                <p className="text-sm text-muted-foreground italic">Tìm theo Mã Lot, SKU, Mã nội bộ. Ví dụ: "LOT2403", "SKU123".</p>
+                                <p className="text-sm text-muted-foreground italic">Tìm theo Mã Lot, SKU, Mã nội bộ, Con dấu. Ví dụ: "LOT2403", "SKU123".</p>
+                            </div>
+                            <div className="p-3 bg-muted/50 rounded-lg border border-border/50">
+                                <div className="flex items-center gap-2 mb-1 font-medium text-fuchsia-600 dark:text-fuchsia-400">
+                                    <Stamp className="h-4 w-4" /> Theo Lô / Con dấu
+                                </div>
+                                <p className="text-sm text-muted-foreground italic">Tìm theo Dòng 1, Dòng 2 con dấu mực đóng hoặc mã lô thùng/pallet. Hỗ trợ kết hợp <code className="bg-muted px-1 rounded">&amp;</code>, VD: "102010402001-0 &amp; 2051229112600066".</p>
                             </div>
                             <div className="p-3 bg-muted/50 rounded-lg border border-border/50">
                                 <div className="flex items-center gap-2 mb-1 font-medium text-purple-600 dark:text-purple-400">

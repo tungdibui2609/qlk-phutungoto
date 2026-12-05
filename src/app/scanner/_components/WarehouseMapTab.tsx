@@ -427,6 +427,7 @@ export default function WarehouseMapTab() {
           new Set(rawPositions.map((p: any) => p.lot_id).filter(Boolean))
         )
         const lotMap = new Map<string, any>()
+        const stampCodesMap = new Map<string, Set<string>>()
 
         if (occupiedLotIds.length > 0) {
           const CHUNK_SIZE = 120
@@ -434,9 +435,10 @@ export default function WarehouseMapTab() {
           for (let i = 0; i < occupiedLotIds.length; i += CHUNK_SIZE) {
             chunks.push(occupiedLotIds.slice(i, i + CHUNK_SIZE))
           }
-          const chunkResults = await runWithConcurrency(chunks, 6, (chunk) =>
-            (supabase.from('lots') as any)
-              .select(`
+          const [chunkResults, rawBoxLabels] = await Promise.all([
+            runWithConcurrency(chunks, 6, (chunk) =>
+              (supabase.from('lots') as any)
+                .select(`
                 id,
                 code,
                 daily_seq,
@@ -453,8 +455,31 @@ export default function WarehouseMapTab() {
                 lot_items ( product_id, quantity, unit, products ( name, sku, unit, aliases ) ),
                 lot_tags ( tag )
               `)
-              .in('id', chunk)
-          )
+                .in('id', chunk)
+            ),
+            fetchAllPagedRows((from, to) =>
+              (supabase.from('box_labels') as any)
+                .select('id, lot_id, finished_lot_code, semi_finished_lot_code, stamp_line1:metadata->>stamp_line1, stamp_line2:metadata->>stamp_line2, lots!inner(system_code)')
+                .not('lot_id', 'is', null)
+                .eq('lots.system_code', 'KHO_DONG_LANH')
+                .order('id', { ascending: true })
+                .range(from, to)
+            ).catch(() => []),
+          ])
+
+          ;(rawBoxLabels || []).forEach((bl: any) => {
+            if (!bl?.lot_id) return
+            let set = stampCodesMap.get(bl.lot_id)
+            if (!set) {
+              set = new Set<string>()
+              stampCodesMap.set(bl.lot_id, set)
+            }
+            const vals = [bl.stamp_line1, bl.stamp_line2, bl.finished_lot_code, bl.semi_finished_lot_code]
+            vals.forEach((v: any) => {
+              const s = typeof v === 'string' ? v.trim() : ''
+              if (s) set!.add(s)
+            })
+          })
           chunkResults.forEach((res: any) => {
             if (res.data) {
               res.data.forEach((l: any) => {
@@ -614,6 +639,7 @@ export default function WarehouseMapTab() {
                   production_code:
                     l.production_code || l.metadata?.production_code || null,
                   batch_code: l.batch_code || l.metadata?.batch_code || null,
+                  stamp_codes: Array.from(stampCodesMap.get(l.id) || []),
                   production_place: prodPlace,
                   extra_info: l.metadata?.extra_info || l.notes || null,
                   quantity: totalQty,
@@ -668,6 +694,7 @@ export default function WarehouseMapTab() {
             material_zone: lotInfo?.material_zone || null,
             production_code: lotInfo?.production_code || null,
             batch_code: lotInfo?.batch_code || null,
+            stamp_codes: lotInfo?.stamp_codes || [],
             production_place: lotInfo?.production_place || null,
             extra_info: lotInfo?.extra_info || null,
             quantity: lotInfo?.quantity ?? null,
@@ -1425,47 +1452,102 @@ export default function WarehouseMapTab() {
             matched.push({ pos: p, score: bestScore || 100 })
           }
         } else if (searchMode === 'code') {
-          // CHẾ ĐỘ: THEO MÃ (SKU, MÃ LOT, MÃ VỊ TRÍ, BATCH CODE...)
-          const qCleanNorm = normalizeSearchString(q, true)
-          const posCodeNorm = normalizeSearchString(p.code, true)
-          const lotCodeNorm = p.lot_code ? normalizeSearchString(p.lot_code, true) : ''
-          const prodCodeNorm = p.production_code ? normalizeSearchString(p.production_code, true) : ''
-          const batchCodeNorm = p.batch_code ? normalizeSearchString(p.batch_code, true) : ''
-          const skuNorm = p.sku ? normalizeSearchString(p.sku, true) : ''
+          // CHẾ ĐỘ: THEO MÃ (SKU, MÃ LOT, MÃ VỊ TRÍ, BATCH CODE, CON DẤU - hỗ trợ '&' và ';')
+          const matchCodePart = (partRaw: string): number => {
+            const qCleanNorm = normalizeSearchString(partRaw, true)
+            if (!qCleanNorm) return 0
+            const posCodeNorm = normalizeSearchString(p.code, true)
+            const lotCodeNorm = p.lot_code ? normalizeSearchString(p.lot_code, true) : ''
+            const prodCodeNorm = p.production_code ? normalizeSearchString(p.production_code, true) : ''
+            const batchCodeNorm = p.batch_code ? normalizeSearchString(p.batch_code, true) : ''
+            const skuNorm = p.sku ? normalizeSearchString(p.sku, true) : ''
+            const stampList = Array.isArray(p.stamp_codes) ? p.stamp_codes : []
 
-          let isCodeMatch = false
-          let score = 0
+            if (posCodeNorm.includes(qCleanNorm)) return posCodeNorm === qCleanNorm ? 4000 : 2500
+            if (lotCodeNorm && lotCodeNorm.includes(qCleanNorm)) return lotCodeNorm === qCleanNorm ? 3800 : 2200
+            if (stampList.some(sc => normalizeSearchString(sc, true).includes(qCleanNorm))) {
+              return stampList.some(sc => normalizeSearchString(sc, true) === qCleanNorm) ? 3900 : 2400
+            }
+            if (skuNorm && skuNorm.includes(qCleanNorm)) return skuNorm === qCleanNorm ? 3500 : 2000
+            if (prodCodeNorm && prodCodeNorm.includes(qCleanNorm)) return prodCodeNorm === qCleanNorm ? 3200 : 1800
+            if (batchCodeNorm && batchCodeNorm.includes(qCleanNorm)) return batchCodeNorm === qCleanNorm ? 3000 : 1600
 
-          if (posCodeNorm.includes(qCleanNorm)) {
-            isCodeMatch = true
-            score = posCodeNorm === qCleanNorm ? 4000 : 2500
-          } else if (lotCodeNorm && lotCodeNorm.includes(qCleanNorm)) {
-            isCodeMatch = true
-            score = lotCodeNorm === qCleanNorm ? 3800 : 2200
-          } else if (skuNorm && skuNorm.includes(qCleanNorm)) {
-            isCodeMatch = true
-            score = skuNorm === qCleanNorm ? 3500 : 2000
-          } else if (prodCodeNorm && prodCodeNorm.includes(qCleanNorm)) {
-            isCodeMatch = true
-            score = prodCodeNorm === qCleanNorm ? 3200 : 1800
-          } else if (batchCodeNorm && batchCodeNorm.includes(qCleanNorm)) {
-            isCodeMatch = true
-            score = batchCodeNorm === qCleanNorm ? 3000 : 1600
-          } else {
-            // Kiểm tra SKU từng dòng con nếu là pallet hỗn hợp
             const subItems = getPositionProductItems(p)
             for (let sIdx = 0; sIdx < subItems.length; sIdx++) {
               const subSku = subItems[sIdx].sku ? normalizeSearchString(subItems[sIdx].sku!, true) : ''
               if (subSku && subSku.includes(qCleanNorm)) {
-                isCodeMatch = true
-                score = subSku === qCleanNorm ? 3500 : 2000
+                return subSku === qCleanNorm ? 3500 : 2000
+              }
+            }
+            return 0
+          }
+
+          const orGroups = q.split(';').map(g => g.trim()).filter(Boolean)
+          let bestScore = 0
+          for (const group of orGroups) {
+            const andParts = group.split('&').map(part => part.trim()).filter(Boolean)
+            if (andParts.length === 0) continue
+            let groupMinScore = Infinity
+            let allMatched = true
+            for (const part of andParts) {
+              const sc = matchCodePart(part)
+              if (sc <= 0) {
+                allMatched = false
                 break
               }
+              if (sc < groupMinScore) groupMinScore = sc
+            }
+            if (allMatched && groupMinScore > bestScore) {
+              bestScore = groupMinScore
             }
           }
 
-          if (isCodeMatch) {
-            matched.push({ pos: p, score })
+          if (bestScore > 0) {
+            matched.push({ pos: p, score: bestScore })
+          }
+        } else if (searchMode === 'stamp') {
+          // CHẾ ĐỘ: THEO LÔ / CON DẤU (Dòng 1, Dòng 2, mã lô thùng, mã LOT pallet/SX - hỗ trợ '&' và ';')
+          const stampList = Array.isArray(p.stamp_codes) ? p.stamp_codes : []
+          const lotCodeNorm = p.lot_code ? normalizeSearchString(p.lot_code, true) : ''
+          const prodCodeNorm = p.production_code ? normalizeSearchString(p.production_code, true) : ''
+          const batchCodeNorm = p.batch_code ? normalizeSearchString(p.batch_code, true) : ''
+
+          const matchStampPart = (partRaw: string): number => {
+            const partNorm = normalizeSearchString(partRaw, true)
+            if (!partNorm) return 0
+            for (let sIdx = 0; sIdx < stampList.length; sIdx++) {
+              const scNorm = normalizeSearchString(stampList[sIdx], true)
+              if (scNorm === partNorm) return 4500
+              if (scNorm.includes(partNorm)) return 3200
+            }
+            if (lotCodeNorm && lotCodeNorm.includes(partNorm)) return lotCodeNorm === partNorm ? 4000 : 2600
+            if (prodCodeNorm && prodCodeNorm.includes(partNorm)) return prodCodeNorm === partNorm ? 3800 : 2400
+            if (batchCodeNorm && batchCodeNorm.includes(partNorm)) return batchCodeNorm === partNorm ? 3400 : 2200
+            return 0
+          }
+
+          const orGroups = q.split(';').map(g => g.trim()).filter(Boolean)
+          let bestScore = 0
+          for (const group of orGroups) {
+            const andParts = group.split('&').map(part => part.trim()).filter(Boolean)
+            if (andParts.length === 0) continue
+            let groupMinScore = Infinity
+            let allMatched = true
+            for (const part of andParts) {
+              const sc = matchStampPart(part)
+              if (sc <= 0) {
+                allMatched = false
+                break
+              }
+              if (sc < groupMinScore) groupMinScore = sc
+            }
+            if (allMatched && groupMinScore > bestScore) {
+              bestScore = groupMinScore
+            }
+          }
+
+          if (bestScore > 0) {
+            matched.push({ pos: p, score: bestScore })
           }
         } else if (searchMode === 'tag') {
           // CHẾ ĐỘ: THEO MÃ PHỤ (TAG) - Hỗ trợ gõ trực tiếp Mã phụ HOẶC gõ Tên sản phẩm để lọc các vị trí có Tag của sản phẩm đó
@@ -1501,18 +1583,32 @@ export default function WarehouseMapTab() {
             matched.push({ pos: p, score })
           }
         } else if (searchMode === 'stt') {
-          // CHẾ ĐỘ: THEO STT CỦA LOT
+          // CHẾ ĐỘ: THEO STT CỦA LOT (hỗ trợ nhiều STT cách nhau bằng ';', VD: G86 ; G143)
           if (p.stt) {
             const rawStt = String(p.stt).trim()
             const sttNorm = normalizeSearchString(rawStt, true)
-            const cleanQ = normalizeSearchString(q.replace(/^(#|stt[:\s-#]*)/i, '').trim(), true)
+            const sttParts = q
+              .split(';')
+              .map(part => normalizeSearchString(part.replace(/^(#|stt[:\s-#]*)/i, '').trim(), true))
+              .filter(Boolean)
 
-            if (!cleanQ || sttNorm === cleanQ) {
-              matched.push({ pos: p, score: 5000 })
-            } else if (sttNorm.startsWith(cleanQ)) {
-              matched.push({ pos: p, score: 3800 })
-            } else if (sttNorm.includes(cleanQ)) {
-              matched.push({ pos: p, score: 2600 })
+            let bestScore = 0
+            if (sttParts.length === 0) {
+              bestScore = 5000
+            } else {
+              for (const cleanQ of sttParts) {
+                if (sttNorm === cleanQ) {
+                  bestScore = Math.max(bestScore, 5000)
+                } else if (sttNorm.startsWith(cleanQ)) {
+                  bestScore = Math.max(bestScore, 3800)
+                } else if (sttNorm.includes(cleanQ)) {
+                  bestScore = Math.max(bestScore, 2600)
+                }
+              }
+            }
+
+            if (bestScore > 0) {
+              matched.push({ pos: p, score: bestScore })
             }
           }
         } else {

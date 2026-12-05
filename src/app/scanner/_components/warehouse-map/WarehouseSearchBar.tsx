@@ -16,6 +16,7 @@ import {
   ChevronUp,
   Check,
   Scale,
+  Stamp,
 } from 'lucide-react'
 import type {
   DateFilterType,
@@ -392,6 +393,7 @@ export const WarehouseSearchBar = React.memo(function WarehouseSearchBar({
   const renderModeIcon = (mode: WarehouseSearchMode, size = 13) => {
     if (mode === 'name') return <Package size={size} className="text-emerald-400 shrink-0" />
     if (mode === 'code') return <Hash size={size} className="text-purple-400 shrink-0" />
+    if (mode === 'stamp') return <Stamp size={size} className="text-fuchsia-400 shrink-0" />
     if (mode === 'tag') return <Tag size={size} className="text-amber-400 shrink-0" />
     if (mode === 'stt') return <Hash size={size} className="text-rose-400 shrink-0" />
     return <Layers size={size} className="text-emerald-400 shrink-0" />

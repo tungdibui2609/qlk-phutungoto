@@ -676,6 +676,27 @@ export function useLotManagement() {
                     prodIds = prods?.map((p: any) => p.id) || [];
                 }
 
+                // Helper tìm lot_id từ box_labels (hỗ trợ cả Dòng 1 & Dòng 2 dấu mực đóng + phân trang > 1.000 dòng)
+                const fetchBoxLabelLotIdsByTerm = async (rawTerm: string): Promise<string[]> => {
+                    const safeOrTerm = rawTerm.replace(/[(),]/g, ' ').replace(/\s+/g, ' ').trim();
+                    if (!safeOrTerm || safeOrTerm === '%%') return [];
+                    const rows = await fetchAllPaginated(
+                        'box_labels',
+                        (q) => {
+                            let bq = q
+                                .or(`semi_finished_lot_code.ilike.${safeOrTerm},finished_lot_code.ilike.${safeOrTerm},code.ilike.${safeOrTerm},metadata->>stamp_line1.ilike.${safeOrTerm},metadata->>stamp_line2.ilike.${safeOrTerm}`)
+                                .not('lot_id', 'is', null)
+                                .eq('lots.system_code', currentSystem.code)
+                                .neq('lots.status', 'hidden')
+                                .neq('lots.status', 'exported')
+                                .order('id', { ascending: true });
+                            return applyDateFilterToSubQuery(bq, 'lots');
+                        },
+                        'id, lot_id, lots!inner(id, system_code, status)'
+                    );
+                    return Array.from(new Set((rows || []).map((b: any) => b.lot_id).filter(Boolean))) as string[];
+                };
+
                 // Advanced parser for server-side
                 const orQueries = searchTerm.split(';').map((q: any) => q.trim()).filter(Boolean);
 
@@ -852,25 +873,13 @@ export function useLotManagement() {
                                 if (sttLots) sttIds = sttLots.map((l: any) => l.id);
                             }
 
-                            // Tìm kiếm tem thùng (box_labels) trong chế độ 'all' (mã lô thành phẩm, mã lô bán thành phẩm, STT tem/mã tem)
-                            let boxLotIds: string[] = [];
-                            let boxLotsQuery = (supabase.from('box_labels') as any)
-                                .select('lot_id, lots!inner(id, system_code, status)')
-                                .or(`semi_finished_lot_code.ilike.${partTerm},finished_lot_code.ilike.${partTerm},code.ilike.${partTerm}`)
-                                .not('lot_id', 'is', null)
-                                .eq('lots.system_code', currentSystem.code)
-                                .neq('lots.status', 'hidden')
-                                .neq('lots.status', 'exported');
-                            boxLotsQuery = applyDateFilterToSubQuery(boxLotsQuery, 'lots');
-                            const { data: boxLots } = await boxLotsQuery;
-                            if (boxLots) {
-                                boxLotIds = boxLots.map((b: any) => b.lot_id).filter(Boolean);
-                            }
+                            // Tìm kiếm tem thùng & dấu mực đóng (box_labels) trong chế độ 'all' (Dòng 1, Dòng 2, mã lô TP/BTP, mã tem)
+                            const boxLotIds = await fetchBoxLabelLotIdsByTerm(partTerm);
 
-                            // Tìm kiếm theo số lượng thùng trong chế độ 'all'
+                            // Tìm kiếm theo số lượng thùng trong chế độ 'all' (chỉ chạy với số nguyên ngắn 1-5 chữ số, tránh quét thừa với mã con dấu 12-16 số)
                             let boxCountIds: string[] = [];
-                            const boxCountNum = parseInt(part, 10);
-                            if (!isNaN(boxCountNum)) {
+                            if (/^\d{1,5}$/.test(part.trim())) {
+                                const boxCountNum = parseInt(part.trim(), 10);
                                 let labelQuery = (supabase.from('box_labels') as any)
                                     .select('lot_id, lots!inner(id, system_code, status)')
                                     .not('lot_id', 'is', null)
@@ -1083,22 +1092,31 @@ export function useLotManagement() {
                                 if (items) itemLotIds.push(...items.map((i: any) => i.lot_id));
                             }
 
-                            // Tìm kiếm theo mã lô thành phẩm, bán thành phẩm và mã tem thùng trong chế độ 'code'
-                            let boxLotIds: string[] = [];
-                            let boxLotsQuery = (supabase.from('box_labels') as any)
-                                .select('lot_id, lots!inner(id, system_code, status)')
-                                .or(`semi_finished_lot_code.ilike.${partTerm},finished_lot_code.ilike.${partTerm},code.ilike.${partTerm}`)
-                                .not('lot_id', 'is', null)
-                                .eq('lots.system_code', currentSystem.code)
-                                .neq('lots.status', 'hidden')
-                                .neq('lots.status', 'exported');
-                            boxLotsQuery = applyDateFilterToSubQuery(boxLotsQuery, 'lots');
-                            const { data: boxLots } = await boxLotsQuery;
-                            if (boxLots) {
-                                boxLotIds = boxLots.map((b: any) => b.lot_id).filter(Boolean);
-                            }
+                            // Tìm kiếm theo mã lô thành phẩm, bán thành phẩm, mã tem thùng và dấu mực đóng trong chế độ 'code'
+                            const boxLotIds = await fetchBoxLabelLotIdsByTerm(partTerm);
 
                             currentMatchIds = Array.from(new Set([...itemLotIds, ...directIds, ...boxLotIds]));
+                        }
+                        else if (searchMode === 'stamp') {
+                            // Tìm chuyên biệt theo Lô & Dấu mực đóng (Dòng 1, Dòng 2, mã lô TP/BTP, mã tem thùng, mã lot pallet/sản xuất)
+                            const safeOrTerm = partTerm.replace(/[(),]/g, ' ').replace(/\s+/g, ' ').trim();
+                            const [boxLotIds, directLotRes] = await Promise.all([
+                                fetchBoxLabelLotIdsByTerm(partTerm),
+                                (async () => {
+                                    if (!safeOrTerm || safeOrTerm === '%%') return [] as string[];
+                                    let directLotQuery = (supabase.from('lots') as any)
+                                        .select('id')
+                                        .or(`code.ilike.${safeOrTerm},production_code.ilike.${safeOrTerm}`)
+                                        .eq('system_code', currentSystem.code)
+                                        .neq('status', 'hidden')
+                                        .neq('status', 'exported');
+                                    directLotQuery = applyDateFilterToSubQuery(directLotQuery);
+                                    const { data: directLots } = await directLotQuery;
+                                    return (directLots || []).map((l: any) => l.id).filter(Boolean) as string[];
+                                })()
+                            ]);
+
+                            currentMatchIds = Array.from(new Set([...boxLotIds, ...directLotRes]));
                         }
                         else if (searchMode === 'tag') {
                             const tagLots = await fetchAllPaginated(
