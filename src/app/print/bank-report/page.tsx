@@ -22,6 +22,7 @@ import { formatQuantityFull } from '@/lib/numberUtils'
 import ExcelJS from 'exceljs'
 import { saveAs } from 'file-saver'
 import { useSystem } from '@/contexts/SystemContext'
+import { consumeSessionPayload, BANK_REPORT_PRINT_KEY, BankPrintReportPayload } from '@/lib/bankReconciliation'
 
 interface BankReportItem {
     id: string
@@ -76,7 +77,7 @@ function parseDateStrToIso(str: string): string | null {
 function BankReportContent() {
     const router = useRouter()
     const searchParams = useSearchParams()
-    const { hasModule } = useSystem()
+    const { hasModule, systemType } = useSystem()
 
     // Date filters (blank by default to match the paper template)
     const [dateFrom, setDateFrom] = useState(searchParams.get('from') || '')
@@ -192,6 +193,31 @@ function BankReportContent() {
         }
         fetchBranches()
     }, [])
+
+    // Tự động nạp dữ liệu từ trang Báo cáo ngân hàng (khi bấm "In Phiếu ngân hàng")
+    useEffect(() => {
+        if (searchParams.get('fromBankDiff') !== '1') return
+        const payload = consumeSessionPayload<BankPrintReportPayload>(BANK_REPORT_PRINT_KEY, systemType)
+        if (!payload || !Array.isArray(payload.items) || payload.items.length === 0) return
+
+        if (payload.dateFromIso) setDateFrom(payload.dateFromIso)
+        if (payload.dateToIso) setDateTo(payload.dateToIso)
+        if (payload.dateFromText) setFromText(payload.dateFromText)
+        if (payload.dateToText) setToText(payload.dateToText)
+        if (payload.warehouseName) setSelectedBranch(payload.warehouseName)
+        setItems(
+            payload.items.map((it, idx) => ({
+                id: it.id || `bank-diff-${idx}`,
+                productName: it.productName || '',
+                unit: it.unit || '',
+                opening: it.opening,
+                qtyIn: it.qtyIn,
+                qtyOut: it.qtyOut,
+                balance: it.balance,
+                totalValue: it.totalValue ?? '',
+            }))
+        )
+    }, [searchParams, systemType])
 
     // Optional on-demand fetch: Only load from warehouse if user explicitly clicks
     const handleLoadFromWarehouse = async () => {

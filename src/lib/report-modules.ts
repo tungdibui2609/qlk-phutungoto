@@ -9,6 +9,7 @@ import {
     Scale,
     PieChart,
     Lock,
+    Landmark,
     LucideIcon
 } from 'lucide-react'
 
@@ -82,6 +83,13 @@ export const REPORT_MODULES: ReportModule[] = [
         name: 'Đối chiếu kiểm kê',
         description: 'So 2 file Excel cùng loại (sơ đồ kho dạng Bảng / dạng Lưới, hoặc tồn kho theo LOT) xuất trước và sau khi kiểm kê để chỉ ra chỗ lệch số lượng, xuất báo cáo Excel tô đỏ dòng lệch',
         icon: Scale,
+        is_basic: true
+    },
+    {
+        id: 'report_bank_reconciliation',
+        name: 'Báo cáo ngân hàng',
+        description: 'Đối chiếu 2 file Tồn kho theo LOT để tự động suy ra Nhập (tăng) và Xuất (giảm), in ấn Phiếu ngân hàng và link trực tiếp dữ liệu sang tạo phiếu Nhập/Xuất ngân hàng hoặc Nhập/Xuất kế toán',
+        icon: Landmark,
         is_basic: true
     },
     {

@@ -22,6 +22,7 @@ interface BankOutboundOrderModalProps {
     onSuccess: (orderId?: string, autoPrint?: boolean) => void
     editOrderId?: string | null
     duplicateOrderId?: string | null
+    initialData?: any
     systemCode?: string
 }
 
@@ -31,6 +32,7 @@ export default function BankOutboundOrderModal({
     onSuccess,
     editOrderId,
     duplicateOrderId,
+    initialData,
     systemCode: propSystemCode
 }: BankOutboundOrderModalProps) {
     const isDuplicate = !!duplicateOrderId
@@ -81,7 +83,7 @@ export default function BankOutboundOrderModal({
         } else {
             resetForm()
         }
-    }, [isOpen, editOrderId, duplicateOrderId, systemCode])
+    }, [isOpen, editOrderId, duplicateOrderId, initialData, systemCode])
 
     function resetForm() {
         setItems([createEmptyItem()])
@@ -189,13 +191,34 @@ export default function BankOutboundOrderModal({
                     }
                 }
             } else {
-                // Brand new order
+                // Brand new order (or prefilled from Bank Reconciliation)
                 const newCode = await generateBankOrderCode('BANK_OUTBOUND')
                 setCode(newCode)
-                if (branchesData.length > 0) {
+                if (initialData?.warehouseName) {
+                    setWarehouseName(initialData.warehouseName)
+                } else if (branchesData.length > 0) {
                     setWarehouseName(branchesData.find((b: any) => b.is_default)?.name || branchesData[0].name)
                 }
-                setItems([createEmptyItem()])
+                if (initialData?.description) {
+                    setDescription(initialData.description)
+                }
+                if (Array.isArray(initialData?.items) && initialData.items.length > 0) {
+                    setItems(
+                        initialData.items.map((i: any) => ({
+                            id: crypto.randomUUID(),
+                            productId: i.productId || '',
+                            productName: i.productName || '',
+                            unit: i.unit || 'kg',
+                            quantity: Number(i.quantity) || 1,
+                            document_quantity: Number(i.document_quantity) || Number(i.quantity) || 1,
+                            price: Number(i.price) || 0,
+                            note: i.note || '',
+                            categoryId: i.categoryId || null
+                        }))
+                    )
+                } else {
+                    setItems([createEmptyItem()])
+                }
             }
         } catch (err: any) {
             console.error('Error fetching data for Bank Outbound Modal:', err)
@@ -525,6 +548,7 @@ export default function BankOutboundOrderModal({
                         compact={false}
                         displayInternalCode={false}
                         convertUnit={convertUnit}
+                        hideStockCheck={true}
                     />
 
                     {/* Add Item Button */}

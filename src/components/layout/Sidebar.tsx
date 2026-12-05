@@ -3,7 +3,7 @@ import { useState, useRef, useEffect, useMemo } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import Image from 'next/image'
-import { LayoutDashboard, Package, Truck, Settings, LogOut, Warehouse, ChevronRight, ChevronDown, Building2, Car, List, FolderTree, Map, MapPin, ArrowDownToLine, ArrowUpFromLine, Boxes, ClipboardCheck, Users, BookUser, Shield, BarChart3, History, FileText, TrendingUp, AlertTriangle, PackageSearch, DollarSign, PieChart, Globe, Key, ShieldCheck, Tag, Tags, Layers, ArrowRightLeft, Activity, Star, StickyNote, HardHat, ShieldAlert, QrCode, Printer, Smartphone, Factory, Leaf, ClipboardList, CheckSquare, Hash, Stamp, LayoutGrid, Clock, CalendarClock, FileCheck, Zap, Link2, Scale, Handshake, Sprout, UserCheck, Keyboard, Briefcase, Images, Sparkles, FileSpreadsheet } from 'lucide-react'
+import { LayoutDashboard, Package, Truck, Settings, LogOut, Warehouse, ChevronRight, ChevronDown, Building2, Car, List, FolderTree, Map, MapPin, ArrowDownToLine, ArrowUpFromLine, Boxes, ClipboardCheck, Users, BookUser, Shield, BarChart3, History, FileText, TrendingUp, AlertTriangle, PackageSearch, DollarSign, PieChart, Globe, Key, ShieldCheck, Tag, Tags, Layers, ArrowRightLeft, Activity, Star, StickyNote, HardHat, ShieldAlert, QrCode, Printer, Smartphone, Factory, Leaf, ClipboardList, CheckSquare, Hash, Stamp, LayoutGrid, Clock, CalendarClock, FileCheck, Zap, Link2, Scale, Handshake, Sprout, UserCheck, Keyboard, Briefcase, Images, Sparkles, FileSpreadsheet, Landmark } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { useRouter } from 'next/navigation'
 import { useSidebar } from './SidebarContext'
@@ -167,6 +167,7 @@ const menuItems: MenuItem[] = [
             { id: 'floor_1_report', name: 'Báo cáo tầng 1', href: '/reports/floor-1', icon: Layers, requiredPermission: 'report.view', requiredModule: 'report_floor_1' },
             { id: 'warehouse_map_log', name: 'Nhật ký sơ đồ kho', href: '/reports/warehouse-map-log', icon: Map, requiredPermission: 'report.view', requiredModule: 'report_warehouse_map_log' },
             { id: 'stocktake_diff', name: 'Đối chiếu kiểm kê', href: '/reports/stocktake-diff', icon: Scale, requiredPermission: 'report.view', requiredModule: 'report_stocktake_diff' },
+            { id: 'bank_report_reconciliation', name: 'Báo cáo ngân hàng', href: '/reports/bank-report', icon: Landmark, requiredPermission: 'report.view', requiredModule: 'report_bank_reconciliation' },
             { id: 'warehouse_movements', name: 'Diễn biến kho (Sạch)', href: '/reports/warehouse-movements', icon: TrendingUp, requiredPermission: 'report.view', requiredModule: 'report_warehouse_movements' },
             { id: 'history', name: 'Lịch sử thao tác', href: '/operation-history', icon: Clock, requiredPermission: 'report.view' },
             { id: 'customer_docs', name: 'Chứng từ khách hàng', href: '/reports/customer-docs', icon: FileCheck, requiredPermission: 'report.view' },

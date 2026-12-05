@@ -1,9 +1,10 @@
 'use client'
 
 import React, { useCallback, useMemo, useRef, useState } from 'react'
+import Link from 'next/link'
 import {
     Scale, Upload, FileSpreadsheet, Download, Loader2, AlertTriangle, CheckCircle2,
-    X, Search, ArrowDownRight, ArrowUpRight, PackageMinus, PackagePlus, Info, Trash2
+    X, Search, ArrowDownRight, ArrowUpRight, PackageMinus, PackagePlus, Info, Trash2, Landmark
 } from 'lucide-react'
 import { useSystem } from '@/contexts/SystemContext'
 import { useToast } from '@/components/ui/ToastProvider'
@@ -402,14 +403,24 @@ export default function StocktakeDiffPage() {
             )}
 
             {activeFormat === 'lot' && (
-                <div className="flex gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
-                    <Info size={15} className="shrink-0 mt-0.5" />
-                    <span>
-                        File tồn theo LOT lấy từ trang <b>Tồn kho</b> (tab &quot;Theo LOT&quot;) rồi bấm Xuất Excel. Lượt này đọc sheet <b>&quot;Tổng hợp&quot;</b> của 2 file —
-                        mỗi sản phẩm × ĐVT đúng một dòng — nên kết quả <b>không có vị trí, mã pallet</b> lẫn chi tiết tháng nhập / LSX / mã phụ.
-                        Muốn biết pallet nào lệch hay mã phụ nào thay đổi, dùng tab <b>Dạng Bảng</b>.
-                        File báo cáo mở đầu bằng sheet <b>Biên bản kiểm kê</b> khổ A4 ngang để in: liệt kê toàn bộ hàng hóa theo nhóm danh mục, cột ghi nguyên nhân chênh lệch và 4 ô chữ ký.
-                    </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3">
+                    <div className="flex gap-2 flex-1 min-w-[260px]">
+                        <Info size={15} className="shrink-0 mt-0.5" />
+                        <span>
+                            File tồn theo LOT lấy từ trang <b>Tồn kho</b> (tab &quot;Theo LOT&quot;) rồi bấm Xuất Excel. Lượt này đọc sheet <b>&quot;Tổng hợp&quot;</b> của 2 file —
+                            mỗi sản phẩm × ĐVT đúng một dòng — nên kết quả <b>không có vị trí, mã pallet</b> lẫn chi tiết tháng nhập / LSX / mã phụ.
+                            Muốn biết pallet nào lệch hay mã phụ nào thay đổi, dùng tab <b>Dạng Bảng</b>.
+                            File báo cáo mở đầu bằng sheet <b>Biên bản kiểm kê</b> khổ A4 ngang để in: liệt kê toàn bộ hàng hóa theo nhóm danh mục, cột ghi nguyên nhân chênh lệch và 4 ô chữ ký.
+                        </span>
+                    </div>
+                    {hasModule('report_bank_reconciliation') && (
+                        <Link
+                            href="/reports/bank-report"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold shrink-0"
+                        >
+                            <Landmark size={14} /> Mở Báo cáo ngân hàng (Suy ra Nhập/Xuất &amp; Tạo phiếu)
+                        </Link>
+                    )}
                 </div>
             )}
 

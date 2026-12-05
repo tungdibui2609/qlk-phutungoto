@@ -22,6 +22,7 @@ interface BankInboundOrderModalProps {
     onSuccess: (orderId?: string, autoPrint?: boolean) => void
     editOrderId?: string | null
     duplicateOrderId?: string | null
+    initialData?: any
     systemCode?: string
 }
 
@@ -31,6 +32,7 @@ export default function BankInboundOrderModal({
     onSuccess,
     editOrderId,
     duplicateOrderId,
+    initialData,
     systemCode: propSystemCode
 }: BankInboundOrderModalProps) {
     const isDuplicate = !!duplicateOrderId
@@ -80,7 +82,7 @@ export default function BankInboundOrderModal({
         } else {
             resetForm()
         }
-    }, [isOpen, editOrderId, duplicateOrderId, systemCode])
+    }, [isOpen, editOrderId, duplicateOrderId, initialData, systemCode])
 
     function resetForm() {
         setItems([createEmptyItem()])
@@ -186,13 +188,34 @@ export default function BankInboundOrderModal({
                     }
                 }
             } else {
-                // Brand new order
+                // Brand new order (or prefilled from Bank Reconciliation)
                 const newCode = await generateBankOrderCode('BANK_INBOUND')
                 setCode(newCode)
-                if (branchesData.length > 0) {
+                if (initialData?.warehouseName) {
+                    setWarehouseName(initialData.warehouseName)
+                } else if (branchesData.length > 0) {
                     setWarehouseName(branchesData.find((b: any) => b.is_default)?.name || branchesData[0].name)
                 }
-                setItems([createEmptyItem()])
+                if (initialData?.description) {
+                    setDescription(initialData.description)
+                }
+                if (Array.isArray(initialData?.items) && initialData.items.length > 0) {
+                    setItems(
+                        initialData.items.map((i: any) => ({
+                            id: crypto.randomUUID(),
+                            productId: i.productId || '',
+                            productName: i.productName || '',
+                            unit: i.unit || 'kg',
+                            quantity: Number(i.quantity) || 1,
+                            document_quantity: Number(i.document_quantity) || Number(i.quantity) || 1,
+                            price: Number(i.price) || 0,
+                            note: i.note || '',
+                            categoryId: i.categoryId || null
+                        }))
+                    )
+                } else {
+                    setItems([createEmptyItem()])
+                }
             }
         } catch (err: any) {
             console.error('Error fetching data for Bank Inbound Modal:', err)

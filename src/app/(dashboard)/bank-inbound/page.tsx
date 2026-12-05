@@ -39,6 +39,7 @@ import BankInboundOrderModal from '@/components/inventory/bank/BankInboundOrderM
 import BankInboundDetailModal from '@/components/inventory/bank/BankInboundDetailModal'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { formatQuantityFull } from '@/lib/numberUtils'
+import { consumeSessionPayload, BANK_INBOUND_PREFILL_KEY, BankOrderPrefillPayload } from '@/lib/bankReconciliation'
 import ExcelJS from 'exceljs'
 import { saveAs } from 'file-saver'
 
@@ -66,6 +67,7 @@ export default function BankInboundPage() {
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
     const [editOrderId, setEditOrderId] = useState<string | null>(null)
     const [duplicateOrderId, setDuplicateOrderId] = useState<string | null>(null)
+    const [prefillInitialData, setPrefillInitialData] = useState<BankOrderPrefillPayload | null>(null)
     const [detailOrderId, setDetailOrderId] = useState<string | null>(null)
     const [previewItemsOrder, setPreviewItemsOrder] = useState<any | null>(null)
     const [actionMenu, setActionMenu] = useState<{ id: string; top?: number; bottom?: number; right: number } | null>(null)
@@ -105,6 +107,21 @@ export default function BankInboundPage() {
     // Load orders
     useEffect(() => {
         fetchOrders(0)
+    }, [systemType])
+
+    // Tự động mở modal tạo phiếu khi được link từ trang Báo cáo ngân hàng
+    useEffect(() => {
+        if (typeof window === 'undefined' || !systemType) return
+        const params = new URLSearchParams(window.location.search)
+        if (params.get('fromBankReport') !== '1') return
+        const payload = consumeSessionPayload<BankOrderPrefillPayload>(BANK_INBOUND_PREFILL_KEY, systemType)
+        if (payload && Array.isArray(payload.items) && payload.items.length > 0) {
+            setEditOrderId(null)
+            setDuplicateOrderId(null)
+            setPrefillInitialData(payload)
+            setIsCreateModalOpen(true)
+        }
+        window.history.replaceState({}, '', window.location.pathname)
     }, [systemType])
 
     async function fetchOrders(page = currentPage, overrideSearchType?: string) {
@@ -945,15 +962,18 @@ export default function BankInboundPage() {
                         setIsCreateModalOpen(false)
                         setEditOrderId(null)
                         setDuplicateOrderId(null)
+                        setPrefillInitialData(null)
                     }}
                     onSuccess={(orderId, autoPrint) => {
                         setIsCreateModalOpen(false)
                         setEditOrderId(null)
                         setDuplicateOrderId(null)
+                        setPrefillInitialData(null)
                         handleOrderSuccess(orderId, autoPrint)
                     }}
                     editOrderId={editOrderId}
                     duplicateOrderId={duplicateOrderId}
+                    initialData={prefillInitialData}
                     systemCode={systemType}
                 />
             )}

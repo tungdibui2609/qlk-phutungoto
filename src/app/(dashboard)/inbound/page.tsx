@@ -14,11 +14,22 @@ import DailyExportModal from '@/components/inventory/shared/DailyExportModal'
 import { getOrderTypeBadgeColor } from '@/lib/orderTypeUtils'
 import { formatPeriodLockError, formatDateVN } from '@/lib/accountingPeriodUtils'
 import { useAccountingLockDate } from '@/hooks/useAccountingLockDate'
+import { consumeSessionPayload, ACCOUNTING_INBOUND_PREFILL_KEY, BankOrderPrefillPayload } from '@/lib/bankReconciliation'
 
 export default function InboundPage() {
     const { showToast } = useToast()
     const { systemType, currentSystem, hasModule } = useSystem()
     const useA5BatchPrint = hasModule('print_a5_batch')
+    const useProductionQuickPrint = useA5BatchPrint && hasModule('print_internal_production')
+    const getQuickPrintUrl = (id: string) => {
+        if (useProductionQuickPrint) {
+            return `/print/production-order?id=${id}&kind=inbound&size=A5&autoPrint=1`
+        }
+        if (useA5BatchPrint) {
+            return `/print/inbound?id=${id}&type=internal&size=A5&autoPrint=1&template=excel`
+        }
+        return `/print/inbound?id=${id}`
+    }
     const hasAccountingPeriodLock = hasModule('accounting_period_lock')
     const { activePeriod, activeLockDate } = useAccountingLockDate(systemType, hasAccountingPeriodLock)
     const [orders, setOrders] = useState<any[]>([])
@@ -195,6 +206,22 @@ export default function InboundPage() {
             }
         }
     }, [orders, systemType])
+
+    // Tự động mở modal tạo phiếu nhập kế toán khi được link từ trang Báo cáo ngân hàng
+    useEffect(() => {
+        if (typeof window === 'undefined' || !systemType) return
+        const params = new URLSearchParams(window.location.search)
+        if (params.get('fromBankReport') !== '1') return
+        const payload = consumeSessionPayload<BankOrderPrefillPayload>(ACCOUNTING_INBOUND_PREFILL_KEY, systemType)
+        if (payload && Array.isArray(payload.items) && payload.items.length > 0) {
+            setSelectedOrderId(null)
+            setDuplicateOrderId(null)
+            setSettlementShiftId(null)
+            setSettlementInitialData(payload)
+            setIsCreateModalOpen(true)
+        }
+        window.history.replaceState({}, '', window.location.pathname)
+    }, [systemType])
 
 
     const updateBufferCount = async () => {
@@ -695,7 +722,9 @@ export default function InboundPage() {
                                             .map(o => o.id)
                                         const idsToPrint = orderedIds.length > 0 ? orderedIds : Array.from(selectedOrderIds)
                                         if (idsToPrint.length === 1) {
-                                            window.open(`/print/inbound?id=${idsToPrint[0]}&type=internal&size=A5&autoPrint=1&template=excel`, '_blank')
+                                            window.open(getQuickPrintUrl(idsToPrint[0]), '_blank')
+                                        } else if (useProductionQuickPrint) {
+                                            window.open(`/print/production-order?ids=${idsToPrint.join(',')}&kind=inbound&size=A5&autoPrint=1`, '_blank')
                                         } else {
                                             window.open(`/print/inbound?ids=${idsToPrint.join(',')}&type=internal&size=A5&autoPrint=1&template=excel`, '_blank')
                                         }
@@ -1009,14 +1038,15 @@ export default function InboundPage() {
                                                         <div className="inline-flex items-center justify-end gap-1">
                                                             {/* Quick Print Button */}
                                                             <button 
-                                                                onClick={() => window.open(
-                                                                    useA5BatchPrint
-                                                                        ? `/print/inbound?id=${order.id}&type=internal&size=A5&autoPrint=1&template=excel`
-                                                                        : `/print/inbound?id=${order.id}`,
-                                                                    '_blank'
-                                                                )}
+                                                                onClick={() => window.open(getQuickPrintUrl(order.id), '_blank')}
                                                                 className="p-1.5 text-stone-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/30 rounded-lg transition-colors cursor-pointer"
-                                                                title={useA5BatchPrint ? "In nhanh phiếu nội bộ (A5)" : "In phiếu nhập"}
+                                                                title={
+                                                                    useProductionQuickPrint
+                                                                        ? "In nhanh nội bộ sản xuất (A5)"
+                                                                        : useA5BatchPrint
+                                                                            ? "In nhanh phiếu nội bộ (A5)"
+                                                                            : "In phiếu nhập"
+                                                                }
                                                             >
                                                                 <Printer className="w-4 h-4" />
                                                             </button>
@@ -1109,12 +1139,7 @@ export default function InboundPage() {
                                             onClick={() => {
                                                 const id = actionMenu.id
                                                 setActionMenu(null)
-                                                window.open(
-                                                    useA5BatchPrint
-                                                        ? `/print/inbound?id=${id}&type=internal&size=A5&autoPrint=1&template=excel`
-                                                        : `/print/inbound?id=${id}`,
-                                                    '_blank'
-                                                )
+                                                window.open(getQuickPrintUrl(id), '_blank')
                                             }}
                                             className="w-full px-3 py-1.5 text-xs text-stone-700 dark:text-gray-200 hover:bg-blue-50 dark:hover:bg-zinc-700 flex items-center gap-2 transition-colors cursor-pointer"
                                         >

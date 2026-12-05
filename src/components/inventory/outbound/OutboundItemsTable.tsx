@@ -24,11 +24,12 @@ interface OutboundItemsTableProps {
     convertUnit: (productId: string | null, fromUnit: string | null, toUnit: string | null, qty: number, baseUnit: string | null) => number
     setItems?: React.Dispatch<React.SetStateAction<OrderItem[]>>
     checkUnbundle?: (productId: string, unit: string, qty: number) => { needsUnbundle: boolean, unbundleInfo?: string }
+    hideStockCheck?: boolean
 }
 
 function OutboundItemsTableComponent({
     items, products, units, categories, updateItem, removeItem, targetUnit, hasModule, compact, displayInternalCode, convertUnit,
-    setItems, checkUnbundle
+    setItems, checkUnbundle, hideStockCheck = false
 }: OutboundItemsTableProps) {
     const { showToast } = useToast()
     const [isExcelModalOpen, setIsExcelModalOpen] = useState(false)
@@ -218,8 +219,8 @@ function OutboundItemsTableComponent({
                             const product = productMap.get(item.productId)
                             const stockAvailable = product?.stock_quantity ?? 0
                             const totalProductBaseQty = productBaseQtyMap.get(item.productId) || 0
-                            const isOverStock = Boolean(product && (totalProductBaseQty > stockAvailable + 0.0001))
-                            const isStockZero = Boolean(product && stockAvailable <= 0)
+                            const isOverStock = !hideStockCheck && Boolean(product && (totalProductBaseQty > stockAvailable + 0.0001))
+                            const isStockZero = !hideStockCheck && Boolean(product && stockAvailable <= 0)
 
                             return (
                                 <tr key={item.id} className="group hover:bg-stone-50 dark:hover:bg-zinc-800/30">
@@ -242,7 +243,7 @@ function OutboundItemsTableComponent({
                                                 </div>
                                             )}
                                         />
-                                        {product && (
+                                        {!hideStockCheck && product && (
                                             <div className="mt-1 flex flex-col gap-0.5 text-[10px]">
                                                 <div className="flex items-center gap-1.5 pt-0.5 border-t border-stone-100 dark:border-zinc-800/50 mt-0.5">
                                                     <span className="text-stone-400">Tồn kho:</span>
@@ -433,7 +434,7 @@ function OutboundItemsTableComponent({
                     const product = productMap.get(item.productId)
                     const stockAvailable = product?.stock_quantity ?? 0
                     const totalProductBaseQty = productBaseQtyMap.get(item.productId) || 0
-                    const isOverStock = Boolean(product && (totalProductBaseQty > stockAvailable + 0.0001))
+                    const isOverStock = !hideStockCheck && Boolean(product && (totalProductBaseQty > stockAvailable + 0.0001))
 
                     return (
                         <div key={item.id} className="bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-700 rounded-lg p-4 shadow-sm space-y-3">
@@ -466,7 +467,7 @@ function OutboundItemsTableComponent({
                                         </div>
                                     )}
                                 />
-                                {product && (
+                                {!hideStockCheck && product && (
                                     <div className="mt-1 flex flex-col gap-0.5 text-[10px] bg-stone-50 dark:bg-zinc-800/50 p-2 rounded-lg border border-stone-100 dark:border-zinc-800">
                                         <div className="flex justify-between items-center">
                                             <span className="text-stone-500">Tồn kho hiện tại:</span>
