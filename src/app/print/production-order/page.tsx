@@ -703,7 +703,7 @@ function ProductionOrderPrintContent({
             ws.addRow([])
 
             // 7. Chữ ký
-            const sigRow = ws.addRow(['Người lập phiếu', '', 'Người giao / nhận', 'Thủ kho', 'Phụ trách SX / Kế toán', ''])
+            const sigRow = ws.addRow(['Người lập phiếu', '', 'Người giao / nhận', 'Thủ kho', 'Phụ trách sản xuất', ''])
             ws.mergeCells(`A${sigRow.number}:B${sigRow.number}`)
             ws.mergeCells(`E${sigRow.number}:F${sigRow.number}`)
             sigRow.eachCell(cell => {
@@ -1049,7 +1049,7 @@ function ProductionOrderPrintContent({
                     </div>
                     <div className="space-y-12">
                         <div>
-                            <div className="font-bold">Phụ trách SX / Kế toán</div>
+                            <div className="font-bold">Phụ trách sản xuất</div>
                             <div className="text-xs font-bold text-black">(Ký, họ tên)</div>
                         </div>
                         <div className="text-xs font-bold">

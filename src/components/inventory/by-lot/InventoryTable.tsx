@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import { ChevronRight, ChevronDown, Loader2, Calendar } from 'lucide-react'
 import { formatQuantityFull } from '@/lib/numberUtils'
 import { TagDisplay } from '@/components/lots/TagDisplay'
@@ -42,6 +42,34 @@ export function InventoryTable({
         })
     }
 
+    // Gom nhóm theo Danh mục để hiển thị tiêu đề lớn giống báo cáo Excel & tab Tồn kho kế toán
+    // (Đặt trước early return `if (loading)` để tuân thủ Rules of Hooks)
+    const categoryGroups = useMemo(() => {
+        const UNCATEGORIZED = 'Chưa phân loại'
+        const map = new Map<string, {
+            categoryName: string
+            items: GroupedProduct[]
+            totalQuantity: number
+        }>()
+
+        groupedInventory.forEach(item => {
+            const firstCatId = item.categoryIds?.[0]
+            const catName = (firstCatId && categoryMap[firstCatId]) ? categoryMap[firstCatId] : UNCATEGORIZED
+            if (!map.has(catName)) {
+                map.set(catName, { categoryName: catName, items: [], totalQuantity: 0 })
+            }
+            const g = map.get(catName)!
+            g.items.push(item)
+            g.totalQuantity += item.totalQuantity || 0
+        })
+
+        return Array.from(map.values()).sort((a, b) => {
+            if (a.categoryName === UNCATEGORIZED && b.categoryName !== UNCATEGORIZED) return 1
+            if (b.categoryName === UNCATEGORIZED && a.categoryName !== UNCATEGORIZED) return -1
+            return a.categoryName.localeCompare(b.categoryName, 'vi')
+        })
+    }, [groupedInventory, categoryMap])
+
     if (loading) {
         return (
             <div className="p-8 text-center text-stone-500 bg-white dark:bg-stone-900 rounded-lg border border-stone-200 dark:border-stone-800">
@@ -60,8 +88,8 @@ export function InventoryTable({
         const hasVariants = item.variants.size > 0 && !hasOnlyNoTag
         return expandedProducts.has(item.key) && hasVariants
     })
-    const showCategoryCol = Object.keys(categoryMap).length > 0
-    const columnCount = (hasAnyExpanded ? 5 : 4) + (showCategoryCol ? 1 : 0)
+    const hasCategories = Object.keys(categoryMap).length > 0
+    const columnCount = hasAnyExpanded ? 5 : 4
 
     return (
         <div className="rounded-md border border-stone-200 dark:border-stone-800 bg-white dark:bg-stone-900 shadow-sm overflow-hidden">
@@ -71,10 +99,9 @@ export function InventoryTable({
                         <tr>
                             <th className="px-4 py-3">Mã SP</th>
                             <th className="px-4 py-3">Tên sản phẩm</th>
-                            {showCategoryCol && <th className="px-4 py-3">Danh mục</th>}
                             <th className="px-4 py-3 text-right">Số lượng</th>
                             {hasAnyExpanded && <th className="px-4 py-3 text-right w-28">SL chi tiết</th>}
-                            <th className="px-4 py-3 text-center w-20">ĐVT</th>
+                            <th className="px-4 py-3 text-center w-24">ĐVT</th>
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-stone-200 dark:divide-stone-800">
@@ -85,68 +112,68 @@ export function InventoryTable({
                                 </td>
                             </tr>
                         ) : (
-                            groupedInventory.map((item) => {
-                                const isExpanded = expandedProducts.has(item.key)
-                                // Check if product has meaningful variants (not just "Không có mã phụ")
-                                const variantKeys = Array.from(item.variants.keys())
-                                const hasOnlyNoTag = item.variants.size === 1 && variantKeys[0] === 'Không có mã phụ'
-                                const hasVariants = item.variants.size > 0 && !hasOnlyNoTag
-                                const variantCount = item.variants.size
-                                const rowCategories = (item.categoryIds || [])
-                                    .map(id => categoryMap[id])
-                                    .filter(Boolean) as string[]
-
-                                return (
-                                    <React.Fragment key={item.key}>
-                                        <tr
-                                            className={`hover:bg-stone-50 dark:hover:bg-stone-800/50 transition-colors ${hasVariants ? 'cursor-pointer' : ''} ${isExpanded && hasVariants ? 'bg-emerald-50 dark:bg-emerald-900/20 border-l-2 border-emerald-500' : ''}`}
-                                            onClick={() => hasVariants && toggleExpand(item.key)}
-                                        >
-                                            <td className="px-4 py-3 font-mono text-emerald-600 font-medium">
-                                                <div className="flex items-center gap-2">
-                                                    {item.productSku}
-                                                    {hasVariants && (
-                                                        <span
-                                                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold transition ${isExpanded
-                                                                ? 'bg-emerald-600 text-white'
-                                                                : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
-                                                                }`}
-                                                        >
-                                                            {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                                                            {variantCount}
-                                                        </span>
-                                                    )}
+                            categoryGroups.map((group) => (
+                                <React.Fragment key={`lot_cat_${group.categoryName}`}>
+                                    {hasCategories && (
+                                        <tr className="bg-amber-50/90 dark:bg-amber-950/35 border-y-2 border-amber-200/80 dark:border-amber-800/60">
+                                            <td colSpan={2} className="px-4 py-3">
+                                                <div className="flex items-center gap-2.5 flex-wrap">
+                                                    <span className="text-sm font-extrabold uppercase tracking-wide text-amber-950 dark:text-amber-200">
+                                                        DANH MỤC: {group.categoryName}
+                                                    </span>
+                                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-200/70 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200 tabular-nums">
+                                                        {group.items.length} dòng
+                                                    </span>
                                                 </div>
                                             </td>
-                                            <td className="px-4 py-3 font-medium text-stone-900 dark:text-stone-100">{item.productName}</td>
-                                            {showCategoryCol && (
-                                                <td className="px-4 py-3">
-                                                    {rowCategories.length > 0 ? (
-                                                        <div className="flex flex-wrap gap-1">
-                                                            {rowCategories.map((catName, cIdx) => (
-                                                                <span
-                                                                    key={`${catName}-${cIdx}`}
-                                                                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300 text-[11px] font-medium whitespace-nowrap"
-                                                                >
-                                                                    {catName}
-                                                                </span>
-                                                            ))}
-                                                        </div>
-                                                    ) : (
-                                                        <span className="text-stone-400">—</span>
-                                                    )}
-                                                </td>
-                                            )}
-                                            <td className="px-4 py-3 text-right font-bold text-stone-900 dark:text-stone-100">
-                                                {formatQuantityFull(item.totalQuantity)}
+                                            <td className="px-4 py-3 text-right tabular-nums text-sm font-extrabold text-amber-950 dark:text-amber-100">
+                                                {formatQuantityFull(group.totalQuantity)}
                                             </td>
-                                            {hasAnyExpanded && (
-                                                <td className="px-4 py-3 text-right font-medium text-stone-700 dark:text-stone-300">
-                                                    {isExpanded && hasVariants ? formatQuantityFull(item.totalQuantity) : '—'}
-                                                </td>
-                                            )}
-                                            <td className="px-4 py-3 text-center text-stone-500">{item.unit}</td>
+                                            {hasAnyExpanded && <td className="px-4 py-3"></td>}
+                                            <td className="px-4 py-3"></td>
                                         </tr>
+                                    )}
+                                    {group.items.map((item) => {
+                                        const isExpanded = expandedProducts.has(item.key)
+                                        // Check if product has meaningful variants (not just "Không có mã phụ")
+                                        const variantKeys = Array.from(item.variants.keys())
+                                        const hasOnlyNoTag = item.variants.size === 1 && variantKeys[0] === 'Không có mã phụ'
+                                        const hasVariants = item.variants.size > 0 && !hasOnlyNoTag
+                                        const variantCount = item.variants.size
+
+                                        return (
+                                            <React.Fragment key={item.key}>
+                                                <tr
+                                                    className={`hover:bg-stone-50 dark:hover:bg-stone-800/50 transition-colors ${hasVariants ? 'cursor-pointer' : ''} ${isExpanded && hasVariants ? 'bg-emerald-50 dark:bg-emerald-900/20 border-l-2 border-emerald-500' : ''}`}
+                                                    onClick={() => hasVariants && toggleExpand(item.key)}
+                                                >
+                                                    <td className="px-4 py-3 font-mono text-emerald-600 font-medium">
+                                                        <div className="flex items-center gap-2">
+                                                            {item.productSku}
+                                                            {hasVariants && (
+                                                                <span
+                                                                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold transition ${isExpanded
+                                                                        ? 'bg-emerald-600 text-white'
+                                                                        : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
+                                                                        }`}
+                                                                >
+                                                                    {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                                                                    {variantCount}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    </td>
+                                                    <td className="px-4 py-3 font-medium text-stone-900 dark:text-stone-100">{item.productName}</td>
+                                                    <td className="px-4 py-3 text-right font-bold text-stone-900 dark:text-stone-100 tabular-nums">
+                                                        {formatQuantityFull(item.totalQuantity)}
+                                                    </td>
+                                                    {hasAnyExpanded && (
+                                                        <td className="px-4 py-3 text-right font-medium text-stone-700 dark:text-stone-300 tabular-nums">
+                                                            {isExpanded && hasVariants ? formatQuantityFull(item.totalQuantity) : '—'}
+                                                        </td>
+                                                    )}
+                                                    <td className="px-4 py-3 text-center text-stone-500">{item.unit}</td>
+                                                </tr>
                                         {/* Expanded Variants */}
                                         {isExpanded && hasVariants && (() => {
                                             if (viewMode === 'month') {
@@ -188,7 +215,7 @@ export function InventoryTable({
                                                             className="bg-emerald-50/20 hover:bg-emerald-50/40 dark:bg-emerald-950/10 dark:hover:bg-emerald-950/20 transition-colors cursor-pointer border-l-2 border-emerald-400"
                                                             onClick={(e) => { e.stopPropagation(); toggleMonthExpand(monthKey); }}
                                                         >
-                                                            <td className="px-4 py-2 pl-10" colSpan={showCategoryCol ? 3 : 2}>
+                                                            <td className="px-4 py-2 pl-10" colSpan={2}>
                                                                 <div className="flex items-center gap-2 text-sm font-bold text-emerald-800 dark:text-emerald-400">
                                                                     {isMonthExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                                                                     <Calendar size={14} className="text-emerald-600" />
@@ -238,7 +265,7 @@ export function InventoryTable({
                                                                     className="bg-orange-50/30 hover:bg-orange-100/40 dark:bg-orange-950/10 dark:hover:bg-orange-950/20 transition-colors cursor-pointer border-l-[3px] border-orange-300"
                                                                     onClick={(e) => { e.stopPropagation(); toggleLsxExpand(lsxKey); }}
                                                                 >
-                                                                    <td className="px-4 py-2 pl-14" colSpan={showCategoryCol ? 3 : 2}>
+                                                                    <td className="px-4 py-2 pl-14" colSpan={2}>
                                                                         <div className="flex items-center gap-2 text-xs font-semibold text-orange-700 dark:text-orange-400">
                                                                             {isLsxExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                                                                             <TagDisplay tags={[lsxName]} />
@@ -257,7 +284,7 @@ export function InventoryTable({
                                                                     const isNoTag = subItem.tag === 'Không có mã phụ'
                                                                     rows.push(
                                                                         <tr key={`${lsxKey}-sub-${sIdx}`} className="bg-stone-50/30 dark:bg-stone-900/30 hover:bg-stone-100/30 transition-colors border-l border-orange-200">
-                                                                            <td className="px-4 py-1.5 pl-20" colSpan={showCategoryCol ? 3 : 2}>
+                                                                            <td className="px-4 py-1.5 pl-20" colSpan={2}>
                                                                                 <div className="flex items-center gap-1.5 text-xs">
                                                                                     <ChevronRight size={10} className="text-stone-300" />
                                                                                     {isNoTag ? (
@@ -282,7 +309,7 @@ export function InventoryTable({
                                                             const isNoTag = subItem.tag === 'Không có mã phụ'
                                                             rows.push(
                                                                 <tr key={`${monthKey}-nonlsx-${sIdx}`} className={`transition-colors ${isNoTag ? 'bg-amber-50/30 dark:bg-amber-950/10 border-l-[3px] border-amber-300' : 'bg-stone-50/20 dark:bg-stone-900/10 hover:bg-stone-100/20'}`}>
-                                                                    <td className="px-4 py-2 pl-14" colSpan={showCategoryCol ? 3 : 2}>
+                                                                    <td className="px-4 py-2 pl-14" colSpan={2}>
                                                                         <div className="flex items-center gap-2 text-xs">
                                                                             <ChevronRight size={12} className="text-stone-400" />
                                                                             {isNoTag ? (
@@ -339,7 +366,7 @@ export function InventoryTable({
                                                         className="bg-orange-50/40 hover:bg-orange-100/50 dark:bg-orange-900/20 dark:hover:bg-orange-900/30 transition-colors cursor-pointer border-l-2 border-orange-400"
                                                         onClick={(e) => { e.stopPropagation(); toggleLsxExpand(lsxKey); }}
                                                     >
-                                                        <td className="px-4 py-2 pl-10" colSpan={showCategoryCol ? 3 : 2}>
+                                                        <td className="px-4 py-2 pl-10" colSpan={2}>
                                                             <div className="flex items-center gap-2 text-sm font-bold text-orange-800 dark:text-orange-400">
                                                                 {isLsxExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                                                                 <TagDisplay tags={[lsxName]} />
@@ -358,7 +385,7 @@ export function InventoryTable({
                                                         const isNoTag = subItem.tag === 'Không có mã phụ'
                                                         rows.push(
                                                             <tr key={`${lsxKey}-sub-${sIdx}`} className="bg-stone-50/50 dark:bg-stone-900/50 transition-colors hover:bg-stone-100/50 dark:hover:bg-stone-800/50 border-l border-orange-200 dark:border-orange-900/30">
-                                                                <td className="px-4 py-2 pl-16" colSpan={showCategoryCol ? 3 : 2}>
+                                                                <td className="px-4 py-2 pl-16" colSpan={2}>
                                                                     <div className="flex items-center gap-2 text-sm">
                                                                         <ChevronRight size={14} className="text-stone-300" />
                                                                         {isNoTag ? (
@@ -383,7 +410,7 @@ export function InventoryTable({
                                                 const isNoTag = subItem.tag === 'Không có mã phụ'
                                                 rows.push(
                                                     <tr key={`${item.key}-nonlsx-${sIdx}`} className={`transition-colors ${isNoTag ? 'bg-amber-50 dark:bg-amber-900/20 border-l-2 border-amber-400' : 'bg-stone-50/50 dark:bg-stone-900/50 hover:bg-stone-100/50 dark:hover:bg-stone-800/50'}`}>
-                                                        <td className="px-4 py-2 pl-10" colSpan={showCategoryCol ? 3 : 2}>
+                                                        <td className="px-4 py-2 pl-10" colSpan={2}>
                                                             <div className="flex items-center gap-2 text-sm">
                                                                 <ChevronRight size={14} className="text-stone-400" />
                                                                 {isNoTag ? (
@@ -406,13 +433,15 @@ export function InventoryTable({
                                         })()}
                                     </React.Fragment>
                                 )
-                            })
+                            })}
+                                </React.Fragment>
+                            ))
                         )}
                     </tbody>
                 </table>
             </div>
             <div className="text-xs text-stone-500 text-right mt-2 p-2">
-                * Dữ liệu được nhóm theo Sản phẩm{showCategoryCol ? ', Danh mục' : ''} và Mã phụ
+                * Dữ liệu được nhóm theo {hasCategories ? 'Danh mục, ' : ''}Sản phẩm và Mã phụ
             </div>
         </div>
     )

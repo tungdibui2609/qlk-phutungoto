@@ -14,10 +14,12 @@ import {
     FileSpreadsheet,
     Upload,
     Download,
+    Table2,
 } from 'lucide-react'
 import ExcelJS from 'exceljs'
 import { saveAs } from 'file-saver'
 import { AccountingPeriod, formatDateVN } from '@/lib/accountingPeriodUtils'
+import AccountingPeriodSnapshotsModal from './AccountingPeriodSnapshotsModal'
 
 interface AccountingPeriodLockModalProps {
     isOpen: boolean
@@ -30,8 +32,10 @@ interface ParsedExcelRow {
     rowIndex: number
     warehouseName: string
     sku: string
+    productName: string
     unit: string
     categoryName: string
+    tag: string
     quantity: number
     lotCode: string
 }
@@ -45,6 +49,7 @@ interface ValidationResult {
         sku: string
         productName: string
         categoryName: string | null
+        tag?: string | null
         unit: string
         quantity: number
         lotCount: number
@@ -165,6 +170,9 @@ export default function AccountingPeriodLockModal({
     const [unlockReason, setUnlockReason] = useState<string>('')
     const [unlocking, setUnlocking] = useState(false)
 
+    // Modal xem/sửa dữ liệu snapshot của 1 kỳ trong lịch sử
+    const [inspectPeriodId, setInspectPeriodId] = useState<string | null>(null)
+
     const fetchPeriods = async () => {
         setLoading(true)
         setErrorMsg(null)
@@ -211,6 +219,7 @@ export default function AccountingPeriodLockModal({
                 { header: 'Mã SP', key: 'sku', width: 22 },
                 { header: 'Tên sản phẩm (tham khảo)', key: 'productName', width: 42 },
                 { header: 'Danh mục', key: 'category', width: 22 },
+                { header: 'Mã phụ (Tag)', key: 'tag', width: 20 },
                 { header: 'ĐVT', key: 'unit', width: 16 },
                 { header: 'Số lượng tồn chuẩn', key: 'quantity', width: 20 },
                 { header: 'Tồn LOT (tham khảo)', key: 'lotBalance', width: 20 },
@@ -243,6 +252,7 @@ export default function AccountingPeriodLockModal({
                         sku: it.productCode || '',
                         productName: it.productName || '',
                         category: it.categoryName || '',
+                        tag: it.tag || '',
                         unit: it.unit || '',
                         quantity: bal,
                         lotBalance: lotBal,
@@ -255,6 +265,7 @@ export default function AccountingPeriodLockModal({
                     sku: 'HH1010101.02.004',
                     productName: 'Ví dụ (có thể xóa dòng này)',
                     category: 'HÀNG HÓA KÝ GỬI',
+                    tag: 'TRUNG HÙNG',
                     unit: 'Kg',
                     quantity: 46080.6,
                     lotBalance: '',
@@ -262,9 +273,16 @@ export default function AccountingPeriodLockModal({
                 })
             }
 
-            // Tô màu nhẹ cột cần nhập
-            ws.getColumn('quantity').numFmt = '#,##0.####'
-            ws.getColumn('lotBalance').numFmt = '#,##0.####'
+            // Định dạng số theo từng ô: số nguyên dùng '#,##0' (tránh dấu chấm thừa như "194."), số thập phân dùng '#,##0.####'
+            ws.eachRow((row, rowNumber) => {
+                if (rowNumber === 1) return
+                ;(['quantity', 'lotBalance'] as const).forEach((colKey) => {
+                    const cell = row.getCell(colKey)
+                    if (typeof cell.value === 'number') {
+                        cell.numFmt = Number.isInteger(cell.value) ? '#,##0' : '#,##0.####'
+                    }
+                })
+            })
 
             const buffer = await wb.xlsx.writeBuffer()
             const blob = new Blob([buffer], {
@@ -307,7 +325,9 @@ export default function AccountingPeriodLockModal({
             let headerRowIndex = -1
             let colWarehouse = -1
             let colSku = -1
+            let colProductName = -1
             let colCategory = -1
+            let colTag = -1
             let colUnit = -1
             let colQty = -1
             let colLot = -1
@@ -317,7 +337,9 @@ export default function AccountingPeriodLockModal({
                 const row = ws.getRow(r)
                 let tmpWh = -1
                 let tmpSku = -1
+                let tmpProdName = -1
                 let tmpCat = -1
+                let tmpTag = -1
                 let tmpUnit = -1
                 let tmpQty = -1
                 let tmpLot = -1
@@ -338,8 +360,12 @@ export default function AccountingPeriodLockModal({
                         tmpWh = colNumber
                     } else if (tmpSku === -1 && (h.includes('masp') || h.includes('sku') || h === 'ma' || h.includes('mahang'))) {
                         tmpSku = colNumber
+                    } else if (tmpProdName === -1 && (h.includes('tensanpham') || h.includes('tensp') || h.includes('tenhang') || h === 'productname')) {
+                        tmpProdName = colNumber
                     } else if (tmpCat === -1 && (h.includes('danhmuc') || h.includes('category'))) {
                         tmpCat = colNumber
+                    } else if (tmpTag === -1 && (h.includes('maphu') || h === 'tag' || h.includes('tag') || h === 'subcode')) {
+                        tmpTag = colNumber
                     } else if (tmpUnit === -1 && (h === 'dvt' || h.includes('donvi') || h === 'unit')) {
                         tmpUnit = colNumber
                     } else if (tmpQty === -1 && (h.includes('soluongtonchuan') || h.includes('tonchuan') || h.includes('tondau') || h.includes('toncuoi') || h === 'soluong' || h === 'sl' || h === 'quantity')) {
@@ -353,7 +379,9 @@ export default function AccountingPeriodLockModal({
                     headerRowIndex = r
                     colWarehouse = tmpWh
                     colSku = tmpSku
+                    colProductName = tmpProdName
                     colCategory = tmpCat
+                    colTag = tmpTag
                     colUnit = tmpUnit
                     colQty = tmpQty
                     colLot = tmpLot
@@ -418,7 +446,9 @@ export default function AccountingPeriodLockModal({
                     rowIndex: rowNumber,
                     warehouseName: rowWh || detectedWarehouse,
                     sku: skuCellText,
+                    productName: colProductName !== -1 ? getCellText(row.getCell(colProductName).value) : '',
                     categoryName: rowCat || currentGroupCategory,
+                    tag: colTag !== -1 ? getCellText(row.getCell(colTag).value).toUpperCase() : '',
                     unit: colUnit !== -1 ? getCellText(row.getCell(colUnit).value) : '',
                     quantity: qty,
                     lotCode: colLot !== -1 ? getCellText(row.getCell(colLot).value) : '',
@@ -832,6 +862,7 @@ export default function AccountingPeriodLockModal({
                                                                 <th className="px-2.5 py-1.5">Mã SP</th>
                                                                 <th className="px-2.5 py-1.5">Tên sản phẩm</th>
                                                                 <th className="px-2.5 py-1.5">Danh mục</th>
+                                                                <th className="px-2.5 py-1.5">Mã phụ</th>
                                                                 <th className="px-2.5 py-1.5 text-right">SL Chuẩn</th>
                                                                 <th className="px-2.5 py-1.5 text-center">ĐVT</th>
                                                             </tr>
@@ -843,6 +874,15 @@ export default function AccountingPeriodLockModal({
                                                                     <td className="px-2.5 py-1 font-mono text-stone-700 dark:text-stone-300">{it.sku}</td>
                                                                     <td className="px-2.5 py-1 text-stone-900 dark:text-stone-100 truncate max-w-[200px]">{it.productName}</td>
                                                                     <td className="px-2.5 py-1 text-stone-500">{it.categoryName || '—'}</td>
+                                                                    <td className="px-2.5 py-1">
+                                                                        {it.tag ? (
+                                                                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-mono text-[10px] font-semibold">
+                                                                                {it.tag}
+                                                                            </span>
+                                                                        ) : (
+                                                                            <span className="text-stone-400">—</span>
+                                                                        )}
+                                                                    </td>
                                                                     <td className="px-2.5 py-1 text-right font-bold tabular-nums">{it.quantity.toLocaleString('vi-VN')}</td>
                                                                     <td className="px-2.5 py-1 text-center text-stone-500">{it.unit}</td>
                                                                 </tr>
@@ -974,10 +1014,14 @@ export default function AccountingPeriodLockModal({
                                 {periods.map((p) => {
                                     const isLatestLocked = activePeriod?.id === p.id
                                     return (
-                                        <div key={p.id} className="p-3.5 bg-white dark:bg-stone-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                        <div
+                                            key={p.id}
+                                            onClick={() => setInspectPeriodId(p.id)}
+                                            className="p-3.5 bg-white dark:bg-stone-900 hover:bg-stone-50/80 dark:hover:bg-stone-800/40 transition-colors cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                                        >
                                             <div className="space-y-1">
                                                 <div className="flex flex-wrap items-center gap-2">
-                                                    <span className="font-bold text-sm text-stone-900 dark:text-stone-100">{p.name}</span>
+                                                    <span className="font-bold text-sm text-stone-900 dark:text-stone-100 hover:text-orange-600 transition-colors">{p.name}</span>
                                                     <span className="text-xs font-mono px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-700 dark:text-stone-300">
                                                         ≤ {formatDateVN(p.closing_date)}
                                                     </span>
@@ -1002,20 +1046,31 @@ export default function AccountingPeriodLockModal({
                                                 )}
                                             </div>
 
-                                            {canManage && isLatestLocked && (
+                                            <div className="flex items-center gap-2 shrink-0" onClick={e => e.stopPropagation()}>
                                                 <button
                                                     type="button"
-                                                    onClick={() => {
-                                                        setUnlockTarget(p)
-                                                        setUnlockReason('')
-                                                        setErrorMsg(null)
-                                                    }}
-                                                    className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
+                                                    onClick={() => setInspectPeriodId(p.id)}
+                                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-stone-800 text-stone-700 dark:text-stone-200 hover:border-orange-400 hover:text-orange-600 transition-colors cursor-pointer"
                                                 >
-                                                    <Unlock className="w-3.5 h-3.5" />
-                                                    <span>Mở khóa sổ</span>
+                                                    <Table2 className="w-3.5 h-3.5" />
+                                                    <span>{canManage ? 'Xem / Sửa' : 'Xem dữ liệu'}</span>
                                                 </button>
-                                            )}
+
+                                                {canManage && isLatestLocked && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setUnlockTarget(p)
+                                                            setUnlockReason('')
+                                                            setErrorMsg(null)
+                                                        }}
+                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
+                                                    >
+                                                        <Unlock className="w-3.5 h-3.5" />
+                                                        <span>Mở khóa sổ</span>
+                                                    </button>
+                                                )}
+                                            </div>
                                         </div>
                                     )
                                 })}
@@ -1024,6 +1079,16 @@ export default function AccountingPeriodLockModal({
                     </div>
                 </div>
             </div>
+
+            <AccountingPeriodSnapshotsModal
+                isOpen={Boolean(inspectPeriodId)}
+                periodId={inspectPeriodId}
+                onClose={() => setInspectPeriodId(null)}
+                onSaved={() => {
+                    fetchPeriods()
+                    onChanged?.()
+                }}
+            />
         </div>
     )
 }

@@ -3,7 +3,7 @@ import { useState, useRef, useEffect, useMemo } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import Image from 'next/image'
-import { LayoutDashboard, Package, Truck, Settings, LogOut, Warehouse, ChevronRight, ChevronDown, Building2, Car, List, FolderTree, Map, MapPin, ArrowDownToLine, ArrowUpFromLine, Boxes, ClipboardCheck, Users, BookUser, Shield, BarChart3, History, FileText, TrendingUp, AlertTriangle, PackageSearch, DollarSign, PieChart, Globe, Key, ShieldCheck, Tag, Tags, Layers, ArrowRightLeft, Activity, Star, StickyNote, HardHat, ShieldAlert, QrCode, Printer, Smartphone, Factory, Leaf, ClipboardList, CheckSquare, Hash, Stamp, LayoutGrid, Clock, CalendarClock, FileCheck, Zap, Link2, Scale, Handshake, Sprout, UserCheck, Keyboard, Briefcase, Images, Sparkles, FileSpreadsheet, Landmark } from 'lucide-react'
+import { LayoutDashboard, Package, Truck, Settings, LogOut, Warehouse, ChevronRight, ChevronDown, Building2, Car, List, FolderTree, Map, MapPin, ArrowDownToLine, ArrowUpFromLine, Boxes, ClipboardCheck, Users, BookUser, Shield, BarChart3, History, FileText, TrendingUp, AlertTriangle, PackageSearch, DollarSign, PieChart, Globe, Key, ShieldCheck, Tag, Tags, Layers, ArrowRightLeft, Activity, Star, StickyNote, HardHat, ShieldAlert, QrCode, Printer, Smartphone, Factory, Leaf, ClipboardList, CheckSquare, Hash, Stamp, LayoutGrid, Clock, CalendarClock, FileCheck, Zap, Link2, Scale, Handshake, Sprout, UserCheck, Keyboard, Briefcase, Images, Sparkles, FileSpreadsheet, Landmark, FlaskConical } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { useRouter } from 'next/navigation'
 import { useSidebar } from './SidebarContext'
@@ -176,6 +176,15 @@ const menuItems: MenuItem[] = [
             { id: 'lot_history', name: 'Nhật ký xuất nhập LOT', href: '/reports/lot-history', icon: History, requiredPermission: 'report.view' },
             { id: 'picking_productivity', name: 'Năng suất lấy hàng', href: '/reports/picking-productivity', icon: Zap, requiredPermission: 'report.view', requiredModule: 'report_picking_productivity' },
             { id: 'linked_journal', name: 'Nhật ký liên kết', href: '/reports/linked-journal', icon: Link2, requiredPermission: 'report.view' },
+        ]
+    },
+    {
+        id: 'simulation_cat',
+        name: 'Mô phỏng',
+        icon: FlaskConical,
+        requiredModule: 'simulation_workspace',
+        children: [
+            { id: 'simulation_reconciliation', name: 'Đối chiếu tồn kho', href: '/simulation/reconciliation', icon: Scale, requiredModule: 'simulation_workspace' },
         ]
     },
     {

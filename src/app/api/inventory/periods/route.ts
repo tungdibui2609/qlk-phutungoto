@@ -7,6 +7,7 @@ import { getServerSupabaseUrl, AUTH_COOKIE_NAME } from '@/lib/supabaseUrl'
 import { SUPER_ADMIN_EMAIL } from '@/lib/constants'
 import { canonicalizeUnit, normalizeUnit, isKg } from '@/lib/unitConversion'
 import { normalizeAccountingSystemCode, formatDateVN } from '@/lib/accountingPeriodUtils'
+import { fetchAffixTagSet, resolveDisplayProductName, buildAffixedGroupKey, getMatchedAffixTags } from '@/lib/productNameResolver'
 
 export const dynamic = 'force-dynamic'
 
@@ -168,6 +169,8 @@ export async function POST(req: NextRequest) {
             categoryName?: string
             quantity: number
             lotCode?: string
+            tag?: string
+            productName?: string
         }> = Array.isArray(body.manualRows) ? body.manualRows : []
         const name: string = (body.name || '').trim() || `Chốt sổ đến ${formatDateVN(closingDate)}`
         const rawNote: string | null = body.note ? String(body.note).trim() : null
@@ -208,13 +211,15 @@ export async function POST(req: NextRequest) {
                 return NextResponse.json({ ok: false, error: 'File Excel không có dòng dữ liệu nào để nạp.' }, { status: 400 })
             }
 
-            const [productsData, unitsData, prodUnitsData, categoriesData, branchesData] = await Promise.all([
+            const [productsData, unitsData, prodUnitsData, categoriesData, branchesData, affixTagSet] = await Promise.all([
                 fetchAllPaged('products', 'id, sku, internal_code, name, unit, category_id, system_code, system_type'),
                 fetchAllPaged('units', 'id, name'),
                 fetchAllPaged('product_units', 'product_id, unit_id, conversion_rate'),
                 fetchAllPaged('categories', 'id, name, system_type'),
                 fetchAllPaged('branches', 'id, name, is_default'),
+                fetchAffixTagSet(service, systemCode),
             ])
+            const sortedAffixTags = Array.from(affixTagSet).sort((a, b) => b.length - a.length)
 
             const defaultBranchName = branchesData.find((b: any) => b.is_default)?.name || branchesData[0]?.name || 'Kho mặc định'
             const branchNormMap = new Map<string, string>()
@@ -263,6 +268,7 @@ export async function POST(req: NextRequest) {
                 unitCanonical: string
                 categoryId: string | null
                 categoryName: string | null
+                tag: string | null
                 balance: number
                 lots: Map<string, number>
             }
@@ -328,17 +334,31 @@ export async function POST(req: NextRequest) {
                     }
                 }
 
-                const key = `${prod.id}_${wKey}_${uCanon}_${cid || 'null'}`
+                // Xác định Mã phụ (Tag): ưu tiên cột Mã phụ trong Excel; nếu không có thì tự nhận diện hậu tố "(MÃ_PHỤ)" từ Tên sản phẩm (VD file xuất từ Báo cáo tồn kho theo LOT)
+                let rawTag = (row.tag || '').trim().toUpperCase()
+                if (!rawTag && row.productName) {
+                    const pNameUpper = row.productName.trim().toUpperCase()
+                    const matchedFromName = sortedAffixTags.find(t => pNameUpper.endsWith(`(${t})`))
+                    if (matchedFromName) rawTag = matchedFromName
+                }
+                const rowTags = rawTag ? rawTag.split(',').map(s => s.trim()).filter(Boolean) : []
+                const matchedAffix = getMatchedAffixTags(rowTags, affixTagSet)
+                const tagLabel = matchedAffix.length > 0 ? matchedAffix.sort().join(', ') : (rawTag || null)
+                const resolvedProdName = resolveDisplayProductName(prod.name, rowTags, affixTagSet)
+
+                const baseKey = `${prod.id}_${wKey}_${uCanon}_${cid || 'null'}`
+                const key = buildAffixedGroupKey(baseKey, rowTags, affixTagSet)
                 if (!buckets.has(key)) {
                     buckets.set(key, {
                         productId: prod.id,
                         sku: prod.sku,
-                        productName: prod.name,
+                        productName: resolvedProdName,
                         warehouseName: wName,
                         unit: unitDisplay,
                         unitCanonical: uCanon,
                         categoryId: cid,
                         categoryName: cName,
+                        tag: tagLabel,
                         balance: 0,
                         lots: new Map(),
                     })
@@ -376,6 +396,7 @@ export async function POST(req: NextRequest) {
                     unit_canonical: b.unitCanonical,
                     category_id: b.categoryId,
                     category_name: b.categoryName,
+                    tag: b.tag,
                     closing_quantity: roundedBal,
                     lot_breakdown: hasRealLot ? lotBreakdown : [],
                 })
@@ -384,6 +405,7 @@ export async function POST(req: NextRequest) {
                     sku: b.sku,
                     productName: b.productName,
                     categoryName: b.categoryName,
+                    tag: b.tag,
                     unit: b.unit,
                     quantity: roundedBal,
                     lotCount: hasRealLot ? lotBreakdown.length : 0,
@@ -486,6 +508,7 @@ export async function POST(req: NextRequest) {
                         unit,
                         quantity,
                         category_id,
+                        tag,
                         note,
                         order:${orderRelation}!inner (
                             warehouse_name,
@@ -514,7 +537,7 @@ export async function POST(req: NextRequest) {
             return all
         }
 
-        const [inboundItems, outboundItems, productsData, unitsData, prodUnitsData, categoriesData, prevSnapshots] = await Promise.all([
+        const [inboundItems, outboundItems, productsData, unitsData, prodUnitsData, categoriesData, prevSnapshots, affixTagSet] = await Promise.all([
             fetchOrderItems('inbound_order_items'),
             fetchOrderItems('outbound_order_items'),
             fetchAllPaged('products', 'id, sku, name, unit, category_id'),
@@ -540,6 +563,7 @@ export async function POST(req: NextRequest) {
                     return all
                 })()
                 : Promise.resolve([]),
+            fetchAffixTagSet(service, systemCode),
         ])
 
         const productMap = new Map<string, any>()
@@ -561,6 +585,7 @@ export async function POST(req: NextRequest) {
             unitCanonical: string
             categoryId: string | null
             categoryName: string | null
+            tag: string | null
             balance: number
             lots: Map<string, number>
         }
@@ -571,7 +596,11 @@ export async function POST(req: NextRequest) {
         for (const snap of prevSnapshots) {
             const wKey = normalizeWarehouseName(snap.warehouse_name) || snap.warehouse_name
             const uCanon = snap.unit_canonical || canonicalizeUnit(snap.unit)
-            const key = `${snap.product_id}_${wKey}_${uCanon}_${snap.category_id || 'null'}`
+            const snapTags = snap.tag ? String(snap.tag).split(',').map((s: string) => s.trim()).filter(Boolean) : []
+            const matched = getMatchedAffixTags(snapTags, affixTagSet)
+            const tagLabel = matched.length > 0 ? matched.sort().join(', ') : null
+            const baseKey = `${snap.product_id}_${wKey}_${uCanon}_${snap.category_id || 'null'}`
+            const key = buildAffixedGroupKey(baseKey, snapTags, affixTagSet)
             const lotsMap = new Map<string, number>()
             if (Array.isArray(snap.lot_breakdown)) {
                 for (const lb of snap.lot_breakdown) {
@@ -586,6 +615,7 @@ export async function POST(req: NextRequest) {
                 unitCanonical: uCanon,
                 categoryId: snap.category_id || null,
                 categoryName: snap.category_name || (snap.category_id ? categoryMap.get(snap.category_id) || null : null),
+                tag: tagLabel,
                 balance: Number(snap.closing_quantity || 0),
                 lots: lotsMap,
             })
@@ -619,7 +649,11 @@ export async function POST(req: NextRequest) {
             }
 
             const uCanon = canonicalizeUnit(unitDisplay) || canonicalizeUnit(uName)
-            const key = `${pid}_${wKey}_${uCanon}_${cid || 'null'}`
+            const itemTags = item.tag ? [String(item.tag)] : []
+            const matched = getMatchedAffixTags(itemTags, affixTagSet)
+            const tagLabel = matched.length > 0 ? matched.sort().join(', ') : null
+            const baseKey = `${pid}_${wKey}_${uCanon}_${cid || 'null'}`
+            const key = buildAffixedGroupKey(baseKey, itemTags, affixTagSet)
             const qty = Number(item.quantity || 0) * sign
 
             if (!buckets.has(key)) {
@@ -630,6 +664,7 @@ export async function POST(req: NextRequest) {
                     unitCanonical: uCanon,
                     categoryId: cid,
                     categoryName: cName,
+                    tag: tagLabel,
                     balance: 0,
                     lots: new Map(),
                 })
@@ -670,6 +705,7 @@ export async function POST(req: NextRequest) {
                 unit_canonical: b.unitCanonical,
                 category_id: b.categoryId,
                 category_name: b.categoryName,
+                tag: b.tag,
                 closing_quantity: roundedBal,
                 lot_breakdown: hasRealLot ? lotBreakdown : [],
             })

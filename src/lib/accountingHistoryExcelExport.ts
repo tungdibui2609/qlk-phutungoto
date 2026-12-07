@@ -26,6 +26,17 @@ function cleanNum(val: any): number {
     return Math.round(n * 1000) / 1000; // Round to 3 decimal places for accuracy
 }
 
+function getExcelColLetter(colNum: number): string {
+    let letter = '';
+    let n = colNum;
+    while (n > 0) {
+        const rem = (n - 1) % 26;
+        letter = String.fromCharCode(65 + rem) + letter;
+        n = Math.floor((n - 1) / 26);
+    }
+    return letter || 'A';
+}
+
 export async function exportAccountingHistoryToExcel(data: AccountingHistoryExportData) {
     const { 
         viewMode,
@@ -77,9 +88,9 @@ export async function exportAccountingHistoryToExcel(data: AccountingHistoryExpo
     
     const totalCols = viewMode === 'summary'
         ? 6 + inboundTypes.length + 1 + outboundTypes.length + 1 + 2 // STT, SKU, Name, Primary Category, Unit, Opening, InTypes, TotalIn, OutTypes, TotalOut, Closing, Vouchers
-        : 8; // STT, Ngày, SKU, Tên SP, Danh mục chính, ĐVT, Nhập, Xuất
+        : 9; // STT, Ngày, SKU, Tên SP, Danh mục chính, ĐVT, Loại phiếu, Nhập kho, Xuất kho
         
-    const lastColLetter = String.fromCharCode(65 + totalCols - 1);
+    const lastColLetter = getExcelColLetter(totalCols);
 
     worksheet.mergeCells(`A${currentRow}:${lastColLetter}${currentRow}`);
     const titleCell = worksheet.getCell(`A${currentRow}`);
@@ -272,7 +283,7 @@ export async function exportAccountingHistoryToExcel(data: AccountingHistoryExpo
     } else {
         // --- DAILY VIEW EXPORT LOGIC ---
         const headerRow = worksheet.getRow(currentRow);
-        const headers = ['STT', 'NGÀY', 'MÃ SP', 'TÊN SẢN PHẨM', 'DANH MỤC CHÍNH', 'ĐVT', 'NHẬP KHO', 'XUẤT KHO'];
+        const headers = ['STT', 'NGÀY', 'MÃ SP', 'TÊN SẢN PHẨM', 'DANH MỤC CHÍNH', 'ĐVT', 'LOẠI PHIẾU', 'NHẬP KHO', 'XUẤT KHO'];
         headers.forEach((h, i) => {
             const cell = headerRow.getCell(i + 1);
             cell.value = h;
@@ -289,45 +300,75 @@ export async function exportAccountingHistoryToExcel(data: AccountingHistoryExpo
         worksheet.getColumn(4).width = 40;
         worksheet.getColumn(5).width = 20; // DANH MỤC CHÍNH
         worksheet.getColumn(6).width = 10; // ĐVT
-        worksheet.getColumn(7).width = 15; // NHẬP KHO
-        worksheet.getColumn(8).width = 15; // XUẤT KHO
+        worksheet.getColumn(7).width = 22; // LOẠI PHIẾU
+        worksheet.getColumn(8).width = 15; // NHẬP KHO
+        worksheet.getColumn(9).width = 15; // XUẤT KHO
 
         currentRow++;
 
-        dailyMovements.forEach((mov, idx) => {
+        const orderTypeNameLookup = new Map<string, string>();
+        [...inboundTypes, ...outboundTypes].forEach(t => {
+            if (t?.id && t?.name) orderTypeNameLookup.set(t.id, t.name);
+        });
+
+        let stt = 0;
+        const addDailyExcelRow = (mov: any, orderTypeName: string, inQty: number, outQty: number) => {
+            stt++;
             const rowData = [
-                idx + 1,
+                stt,
                 format(parseISO(mov.date), 'dd/MM/yyyy'),
                 mov.sku,
                 mov.name,
                 mov.primaryCategoryName || '-',
                 mov.unit,
-                mov.totalIn ? cleanNum(mov.totalIn) : 0,
-                mov.totalOut ? cleanNum(mov.totalOut) : 0
+                orderTypeName || '-',
+                inQty ? cleanNum(inQty) : 0,
+                outQty ? cleanNum(outQty) : 0
             ];
 
             const row = worksheet.addRow(rowData);
             row.eachCell((cell, colNumber) => {
                 cell.border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
-                if (colNumber >= 7) {
+                if (colNumber >= 8) {
                     const val = Number(cell.value);
                     cell.numFmt = Number.isInteger(val) ? '#,##0' : '#,##0.###';
                     cell.alignment = { horizontal: 'right' };
                 }
                 if (colNumber === 2) cell.alignment = { horizontal: 'center' };
             });
+        };
+
+        dailyMovements.forEach((mov) => {
+            const inItems: Record<string, number> = mov.inboundItems || {};
+            const outItems: Record<string, number> = mov.outboundItems || {};
+            const localNames: Record<string, string> = mov.orderTypeNames || {};
+            const typeIds = Array.from(new Set([...Object.keys(inItems), ...Object.keys(outItems)]));
+
+            if (typeIds.length > 0) {
+                typeIds.forEach(typeId => {
+                    const inQty = inItems[typeId] || 0;
+                    const outQty = outItems[typeId] || 0;
+                    if (inQty === 0 && outQty === 0) return;
+                    const typeName = typeId === 'untyped'
+                        ? '-'
+                        : (localNames[typeId] || orderTypeNameLookup.get(typeId) || '-');
+                    addDailyExcelRow(mov, typeName, inQty, outQty);
+                });
+            } else {
+                addDailyExcelRow(mov, '-', mov.totalIn || 0, mov.totalOut || 0);
+            }
         });
 
         // Summary row for daily
         const totalIn = dailyMovements.reduce((sum, m) => sum + (m.totalIn || 0), 0);
         const totalOut = dailyMovements.reduce((sum, m) => sum + (m.totalOut || 0), 0);
         
-        const summaryRow = worksheet.addRow(['TỔNG CỘNG', '', '', '', '', '', cleanNum(totalIn), cleanNum(totalOut)]);
-        worksheet.mergeCells(summaryRow.number, 1, summaryRow.number, 6);
+        const summaryRow = worksheet.addRow(['TỔNG CỘNG', '', '', '', '', '', '', cleanNum(totalIn), cleanNum(totalOut)]);
+        worksheet.mergeCells(summaryRow.number, 1, summaryRow.number, 7);
         summaryRow.eachCell((cell, colNumber) => {
             cell.font = { bold: true };
             cell.border = { top: { style: 'medium' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
-            if (colNumber >= 7) {
+            if (colNumber >= 8) {
                 const val = Number(cell.value);
                 cell.numFmt = Number.isInteger(val) ? '#,##0' : '#,##0.###';
                 cell.alignment = { horizontal: 'right' };

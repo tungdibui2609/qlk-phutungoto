@@ -51,6 +51,8 @@ export default function DailyExportModal({ isOpen, onClose, type }: DailyExportM
                             created_at,
                             system_code,
                             description,
+                            order_type_id,
+                            order_types(name),
                             supplier:suppliers(name)
                         ),
                         products(sku, unit, internal_code, internal_name)
@@ -70,10 +72,15 @@ export default function DailyExportModal({ isOpen, onClose, type }: DailyExportM
                         item.products?.unit || null
                     )
 
+                    const orderTypeName = Array.isArray(item.order.order_types)
+                        ? item.order.order_types[0]?.name || ''
+                        : item.order.order_types?.name || ''
+
                     return {
                         type: 'inbound',
                         order_code: item.order.code,
                         order_date: item.order.created_at,
+                        order_type_name: orderTypeName,
                         product_name: item.product_name || item.products?.internal_name || item.products?.sku || 'N/A',
                         sku: item.products?.sku || item.products?.internal_code || '',
                         unit: item.unit,
@@ -100,7 +107,9 @@ export default function DailyExportModal({ isOpen, onClose, type }: DailyExportM
                             customer_name,
                             created_at,
                             system_code,
-                            description
+                            description,
+                            order_type_id,
+                            order_types(name)
                         ),
                         products(sku, unit, internal_code, internal_name)
                     `)
@@ -119,10 +128,15 @@ export default function DailyExportModal({ isOpen, onClose, type }: DailyExportM
                         item.products?.unit || null
                     )
 
+                    const orderTypeName = Array.isArray(item.order.order_types)
+                        ? item.order.order_types[0]?.name || ''
+                        : item.order.order_types?.name || ''
+
                     return {
                         type: 'outbound',
                         order_code: item.order.code,
                         order_date: item.order.created_at,
+                        order_type_name: orderTypeName,
                         product_name: item.product_name || item.products?.internal_name || item.products?.sku || 'N/A',
                         sku: item.products?.sku || item.products?.internal_code || '',
                         unit: item.unit,

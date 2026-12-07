@@ -78,7 +78,9 @@ export async function getLotInventoryForReconciliation(
                 warehouse_name,
                 is_locked,
                 positions!positions_lot_id_fkey(id, code),
+                lot_tags (tag, lot_item_id),
                 lot_items (
+                    id,
                     product_id,
                     quantity,
                     unit,

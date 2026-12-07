@@ -53,15 +53,50 @@ export default function MobileLotList({ items, expandedProducts, toggleExpand, v
         )
     }
 
+    const hasCategories = Object.keys(categoryMap).length > 0
+    const UNCATEGORIZED = 'Chưa phân loại'
+    const groupedMap = new Map<string, { categoryName: string; items: GroupedProduct[]; totalQuantity: number }>()
+    items.forEach(item => {
+        const firstCatId = item.categoryIds?.[0]
+        const catName = (firstCatId && categoryMap[firstCatId]) ? categoryMap[firstCatId] : UNCATEGORIZED
+        if (!groupedMap.has(catName)) {
+            groupedMap.set(catName, { categoryName: catName, items: [], totalQuantity: 0 })
+        }
+        const g = groupedMap.get(catName)!
+        g.items.push(item)
+        g.totalQuantity += item.totalQuantity || 0
+    })
+    const categoryGroups = Array.from(groupedMap.values()).sort((a, b) => {
+        if (a.categoryName === UNCATEGORIZED && b.categoryName !== UNCATEGORIZED) return 1
+        if (b.categoryName === UNCATEGORIZED && a.categoryName !== UNCATEGORIZED) return -1
+        return a.categoryName.localeCompare(b.categoryName, 'vi')
+    })
+
     return (
-        <div className="space-y-4">
-            {items.map((item) => {
+        <div className="space-y-5">
+            {categoryGroups.map((group) => (
+                <div key={`mobile_lot_cat_${group.categoryName}`} className="space-y-3">
+                    {hasCategories && (
+                        <div className="px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                                <span className="text-xs font-extrabold uppercase tracking-wide text-amber-950 truncate">
+                                    DANH MỤC: {group.categoryName}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-200/70 text-amber-900 shrink-0">
+                                    {group.items.length}
+                                </span>
+                            </div>
+                            <div className="text-right shrink-0 text-[11px] font-bold text-amber-900 tabular-nums">
+                                SL: {formatQuantityFull(group.totalQuantity)}
+                            </div>
+                        </div>
+                    )}
+                    {group.items.map((item) => {
                 const isExpanded = expandedProducts.has(item.key)
                 const variantKeys = Array.from(item.variants.keys())
                 const hasOnlyNoTag = item.variants.size === 1 && variantKeys[0] === 'Không có mã phụ'
                 const hasVariants = item.variants.size > 0 && !hasOnlyNoTag
                 const variantCount = item.variants.size
-                const categoryNames = (item.categoryIds || []).map(id => categoryMap[id]).filter(Boolean) as string[]
 
                 return (
                     <div
@@ -87,18 +122,6 @@ export default function MobileLotList({ items, expandedProducts, toggleExpand, v
                                         )}
                                     </div>
                                     <h3 className="font-bold text-stone-900 leading-tight">{item.productName}</h3>
-                                    {categoryNames.length > 0 && (
-                                        <div className="flex flex-wrap gap-1 mt-1.5">
-                                            {categoryNames.map((catName, cIdx) => (
-                                                <span
-                                                    key={`${catName}-${cIdx}`}
-                                                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 text-[10px] font-medium"
-                                                >
-                                                    {catName}
-                                                </span>
-                                            ))}
-                                        </div>
-                                    )}
                                 </div>
                                 <div className="text-right shrink-0">
                                     <div className="text-xl font-bold text-stone-900">{formatQuantityFull(item.totalQuantity)}</div>
@@ -365,6 +388,8 @@ export default function MobileLotList({ items, expandedProducts, toggleExpand, v
                     </div>
                 )
             })}
+                </div>
+            ))}
         </div>
     )
 }

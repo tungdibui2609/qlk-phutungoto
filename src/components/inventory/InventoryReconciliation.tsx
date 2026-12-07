@@ -16,6 +16,7 @@ import { ProductSearchInput } from '@/components/shared/ProductSearchInput'
 import { matchSearch } from '@/lib/searchUtils'
 import InboundOrderModal from '@/components/inventory/inbound/InboundOrderModal'
 import OutboundOrderModal from '@/components/inventory/outbound/OutboundOrderModal'
+import { fetchAffixTagSet, resolveDisplayProductName, buildAffixedGroupKey, getMatchedAffixTags } from '@/lib/productNameResolver'
 
 // Types
 interface AccountingItem {
@@ -26,6 +27,7 @@ interface AccountingItem {
     unit: string
     unitId?: string | null
     unitRaw?: string | null
+    tag?: string | null
 }
 
 interface ItemReconciliation {
@@ -33,6 +35,7 @@ interface ItemReconciliation {
     productCode: string
     productName: string
     unit: string
+    tag?: string | null
     accountingBalance: number
     lotBalance: number
     diff: number
@@ -53,6 +56,7 @@ export default function InventoryReconciliation({ units, products = [] }: { unit
     const [loading, setLoading] = useState(true)
     const [rawAccountingItems, setRawAccountingItems] = useState<AccountingItem[]>([])
     const [rawLots, setRawLots] = useState<any[]>([])
+    const [affixTagSet, setAffixTagSet] = useState<Set<string>>(new Set())
     const [items, setItems] = useState<ItemReconciliation[]>([])
     const [showOnlyDiff, setShowOnlyDiff] = useState(false)
     const [searchQuery, setSearchQuery] = useState('')
@@ -115,14 +119,15 @@ export default function InventoryReconciliation({ units, products = [] }: { unit
             if (targetUnitId) params.set('targetUnitId', targetUnitId)
             if (selectedBranch && selectedBranch !== "Tất cả") params.set('warehouse', selectedBranch)
 
-            const accRes = await fetch(`/api/inventory?${params.toString()}`)
-            const accData = await accRes.json()
-            const accItems: AccountingItem[] = accData.ok ? accData.items : []
+            const [accRes, fetchedLots, loadedAffixTags] = await Promise.all([
+                fetch(`/api/inventory?${params.toString()}`).then(r => r.json()),
+                getLotInventoryForReconciliation(supabase, systemType, selectedBranch || undefined),
+                fetchAffixTagSet(supabase, systemType)
+            ])
+            const accItems: AccountingItem[] = accRes.ok ? accRes.items : []
             setRawAccountingItems(accItems)
-
-            // 2. Fetch LOT Inventory
-            const fetchedLots = await getLotInventoryForReconciliation(supabase, systemType, selectedBranch || undefined)
             setRawLots(fetchedLots || [])
+            setAffixTagSet(loadedAffixTags)
         } catch (error) {
             console.error('Error fetching data for reconciliation:', error)
             setRawAccountingItems([])
@@ -141,15 +146,19 @@ export default function InventoryReconciliation({ units, products = [] }: { unit
         if (loadingUnits) return
 
         // 1. Aggregate Accounting Items
-        const accountingMap = new Map<string, { qty: number, code: string, name: string, unit: string, productId: string }>()
+        const accountingMap = new Map<string, { qty: number, code: string, name: string, unit: string, productId: string, tag: string | null }>()
         const targetUnit = targetUnitId ? units.find(u => u.id === targetUnitId) : null
 
         rawAccountingItems.forEach(acc => {
             const sKey = (acc.productCode || '').trim().toLowerCase().replace(/\s+/g, '')
             const uKey = (acc.unitId && targetUnitId) ? targetUnitId : canonicalizeUnit(acc.unitRaw || acc.unit)
-            const key = `${sKey}_${uKey}`
+            const accTags = acc.tag ? acc.tag.split(',').map(s => s.trim()).filter(Boolean) : []
+            const matched = getMatchedAffixTags(accTags, affixTagSet)
+            const tagLabel = matched.length > 0 ? matched.sort().join(', ') : null
+            const baseKey = `${sKey}_${uKey}`
+            const key = buildAffixedGroupKey(baseKey, accTags, affixTagSet)
             
-            const current = accountingMap.get(key) || { qty: 0, code: acc.productCode, name: acc.productName, unit: acc.unit, productId: acc.productId }
+            const current = accountingMap.get(key) || { qty: 0, code: acc.productCode, name: acc.productName, unit: acc.unit, productId: acc.productId, tag: tagLabel }
             current.qty += acc.balance
             accountingMap.set(key, current)
         })
@@ -163,17 +172,19 @@ export default function InventoryReconciliation({ units, products = [] }: { unit
             activeLots = activeLots.filter((lot: any) => !lot.positions || lot.positions.length === 0)
         }
 
-        // 3. Aggregate Lot Data by Product + Unit
+        // 3. Aggregate Lot Data by Product + Unit + Affix Tag
         const lotQtyMap = new Map<string, {
             qty: number,
             code: string,
             name: string,
             unit: string,
             productId: string,
+            tag: string | null,
             lots: { code: string, qty: number, positions: string[] }[]
         }>()
 
         activeLots.forEach((lot: any) => {
+            const allLotTags = Array.isArray(lot.lot_tags) ? lot.lot_tags : []
             const processItem = (
                 pid: string, 
                 qty: number, 
@@ -182,7 +193,8 @@ export default function InventoryReconciliation({ units, products = [] }: { unit
                 name: string, 
                 baseUnit: string,
                 lotCode: string,
-                posList: any[]
+                posList: any[],
+                itemId: string | null
             ) => {
                 let displayQty = qty
                 let displayUnit = unit
@@ -225,15 +237,24 @@ export default function InventoryReconciliation({ units, products = [] }: { unit
                 } else {
                     uKey = canonicalizeUnit(displayUnit)
                 }
-                
-                const key = `${sKey}_${uKey}`
+
+                const itemTags = allLotTags
+                    .filter((t: any) => (itemId && t.lot_item_id === itemId) || !t.lot_item_id)
+                    .map((t: any) => t.tag)
+                const matched = getMatchedAffixTags(itemTags, affixTagSet)
+                const tagLabel = matched.length > 0 ? matched.sort().join(', ') : null
+                const resolvedName = resolveDisplayProductName(name, itemTags, affixTagSet)
+
+                const baseKey = `${sKey}_${uKey}`
+                const key = buildAffixedGroupKey(baseKey, itemTags, affixTagSet)
 
                 const current = lotQtyMap.get(key) || {
                     qty: 0,
                     code: sku,
-                    name: name,
+                    name: resolvedName,
                     unit: displayUnit,
                     productId: pid,
+                    tag: tagLabel,
                     lots: []
                 }
                 current.qty += displayQty
@@ -261,7 +282,8 @@ export default function InventoryReconciliation({ units, products = [] }: { unit
                         item.products?.name || 'Unknown',
                         item.products?.unit || '',
                         lot.code,
-                        lot.positions
+                        lot.positions,
+                        item.id || null
                     )
                 })
             } else if (lot.product_id) {
@@ -273,7 +295,8 @@ export default function InventoryReconciliation({ units, products = [] }: { unit
                     lot.products?.name || 'Unknown',
                     lot.products?.unit || '',
                     lot.code,
-                    lot.positions
+                    lot.positions,
+                    null
                 )
             }
         })
@@ -290,6 +313,7 @@ export default function InventoryReconciliation({ units, products = [] }: { unit
                 productCode: acc.code,
                 productName: acc.name,
                 unit: acc.unit,
+                tag: acc.tag,
                 accountingBalance: acc.qty,
                 lotBalance: lotQty,
                 diff: Number((acc.qty - lotQty).toFixed(4)),
@@ -305,6 +329,7 @@ export default function InventoryReconciliation({ units, products = [] }: { unit
                 productCode: lot.code,
                 productName: lot.name,
                 unit: lot.unit,
+                tag: lot.tag,
                 accountingBalance: 0,
                 lotBalance: lot.qty,
                 diff: Number((0 - lot.qty).toFixed(4)),
@@ -313,8 +338,8 @@ export default function InventoryReconciliation({ units, products = [] }: { unit
             })
         })
 
-        setItems(Array.from(comparisonMap.values()).sort((a, b) => a.productCode.localeCompare(b.productCode)))
-    }, [rawAccountingItems, rawLots, positionFilter, targetUnitId, loadingUnits, convertUnit, unitNameMap, unitIdMap, conversionMap, units])
+        setItems(Array.from(comparisonMap.values()).sort((a, b) => a.productCode.localeCompare(b.productCode) || (a.tag || '').localeCompare(b.tag || '')))
+    }, [rawAccountingItems, rawLots, affixTagSet, positionFilter, targetUnitId, loadingUnits, convertUnit, unitNameMap, unitIdMap, conversionMap, units])
 
     const productMap = useMemo(() => {
         const map = new Map<string, any>()
@@ -331,12 +356,14 @@ export default function InventoryReconciliation({ units, products = [] }: { unit
             result = result.filter(i => {
                 const prod = productMap.get(i.productId)
                 return matchSearch(prod || { name: i.productName, sku: i.productCode }, searchQuery)
+                    || matchSearch(i.productName, searchQuery)
+                    || (i.tag ? matchSearch(i.tag, searchQuery) : false)
             })
         }
         return result
     }, [items, showOnlyDiff, searchQuery, productMap])
 
-    const getItemKey = useCallback((item: ItemReconciliation) => `${item.productId}_${item.unit}`, [])
+    const getItemKey = useCallback((item: ItemReconciliation) => `${item.productId}_${item.unit}_${item.tag || ''}`, [])
 
     const diffItems = useMemo(() => displayedItems.filter(i => Math.abs(i.diff) >= 0.001), [displayedItems])
     const selectedDiffItems = useMemo(() => displayedItems.filter(i => selectedKeys.has(getItemKey(i)) && Math.abs(i.diff) >= 0.001), [displayedItems, selectedKeys, getItemKey])
@@ -400,12 +427,13 @@ export default function InventoryReconciliation({ units, products = [] }: { unit
         const orderItem = {
             id: crypto.randomUUID(),
             productId: item.productId,
-            productName: item.productName,
+            productName: prod?.name || item.productName,
             unit: item.unit,
             quantity: diffQty,
             document_quantity: diffQty,
             price: 0,
             categoryId: categoryId,
+            tag: item.tag || null,
             note: 'Cân bằng đối chiếu'
         }
 
@@ -447,17 +475,19 @@ export default function InventoryReconciliation({ units, products = [] }: { unit
         }
 
         const orderItems = targetItems.map(item => {
-            const catId = productMap.get(item.productId)?.category_id || missingCategoryMap.get(item.productId) || null
+            const prod = productMap.get(item.productId)
+            const catId = prod?.category_id || missingCategoryMap.get(item.productId) || null
             const diffQty = Math.abs(item.diff)
             return {
                 id: crypto.randomUUID(),
                 productId: item.productId,
-                productName: item.productName,
+                productName: prod?.name || item.productName,
                 unit: item.unit,
                 quantity: diffQty,
                 document_quantity: diffQty,
                 price: 0,
                 categoryId: catId,
+                tag: item.tag || null,
                 note: 'Cân bằng đối chiếu'
             }
         })

@@ -1,4 +1,4 @@
-import { Combine, ArrowRightLeft, Scissors, HardHat, Package, Factory, Store, ShieldCheck, QrCode, Users, FileText, ArrowUpDown, Leaf, AlertTriangle, ClipboardList, CheckSquare, PackagePlus, Boxes, Building2, Truck, CalendarCheck, FileSpreadsheet } from 'lucide-react'
+import { Combine, ArrowRightLeft, Scissors, HardHat, Package, Factory, Store, ShieldCheck, QrCode, Users, FileText, ArrowUpDown, Leaf, AlertTriangle, ClipboardList, CheckSquare, PackagePlus, Boxes, Building2, Truck, CalendarCheck, FileSpreadsheet, FlaskConical } from 'lucide-react'
 
 export type ModuleCategory = 'core' | 'automation' | 'specialized' | 'info'
 
@@ -230,6 +230,15 @@ export const UTILITY_MODULES: UtilityModule[] = [
         name: 'Đối chiếu ERP (Ge)',
         description: 'Theo dõi phiếu Nhập/Xuất để nhập lên hệ thống ERP (GE) và điền mã phiếu ERP, ghi chú trạng thái, chênh lệch.',
         icon: FileSpreadsheet,
+        category: 'specialized',
+        is_basic: true,
+        default_enabled: false
+    },
+    {
+        id: 'simulation_workspace',
+        name: 'Mô phỏng & Đối chiếu',
+        description: 'Không gian mô phỏng độc lập với dữ liệu thật: upload tồn đầu, phát sinh nhập-xuất, tồn cuối và XNT ERP (GE), nhập bút toán điều chỉnh giả định và xuất báo cáo đối chiếu Excel.',
+        icon: FlaskConical,
         category: 'specialized',
         is_basic: true,
         default_enabled: false

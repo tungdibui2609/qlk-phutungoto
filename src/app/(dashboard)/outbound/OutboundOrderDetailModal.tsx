@@ -500,6 +500,13 @@ export default function OutboundOrderDetailModal({ order, onClose, onUpdate }: O
                                                             {hasModule('internal_products') && item.products?.internal_code ? item.products.internal_code : (item.products?.sku || '-')}
                                                         </div>
                                                         <div>{hasModule('internal_products') && item.products?.internal_name ? item.products.internal_name : (item.product_name || 'N/A')}</div>
+                                                        {item.tag && (
+                                                            <div className="mt-1">
+                                                                <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-mono">
+                                                                    {item.tag}
+                                                                </span>
+                                                            </div>
+                                                        )}
                                                     </td>
                                                     <td className="px-4 py-3 text-stone-500">{item.unit || '-'}</td>
                                                     {hasModule('outbound_financials') && (

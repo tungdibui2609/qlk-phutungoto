@@ -31,7 +31,7 @@ export default function OutboundOrderModal(props: OrderFormProps<any> & { editOr
         targetUnit, setTargetUnit,
         simplePlanId, setSimplePlanId, simplePlans,
         createdAt, setCreatedAt,
-        products, customers, branches, units, orderTypes, categories,
+        products, customers, branches, units, orderTypes, categories, masterTags,
         loadingData, submitting, handleSubmit,
         hasModule, confirmDialog, setConfirmDialog, handleCustomerSelect,
         convertUnit, checkUnbundle
@@ -269,6 +269,7 @@ export default function OutboundOrderModal(props: OrderFormProps<any> & { editOr
                         products={products}
                         units={units}
                         categories={categories}
+                        masterTags={masterTags}
                         updateItem={updateItem}
                         removeItem={removeItem}
                         targetUnit={targetUnit}

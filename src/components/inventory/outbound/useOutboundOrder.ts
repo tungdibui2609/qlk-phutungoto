@@ -6,7 +6,7 @@ import { useUnitConversion } from '@/hooks/useUnitConversion'
 import { useUser } from '@/contexts/UserContext'
 import { unbundleService } from '@/services/inventory/unbundleService'
 import { formatQuantityFull } from '@/lib/numberUtils'
-import { Product, Customer, Unit, OrderItem } from '../types'
+import { Product, Customer, Unit, OrderItem, MasterTagOption } from '../types'
 import { generateOrderCode, getOrderTypePrefix } from '@/lib/orderCodeUtils'
 import { lotService } from '@/services/warehouse/lotService'
 import { normalizeUnit, canonicalizeUnit, isKg } from '@/lib/unitConversion'
@@ -47,6 +47,7 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
     const [units, setUnits] = useState<Unit[]>([])
     const [orderTypes, setOrderTypes] = useState<any[]>([])
     const [categories, setCategories] = useState<any[]>([])
+    const [masterTags, setMasterTags] = useState<MasterTagOption[]>([])
     const [loadingData, setLoadingData] = useState(false)
     const [submitting, setSubmitting] = useState(false)
     const [confirmDialog, setConfirmDialog] = useState<{ isOpen: boolean, title: string, message: string, onConfirm: () => void }>({ isOpen: false, title: '', message: '', onConfirm: () => { } })
@@ -179,6 +180,7 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
                         batch_code: batch_code || undefined,
                         customer_name: customer_name || undefined,
                         categoryId: i.category_id || null,
+                        tag: i.tag || null,
                         isDocQtyVisible: i.document_quantity !== i.quantity
                     }
                     
@@ -239,7 +241,7 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
                 }
             }
 
-            const [prodRes, branchRes, custRes, invRes, unitRes, typeRes, catRes, plansRes] = await Promise.all([
+            const [prodRes, branchRes, custRes, invRes, unitRes, typeRes, catRes, plansRes, tagsRes] = await Promise.all([
                 supabase.from('products').select('*, product_units(unit_id, conversion_rate)').eq('system_type', systemCode).order('name'),
                 supabase.from('branches').select('*').order('is_default', { ascending: false }).order('name'),
                 supabase.from('customers').select('*').eq('system_code', systemCode).order('name'),
@@ -253,9 +255,15 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
                         .eq('system_code', systemCode)
                         .order('created_at', { ascending: false })
                         .limit(200)
-                    : Promise.resolve({ data: [] })
+                    : Promise.resolve({ data: [] }),
+                (supabase.from('master_tags') as any)
+                    .select('name, append_to_product_name')
+                    .eq('system_code', systemCode === 'FROZEN' ? 'KHO_DONG_LANH' : systemCode === 'DRY' ? 'KHO_VAT_TU_BAO_BI' : systemCode)
+                    .order('append_to_product_name', { ascending: false })
+                    .order('name', { ascending: true })
             ])
             if (plansRes && Array.isArray(plansRes.data)) setSimplePlans(plansRes.data)
+            if (tagsRes && Array.isArray(tagsRes.data)) setMasterTags(tagsRes.data)
 
             if (prodRes.data) {
                 let productsWithStock: Product[] = prodRes.data as Product[]
@@ -401,7 +409,8 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
                         }
                         return {
                             ...item,
-                            categoryId: catId || null
+                            categoryId: catId || null,
+                            tag: item.tag || null
                         }
                     })
                     setItems(mappedItems)
@@ -444,7 +453,7 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
 
     const addItem = useCallback(() => {
         setItems(prev => [...prev, {
-            id: crypto.randomUUID(), productId: '', productName: '', unit: '', quantity: 1, document_quantity: 1, price: 0, note: '', categoryId: null
+            id: crypto.randomUUID(), productId: '', productName: '', unit: '', quantity: 1, document_quantity: 1, price: 0, note: '', categoryId: null, tag: null
         }])
     }, [])
 
@@ -765,7 +774,8 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
                     document_quantity: item.document_quantity || item.quantity,
                     price: item.price,
                     note: note || null,
-                    category_id: item.categoryId || null
+                    category_id: item.categoryId || null,
+                    tag: item.tag?.trim() ? item.tag.trim().toUpperCase() : null
                 }
             })
 
@@ -846,7 +856,7 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
         targetUnit, setTargetUnit,
         simplePlanId, setSimplePlanId, simplePlans,
         createdAt, setCreatedAt,
-        products, customers, branches, units, orderTypes, categories,
+        products, customers, branches, units, orderTypes, categories, masterTags,
         loadingData, submitting, handleSubmit,
         handleCustomerSelect,
         confirmDialog, setConfirmDialog,

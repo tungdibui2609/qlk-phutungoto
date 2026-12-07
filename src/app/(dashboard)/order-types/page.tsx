@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { FileText, Plus, Search, Edit, Trash2, X, Filter } from 'lucide-react'
+import { FileText, Plus, Search, Edit, Trash2, X, Filter, PauseCircle, PlayCircle } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { useToast } from '@/components/ui/ToastProvider'
 import { useSystem } from '@/contexts/SystemContext'
@@ -27,6 +27,8 @@ export default function OrderTypesPage() {
     const [loading, setLoading] = useState(true)
     const [searchTerm, setSearchTerm] = useState('')
     const [filterScope, setFilterScope] = useState<string>('all')
+    const [filterStatus, setFilterStatus] = useState<'all' | 'active' | 'inactive'>('all')
+    const [togglingId, setTogglingId] = useState<string | null>(null)
 
     // Modal State
     const [isModalOpen, setIsModalOpen] = useState(false)
@@ -69,7 +71,12 @@ export default function OrderTypesPage() {
         const matchesSearch = t.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
             t.code.toLowerCase().includes(searchTerm.toLowerCase())
         const matchesScope = filterScope === 'all' || t.scope === filterScope
-        return matchesSearch && matchesScope
+        const isActive = t.is_active !== false
+        const matchesStatus =
+            filterStatus === 'all' ||
+            (filterStatus === 'active' && isActive) ||
+            (filterStatus === 'inactive' && !isActive)
+        return matchesSearch && matchesScope && matchesStatus
     })
 
     function getInitials(name: string) {
@@ -145,6 +152,7 @@ export default function OrderTypesPage() {
             } else {
                 // Attach current system code for new types
                 payload.system_code = currentSystem?.code
+                payload.is_active = true
 
                 const { error } = await (supabase
                     .from('order_types') as any)
@@ -157,6 +165,35 @@ export default function OrderTypesPage() {
             fetchTypes()
         } catch (error: any) {
             showToast(error.message, 'error')
+        }
+    }
+
+    async function handleToggleActive(type: OrderType) {
+        const currentlyActive = type.is_active !== false
+        const nextActive = !currentlyActive
+        const confirmMsg = currentlyActive
+            ? `Bạn có chắc muốn tạm ngưng loại phiếu "${type.name}"? Loại phiếu bị tạm ngưng sẽ không hiển thị khi tạo phiếu mới, nhưng dữ liệu cũ vẫn được giữ nguyên.`
+            : `Bạn có chắc muốn kích hoạt lại loại phiếu "${type.name}"?`
+
+        if (!await showConfirm(confirmMsg)) return
+
+        try {
+            setTogglingId(type.id)
+            const { error } = await (supabase
+                .from('order_types') as any)
+                .update({ is_active: nextActive })
+                .eq('id', type.id)
+
+            if (error) throw error
+            showToast(
+                nextActive ? `Đã kích hoạt lại "${type.name}"` : `Đã tạm ngưng "${type.name}"`,
+                'success'
+            )
+            fetchTypes()
+        } catch (error: any) {
+            showToast(error.message || 'Không thể cập nhật trạng thái', 'error')
+        } finally {
+            setTogglingId(null)
         }
     }
 
@@ -213,8 +250,8 @@ export default function OrderTypesPage() {
                 </div>
 
                 {/* Filters */}
-                <div className="flex gap-4">
-                    <div className="relative flex-1 max-w-sm">
+                <div className="flex flex-wrap gap-3 items-center">
+                    <div className="relative flex-1 min-w-[220px] max-w-sm">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" size={16} />
                         <input
                             type="text"
@@ -234,73 +271,117 @@ export default function OrderTypesPage() {
                         <option value="outbound">Phiếu Xuất</option>
                         <option value="both">Cả hai</option>
                     </select>
+                    <select
+                        value={filterStatus}
+                        onChange={e => setFilterStatus(e.target.value as 'all' | 'active' | 'inactive')}
+                        className="px-4 py-2 bg-white dark:bg-zinc-800 border border-stone-200 dark:border-zinc-700 rounded-lg text-sm focus:ring-2 focus:ring-orange-500 outline-none"
+                    >
+                        <option value="all">Tất cả trạng thái</option>
+                        <option value="active">Đang hoạt động</option>
+                        <option value="inactive">Đang tạm ngưng</option>
+                    </select>
                 </div>
 
                 {/* Table */}
                 <div className="flex-1 bg-white dark:bg-zinc-800 rounded-xl border border-stone-200 dark:border-zinc-700 overflow-hidden flex flex-col">
-                    <div className="overflow-x-auto">
+                    <div className="overflow-auto flex-1">
                         <table className="w-full text-left text-sm">
-                            <thead className="bg-stone-50 dark:bg-zinc-900/50 border-b border-stone-200 dark:border-zinc-700">
+                            <thead className="bg-stone-50 dark:bg-zinc-900/50 border-b border-stone-200 dark:border-zinc-700 sticky top-0 z-10">
                                 <tr>
                                     <th className="px-6 py-3 font-medium text-stone-500">Mã</th>
                                     <th className="px-6 py-3 font-medium text-stone-500">Tên loại phiếu</th>
                                     <th className="px-6 py-3 font-medium text-stone-500">Phạm vi</th>
+                                    <th className="px-6 py-3 font-medium text-stone-500">Trạng thái</th>
                                     <th className="px-6 py-3 font-medium text-stone-500">Mô tả</th>
-                                    <th className="px-6 py-3 font-medium text-stone-500 w-24"></th>
+                                    <th className="px-6 py-3 font-medium text-stone-500 text-right w-48">Thao tác</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-stone-100 dark:divide-zinc-700">
                                 {loading ? (
                                     <tr>
-                                        <td colSpan={5} className="px-6 py-8 text-center text-stone-500">Đang tải...</td>
+                                        <td colSpan={6} className="px-6 py-8 text-center text-stone-500">Đang tải...</td>
                                     </tr>
                                 ) : filteredTypes.length === 0 ? (
                                     <tr>
-                                        <td colSpan={5} className="px-6 py-8 text-center text-stone-500">Chưa có dữ liệu cho {currentSystem?.name}</td>
+                                        <td colSpan={6} className="px-6 py-8 text-center text-stone-500">Chưa có dữ liệu cho {currentSystem?.name}</td>
                                     </tr>
                                 ) : (
-                                    filteredTypes.map(type => (
-                                        <tr key={type.id} className="group hover:bg-stone-50 dark:hover:bg-zinc-800/50">
-                                            <td className="px-6 py-3 font-mono text-xs font-semibold text-stone-600 dark:text-stone-400">
-                                                {type.code}
-                                            </td>
-                                            <td className="px-6 py-3 font-medium text-stone-900 dark:text-white">
-                                                {type.name}
-                                                {!type.system_code && (
-                                                    <span className="ml-2 px-1.5 py-0.5 bg-gray-100 text-gray-600 text-[10px] rounded border border-gray-200">Global</span>
-                                                )}
-                                            </td>
-                                            <td className="px-6 py-3">
-                                                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${type.scope === 'inbound'
-                                                    ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/20 dark:text-blue-400 dark:border-blue-900'
-                                                    : type.scope === 'outbound'
-                                                        ? 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-900/20 dark:text-orange-400 dark:border-orange-900'
-                                                        : 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-900/20 dark:text-purple-400 dark:border-purple-900'
-                                                    }`}>
-                                                    {type.scope === 'inbound' ? 'Nhập kho' : type.scope === 'outbound' ? 'Xuất kho' : 'Dùng chung'}
-                                                </span>
-                                            </td>
-                                            <td className="px-6 py-3 text-stone-500 truncate max-w-xs" title={type.description}>
-                                                {type.description}
-                                            </td>
-                                            <td className="px-6 py-3">
-                                                <div className="flex justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                                                    <button
-                                                        onClick={() => handleOpenModal(type)}
-                                                        className="p-1.5 text-stone-400 hover:text-blue-600 hover:bg-blue-50 rounded"
-                                                    >
-                                                        <Edit size={16} />
-                                                    </button>
-                                                    <button
-                                                        onClick={() => handleDelete(type.id)}
-                                                        className="p-1.5 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded"
-                                                    >
-                                                        <Trash2 size={16} />
-                                                    </button>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    ))
+                                    filteredTypes.map(type => {
+                                        const isActive = type.is_active !== false
+                                        const isToggling = togglingId === type.id
+                                        return (
+                                            <tr
+                                                key={type.id}
+                                                className={`group hover:bg-stone-50 dark:hover:bg-zinc-800/50 transition-colors ${!isActive ? 'bg-stone-50/70 dark:bg-zinc-900/40 opacity-75' : ''}`}
+                                            >
+                                                <td className="px-6 py-3 font-mono text-xs font-semibold text-stone-600 dark:text-stone-400">
+                                                    {type.code}
+                                                </td>
+                                                <td className={`px-6 py-3 font-medium ${isActive ? 'text-stone-900 dark:text-white' : 'text-stone-500 dark:text-stone-400 line-through'}`}>
+                                                    {type.name}
+                                                    {!type.system_code && (
+                                                        <span className="ml-2 px-1.5 py-0.5 bg-gray-100 text-gray-600 text-[10px] rounded border border-gray-200 no-underline inline-block">Global</span>
+                                                    )}
+                                                </td>
+                                                <td className="px-6 py-3">
+                                                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${type.scope === 'inbound'
+                                                        ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/20 dark:text-blue-400 dark:border-blue-900'
+                                                        : type.scope === 'outbound'
+                                                            ? 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-900/20 dark:text-orange-400 dark:border-orange-900'
+                                                            : 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-900/20 dark:text-purple-400 dark:border-purple-900'
+                                                        }`}>
+                                                        {type.scope === 'inbound' ? 'Nhập kho' : type.scope === 'outbound' ? 'Xuất kho' : 'Dùng chung'}
+                                                    </span>
+                                                </td>
+                                                <td className="px-6 py-3">
+                                                    {isActive ? (
+                                                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-900/20 dark:text-emerald-400 dark:border-emerald-900">
+                                                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                                                            Đang hoạt động
+                                                        </span>
+                                                    ) : (
+                                                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-stone-100 text-stone-600 border border-stone-200 dark:bg-zinc-800 dark:text-stone-400 dark:border-zinc-700">
+                                                            <span className="w-1.5 h-1.5 rounded-full bg-stone-400" />
+                                                            Tạm ngưng
+                                                        </span>
+                                                    )}
+                                                </td>
+                                                <td className="px-6 py-3 text-stone-500 truncate max-w-xs" title={type.description}>
+                                                    {type.description}
+                                                </td>
+                                                <td className="px-6 py-3">
+                                                    <div className="flex justify-end items-center gap-1.5">
+                                                        <button
+                                                            onClick={() => handleToggleActive(type)}
+                                                            disabled={isToggling}
+                                                            title={isActive ? 'Tạm ngưng loại phiếu' : 'Kích hoạt lại loại phiếu'}
+                                                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors disabled:opacity-50 ${isActive
+                                                                ? 'text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 dark:bg-amber-900/20 dark:text-amber-400 dark:border-amber-900/60 dark:hover:bg-amber-900/40'
+                                                                : 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 dark:bg-emerald-900/20 dark:text-emerald-400 dark:border-emerald-900/60 dark:hover:bg-emerald-900/40'
+                                                                }`}
+                                                        >
+                                                            {isActive ? <PauseCircle size={14} /> : <PlayCircle size={14} />}
+                                                            <span>{isActive ? 'Tạm ngưng' : 'Kích hoạt lại'}</span>
+                                                        </button>
+                                                        <button
+                                                            onClick={() => handleOpenModal(type)}
+                                                            title="Chỉnh sửa"
+                                                            className="p-1.5 text-stone-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded"
+                                                        >
+                                                            <Edit size={16} />
+                                                        </button>
+                                                        <button
+                                                            onClick={() => handleDelete(type.id)}
+                                                            title="Xóa"
+                                                            className="p-1.5 text-stone-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 rounded"
+                                                        >
+                                                            <Trash2 size={16} />
+                                                        </button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        )
+                                    })
                                 )}
                             </tbody>
                         </table>

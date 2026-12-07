@@ -22,6 +22,7 @@ export async function exportDailyItemsToExcel(data: DailyItemExportData) {
         { header: 'Ngày', key: 'orderDate', width: 12 },
         { header: 'Mã Phiếu', key: 'orderCode', width: 20 },
         { header: 'Loại', key: 'typeLabel', width: 10 },
+        { header: 'Loại Phiếu', key: 'orderTypeName', width: 22 },
         { header: 'Tên Sản Phẩm', key: 'productName', width: 40 },
         { header: 'Mã SP (SKU)', key: 'sku', width: 15 },
         { header: 'ĐVT', key: 'unit', width: 10 },
@@ -49,9 +50,9 @@ export async function exportDailyItemsToExcel(data: DailyItemExportData) {
     worksheet.insertRow(4, []); // Spacer
 
     // Merge cells for title
-    worksheet.mergeCells('A1:L1');
-    worksheet.mergeCells('A2:L2');
-    worksheet.mergeCells('A3:L3');
+    worksheet.mergeCells('A1:M1');
+    worksheet.mergeCells('A2:M2');
+    worksheet.mergeCells('A3:M3');
 
     // Styling Header
     const titleCell = worksheet.getCell('A1');
@@ -122,6 +123,7 @@ export async function exportDailyItemsToExcel(data: DailyItemExportData) {
             orderDate: format(new Date(item.order_date), 'dd/MM/yyyy'),
             orderCode: item.order_code,
             typeLabel: typeLabel,
+            orderTypeName: item.order_type_name || '',
             productName: item.product_name,
             sku: item.sku,
             unit: item.unit,
@@ -147,7 +149,7 @@ export async function exportDailyItemsToExcel(data: DailyItemExportData) {
             cell.alignment = { vertical: 'middle' };
 
             // Format number columns (STT, Quantity, Converted Quantity)
-            if (colNumber === 1 || colNumber === 8 || colNumber === 9) {
+            if (colNumber === 1 || colNumber === 9 || colNumber === 10) {
                 const value = Number(cell.value);
                 if (!isNaN(value)) {
                     cell.numFmt = Number.isInteger(value) ? '#,##0' : '#,##0.###';
@@ -186,10 +188,12 @@ export async function exportDailyItemsToExcel(data: DailyItemExportData) {
             worksheet.mergeCells(range.start, 3, range.end, 3);
             // Loại (Col 4)
             worksheet.mergeCells(range.start, 4, range.end, 4);
-            // Đối tác (Col 10)
-            worksheet.mergeCells(range.start, 10, range.end, 10);
-            // Diễn giải (Col 11)
+            // Loại Phiếu (Col 5)
+            worksheet.mergeCells(range.start, 5, range.end, 5);
+            // Đối tác (Col 11)
             worksheet.mergeCells(range.start, 11, range.end, 11);
+            // Diễn giải (Col 12)
+            worksheet.mergeCells(range.start, 12, range.end, 12);
         }
     });
 
@@ -199,6 +203,7 @@ export async function exportDailyItemsToExcel(data: DailyItemExportData) {
         orderDate: '',
         orderCode: '',
         typeLabel: '',
+        orderTypeName: '',
         productName: 'TỔNG CỘNG',
         sku: '',
         unit: '',
@@ -223,7 +228,7 @@ export async function exportDailyItemsToExcel(data: DailyItemExportData) {
             bottom: { style: 'thin' },
             right: { style: 'thin' }
         };
-        if (colNumber === 8 || colNumber === 9) {
+        if (colNumber === 9 || colNumber === 10) {
             cell.alignment = { horizontal: 'right', vertical: 'middle' };
             const value = Number(cell.value);
             if (!isNaN(value)) {
@@ -231,7 +236,7 @@ export async function exportDailyItemsToExcel(data: DailyItemExportData) {
             }
         }
     });
-    worksheet.mergeCells(`A${totalRow.number}:D${totalRow.number}`);
+    worksheet.mergeCells(`A${totalRow.number}:E${totalRow.number}`);
 
     // Save
     const buffer = await workbook.xlsx.writeBuffer();

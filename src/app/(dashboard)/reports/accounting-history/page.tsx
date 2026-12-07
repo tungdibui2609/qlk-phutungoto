@@ -52,6 +52,9 @@ type DailyMovement = {
     categoryIds: string[]
     primaryCategoryName?: string
     unit: string
+    inboundItems: Record<string, number> // orderTypeId -> quantity
+    outboundItems: Record<string, number> // orderTypeId -> quantity
+    orderTypeNames: Record<string, string> // orderTypeId -> name
     totalIn: number
     totalOut: number
     vouchers: Set<string>
@@ -207,7 +210,7 @@ export default function AccountingHistoryPage() {
                     quantity,
                     product_id,
                     unit,
-                    order:inbound_orders!inner(code, created_at, order_type_id, status)
+                    order:inbound_orders!inner(code, created_at, order_type_id, status, order_types(name))
                 `
             )
 
@@ -218,7 +221,7 @@ export default function AccountingHistoryPage() {
                     quantity,
                     product_id,
                     unit,
-                    order:outbound_orders!inner(code, created_at, order_type_id, status)
+                    order:outbound_orders!inner(code, created_at, order_type_id, status, order_types(name))
                 `
             )
 
@@ -385,11 +388,20 @@ export default function AccountingHistoryPage() {
                         categoryIds: catIds,
                         primaryCategoryName,
                         unit: displayUnit,
+                        inboundItems: {},
+                        outboundItems: {},
+                        orderTypeNames: {},
                         totalIn: 0,
                         totalOut: 0,
                         vouchers: new Set()
                     }
                 }
+                const inTypeId = item.order.order_type_id || 'untyped'
+                const inTypeName = Array.isArray(item.order.order_types)
+                    ? item.order.order_types[0]?.name
+                    : item.order.order_types?.name
+                if (inTypeName) dailyMap[key].orderTypeNames[inTypeId] = inTypeName
+                dailyMap[key].inboundItems[inTypeId] = (dailyMap[key].inboundItems[inTypeId] || 0) + (qty || 0)
                 dailyMap[key].totalIn += (qty || 0)
                 dailyMap[key].vouchers.add(item.order.code)
             })
@@ -422,11 +434,20 @@ export default function AccountingHistoryPage() {
                         categoryIds: catIds,
                         primaryCategoryName,
                         unit: displayUnit,
+                        inboundItems: {},
+                        outboundItems: {},
+                        orderTypeNames: {},
                         totalIn: 0,
                         totalOut: 0,
                         vouchers: new Set()
                     }
                 }
+                const outTypeId = item.order.order_type_id || 'untyped'
+                const outTypeName = Array.isArray(item.order.order_types)
+                    ? item.order.order_types[0]?.name
+                    : item.order.order_types?.name
+                if (outTypeName) dailyMap[key].orderTypeNames[outTypeId] = outTypeName
+                dailyMap[key].outboundItems[outTypeId] = (dailyMap[key].outboundItems[outTypeId] || 0) + (qty || 0)
                 dailyMap[key].totalOut += (qty || 0)
                 dailyMap[key].vouchers.add(item.order.code)
             })

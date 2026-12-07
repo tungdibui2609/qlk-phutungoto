@@ -30,7 +30,7 @@ export default function InboundOrderModal(props: OrderFormProps<any>) {
         targetUnit, setTargetUnit,
         simplePlanId, setSimplePlanId, simplePlans,
         createdAt, setCreatedAt,
-        products, suppliers, branches, units, orderTypes, categories,
+        products, suppliers, branches, units, orderTypes, categories, masterTags,
         loadingData, submitting, handleSubmit,
         hasModule,
         convertUnit,
@@ -281,6 +281,7 @@ export default function InboundOrderModal(props: OrderFormProps<any>) {
                     products={products}
                     units={units}
                     categories={categories}
+                    masterTags={masterTags}
                     updateItem={updateItem}
                     removeItem={removeItem}
                     targetUnit={targetUnit}

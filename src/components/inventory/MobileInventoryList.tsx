@@ -17,6 +17,8 @@ interface InventoryItem {
     qtyIn: number
     qtyOut: number
     balance: number
+    categoryName?: string | null
+    kg?: number
     isUnconvertible?: boolean
     lotBalance?: number
     lotDiff?: number
@@ -42,11 +44,47 @@ export default function MobileInventoryList({
         )
     }
 
+    const UNCATEGORIZED = 'Chưa phân loại'
+    const groupedMap = new Map<string, { categoryName: string; items: InventoryItem[]; totalBalance: number; totalKg: number }>()
+    items.forEach(item => {
+        const cat = (item.categoryName || '').trim() || UNCATEGORIZED
+        if (!groupedMap.has(cat)) {
+            groupedMap.set(cat, { categoryName: cat, items: [], totalBalance: 0, totalKg: 0 })
+        }
+        const g = groupedMap.get(cat)!
+        g.items.push(item)
+        g.totalBalance += item.balance || 0
+        g.totalKg += item.kg || 0
+    })
+    const groups = Array.from(groupedMap.values()).sort((a, b) => {
+        if (a.categoryName === UNCATEGORIZED && b.categoryName !== UNCATEGORIZED) return 1
+        if (b.categoryName === UNCATEGORIZED && a.categoryName !== UNCATEGORIZED) return -1
+        return a.categoryName.localeCompare(b.categoryName, 'vi')
+    })
+
     return (
-        <div className="space-y-4">
-            {items.map((item, idx) => (
+        <div className="space-y-5">
+            {groups.map((group) => (
+                <div key={group.categoryName} className="space-y-3">
+                    <div className="px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-xs font-extrabold uppercase tracking-wide text-amber-950 truncate">
+                                DANH MỤC: {group.categoryName}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-200/70 text-amber-900 shrink-0">
+                                {group.items.length}
+                            </span>
+                        </div>
+                        <div className="text-right shrink-0 text-[11px] font-bold text-amber-900 tabular-nums">
+                            SL: {formatQuantityFull(group.totalBalance)}
+                            {group.totalKg > 0 && (
+                                <span className="ml-1.5 font-normal italic">({formatQuantityFull(group.totalKg)} kg)</span>
+                            )}
+                        </div>
+                    </div>
+                    {group.items.map((item, idx) => (
                 <div
-                    key={idx}
+                    key={`${group.categoryName}_${idx}`}
                     className={`bg-white p-4 rounded-xl border border-stone-200 shadow-sm space-y-3 ${item.isUnconvertible ? 'bg-orange-50' : ''}`}
                 >
                     {/* Header */}
@@ -126,6 +164,8 @@ export default function MobileInventoryList({
                             </div>
                         </div>
                     )}
+                </div>
+                    ))}
                 </div>
             ))}
         </div>

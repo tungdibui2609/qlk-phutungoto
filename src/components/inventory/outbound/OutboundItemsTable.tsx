@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react'
 import { Trash2, ChevronDown, FileSpreadsheet } from 'lucide-react'
 import { Combobox } from '@/components/ui/Combobox'
-import { Product, Unit, OrderItem } from '@/components/inventory/types'
+import { Product, Unit, OrderItem, MasterTagOption } from '@/components/inventory/types'
 import { ItemUnitSelect } from '../shared/ItemUnitSelect'
 import { QuantityInput } from '@/components/ui/QuantityInput'
 import { formatQuantityFull } from '@/lib/numberUtils'
@@ -15,6 +15,7 @@ interface OutboundItemsTableProps {
     products: Product[]
     units: Unit[]
     categories: any[]
+    masterTags?: MasterTagOption[]
     updateItem: (id: string, field: keyof OrderItem, value: any) => void
     removeItem: (id: string) => void
     targetUnit: string
@@ -28,7 +29,7 @@ interface OutboundItemsTableProps {
 }
 
 function OutboundItemsTableComponent({
-    items, products, units, categories, updateItem, removeItem, targetUnit, hasModule, compact, displayInternalCode, convertUnit,
+    items, products, units, categories, masterTags = [], updateItem, removeItem, targetUnit, hasModule, compact, displayInternalCode, convertUnit,
     setItems, checkUnbundle, hideStockCheck = false
 }: OutboundItemsTableProps) {
     const { showToast } = useToast()
@@ -258,21 +259,45 @@ function OutboundItemsTableComponent({
                                                 )}
                                             </div>
                                         )}
-                                        {categories && categories.length > 0 && (
-                                            <div className="mt-2">
+                                        <div className="mt-2 space-y-1">
+                                            <div className={`grid gap-1.5 ${categories && categories.length > 0 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                                                {categories && categories.length > 0 && (
+                                                    <select
+                                                        value={item.categoryId || ''}
+                                                        onChange={(e) => updateItem(item.id, 'categoryId', e.target.value)}
+                                                        className="w-full bg-stone-50 dark:bg-zinc-800/50 border border-stone-200 dark:border-zinc-700 rounded px-2 py-1 text-[10px] text-stone-600 dark:text-stone-300 outline-none focus:border-orange-500"
+                                                    >
+                                                        <option value="">-- Chọn danh mục --</option>
+                                                        {categories.map(c => (
+                                                            <option key={c.id} value={c.id}>{c.name}</option>
+                                                        ))}
+                                                    </select>
+                                                )}
                                                 <select
-                                                    value={item.categoryId || ''}
-                                                    onChange={(e) => updateItem(item.id, 'categoryId', e.target.value)}
-                                                    className="w-full bg-stone-50 dark:bg-zinc-800/50 border border-stone-200 dark:border-zinc-700 rounded px-2 py-1 text-[10px] text-stone-600 dark:text-stone-300 outline-none focus:border-orange-500"
+                                                    value={item.tag || ''}
+                                                    onChange={(e) => updateItem(item.id, 'tag', e.target.value || null)}
+                                                    title="Mã phụ (Tag) từ danh sách Quản lý Mã Phụ — mã có dấu ★ sẽ gắn vào tên SP và tách dòng tồn kho"
+                                                    className={`w-full rounded px-2 py-1 text-[10px] outline-none transition-colors ${
+                                                        item.tag
+                                                            ? 'bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 font-semibold focus:border-emerald-500'
+                                                            : 'bg-stone-50 dark:bg-zinc-800/50 border border-stone-200 dark:border-zinc-700 text-stone-600 dark:text-stone-300 focus:border-orange-500'
+                                                    }`}
                                                 >
-                                                    <option value="">-- Chọn danh mục --</option>
-                                                    {categories.map(c => (
-                                                        <option key={c.id} value={c.id}>{c.name}</option>
+                                                    <option value="">-- Mã phụ (Tag) --</option>
+                                                    {item.tag && !masterTags.some(t => t.name === item.tag) && (
+                                                        <option value={item.tag}>{item.tag}</option>
+                                                    )}
+                                                    {masterTags.map(t => (
+                                                        <option key={t.name} value={t.name}>
+                                                            {t.append_to_product_name ? `★ ${t.name}` : t.name}
+                                                        </option>
                                                     ))}
                                                 </select>
-                                                <CategoryStockHint productId={item.productId} categoryId={item.categoryId} categories={categories} />
                                             </div>
-                                        )}
+                                            {categories && categories.length > 0 && (
+                                                <CategoryStockHint productId={item.productId} categoryId={item.categoryId} categories={categories} />
+                                            )}
+                                        </div>
                                     </td>
 
                                     <td className="px-4 py-3 text-center">
@@ -482,21 +507,44 @@ function OutboundItemsTableComponent({
                                         )}
                                     </div>
                                 )}
-                                {categories && categories.length > 0 && (
-                                    <div className="mt-2">
+                                <div className="mt-2 space-y-1.5">
+                                    <div className={`grid gap-2 ${categories && categories.length > 0 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                                        {categories && categories.length > 0 && (
+                                            <select
+                                                value={item.categoryId || ''}
+                                                onChange={(e) => updateItem(item.id, 'categoryId', e.target.value)}
+                                                className="w-full bg-stone-50 dark:bg-zinc-800/50 border border-stone-200 dark:border-zinc-700 rounded px-2 py-1.5 text-xs text-stone-600 dark:text-stone-300 outline-none focus:border-orange-500"
+                                            >
+                                                <option value="">-- Chọn danh mục --</option>
+                                                {categories.map(c => (
+                                                    <option key={c.id} value={c.id}>{c.name}</option>
+                                                ))}
+                                            </select>
+                                        )}
                                         <select
-                                            value={item.categoryId || ''}
-                                            onChange={(e) => updateItem(item.id, 'categoryId', e.target.value)}
-                                            className="w-full bg-stone-50 dark:bg-zinc-800/50 border border-stone-200 dark:border-zinc-700 rounded px-2 py-1.5 text-xs text-stone-600 dark:text-stone-300 outline-none focus:border-orange-500"
+                                            value={item.tag || ''}
+                                            onChange={(e) => updateItem(item.id, 'tag', e.target.value || null)}
+                                            className={`w-full rounded px-2 py-1.5 text-xs outline-none transition-colors ${
+                                                item.tag
+                                                    ? 'bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 font-semibold focus:border-emerald-500'
+                                                    : 'bg-stone-50 dark:bg-zinc-800/50 border border-stone-200 dark:border-zinc-700 text-stone-600 dark:text-stone-300 focus:border-orange-500'
+                                            }`}
                                         >
-                                            <option value="">-- Chọn danh mục --</option>
-                                            {categories.map(c => (
-                                                <option key={c.id} value={c.id}>{c.name}</option>
+                                            <option value="">-- Mã phụ (Tag) --</option>
+                                            {item.tag && !masterTags.some(t => t.name === item.tag) && (
+                                                <option value={item.tag}>{item.tag}</option>
+                                            )}
+                                            {masterTags.map(t => (
+                                                <option key={t.name} value={t.name}>
+                                                    {t.append_to_product_name ? `★ ${t.name}` : t.name}
+                                                </option>
                                             ))}
                                         </select>
-                                        <CategoryStockHint productId={item.productId} categoryId={item.categoryId} categories={categories} />
                                     </div>
-                                )}
+                                    {categories && categories.length > 0 && (
+                                        <CategoryStockHint productId={item.productId} categoryId={item.categoryId} categories={categories} />
+                                    )}
+                                </div>
                             </div>
 
                             <div className="grid grid-cols-2 gap-3">
@@ -678,6 +726,7 @@ export const OutboundItemsTable = React.memo(OutboundItemsTableComponent, (prevP
     if (prevProps.products !== nextProps.products) return false
     if (prevProps.units !== nextProps.units) return false
     if (prevProps.categories !== nextProps.categories) return false
+    if (prevProps.masterTags !== nextProps.masterTags) return false
     if (prevProps.targetUnit !== nextProps.targetUnit) return false
     if (prevProps.compact !== nextProps.compact) return false
     if (prevProps.displayInternalCode !== nextProps.displayInternalCode) return false

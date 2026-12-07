@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server'
 import { Database } from '@/lib/database.types'
 import { getServerSupabaseUrl } from '@/lib/supabaseUrl'
 import { convertUnit as convertUnitLogic, normalizeUnit, isKg, extractWeightFromName, canonicalizeUnit, getMatchingUnitName, toBaseAmount, getBaseToKgRate } from '@/lib/unitConversion'
+import { fetchAffixTagSet, resolveDisplayProductName, buildAffixedGroupKey, getMatchedAffixTags } from '@/lib/productNameResolver'
 
 const normalizeWarehouseName = (name: string) => {
     if (!name) return ''
@@ -91,7 +92,7 @@ export async function GET(request: Request) {
             let currentFrom = 0;
             while (true) {
                 const { data, error } = await (supabase.from('accounting_period_snapshots' as any) as any)
-                    .select('warehouse_name, product_id, unit, unit_canonical, category_id, category_name, closing_quantity, lot_breakdown')
+                    .select('warehouse_name, product_id, unit, unit_canonical, category_id, category_name, closing_quantity, lot_breakdown, tag')
                     .eq('period_id', basePeriod.id)
                     .order('id', { ascending: true })
                     .range(currentFrom, currentFrom + PAGE_SIZE - 1);
@@ -124,6 +125,7 @@ export async function GET(request: Request) {
                         unit,
                         quantity,
                         category_id,
+                        tag,
                         note,
                         order:${orderRelation}!inner (
                             warehouse_name,
@@ -179,7 +181,9 @@ export async function GET(request: Request) {
                         warehouse_name,
                         is_locked,
                         positions!positions_lot_id_fkey (id, code),
+                        lot_tags (tag, lot_item_id),
                         lot_items (
+                            id,
                             product_id,
                             quantity,
                             unit
@@ -240,7 +244,8 @@ export async function GET(request: Request) {
             prodUnitsData,
             categoriesData,
             activeLotsData,
-            baseSnapshotsData
+            baseSnapshotsData,
+            affixTagSet
         ] = await Promise.all([
             fetchOrderItems('inbound_order_items'),
             fetchOrderItems('outbound_order_items'),
@@ -249,7 +254,8 @@ export async function GET(request: Request) {
             fetchAllWithPagination('product_units'),
             fetchAllWithPagination('categories'),
             fetchActiveLots(),
-            fetchBaseSnapshots()
+            fetchBaseSnapshots(),
+            fetchAffixTagSet(supabase, normalizedSystemType)
         ]);
 
         // 3. Conditional fetch for search-related data
@@ -290,6 +296,7 @@ export async function GET(request: Request) {
             balance: number
             categoryName: string | null
             categoryId?: string | null
+            tag?: string | null
             isUnconvertible?: boolean
             kg?: number
             lotBalance?: number
@@ -427,11 +434,17 @@ export async function GET(request: Request) {
                 key = `${pid}_${wKey}_${canonicalUnitKey}_${cid || 'null'}`
             }
 
+            const itemTags = item.tag ? [String(item.tag)] : []
+            const matchedAffix = getMatchedAffixTags(itemTags, affixTagSet)
+            const affixTagLabel = matchedAffix.length > 0 ? matchedAffix.sort().join(', ') : null
+            const resolvedProductName = resolveDisplayProductName(prod?.name || item.product_name || 'Unknown', itemTags, affixTagSet)
+            key = buildAffixedGroupKey(key, itemTags, affixTagSet)
+
             if (!inventoryMap.has(key)) {
                 inventoryMap.set(key, {
                     productId: pid,
                     productCode: prod?.sku || 'N/A',
-                    productName: prod?.name || item.product_name || 'Unknown',
+                    productName: resolvedProductName,
                     internalCode: prod?.internal_code || null,
                     internalName: prod?.internal_name || null,
                     warehouse: wName,
@@ -444,6 +457,7 @@ export async function GET(request: Request) {
                     balance: 0,
                     categoryName: cName,
                     categoryId: cid,
+                    tag: affixTagLabel,
                     isUnconvertible
                 })
             }
@@ -531,11 +545,17 @@ export async function GET(request: Request) {
                     key = `${pid}_${wKey}_${canonicalUnitKey}_${cid || 'null'}`
                 }
 
+                const snapTags = snap.tag ? String(snap.tag).split(',').map((s: string) => s.trim()).filter(Boolean) : []
+                const snapMatchedAffix = getMatchedAffixTags(snapTags, affixTagSet)
+                const snapAffixLabel = snapMatchedAffix.length > 0 ? snapMatchedAffix.sort().join(', ') : null
+                const snapResolvedName = resolveDisplayProductName(prod?.name || 'Unknown', snapTags, affixTagSet)
+                key = buildAffixedGroupKey(key, snapTags, affixTagSet)
+
                 if (!inventoryMap.has(key)) {
                     inventoryMap.set(key, {
                         productId: pid,
                         productCode: prod?.sku || 'N/A',
-                        productName: prod?.name || 'Unknown',
+                        productName: snapResolvedName,
                         internalCode: prod?.internal_code || null,
                         internalName: prod?.internal_name || null,
                         warehouse: wName,
@@ -548,6 +568,7 @@ export async function GET(request: Request) {
                         balance: 0,
                         categoryName: cName,
                         categoryId: cid,
+                        tag: snapAffixLabel,
                         isUnconvertible
                     })
                 }
@@ -584,14 +605,25 @@ export async function GET(request: Request) {
             ; (outboundItems as any[])?.forEach(item => processItem(item, 'out', new Date(item.order.created_at)))
         
         // Aggregate LOT totals map for instant O(1) balance lookup (synced with InventoryReconciliation)
+        const getAffixSuffix = (tags?: Array<string | { tag: string }> | null) => {
+            const matched = getMatchedAffixTags(tags, affixTagSet)
+            return matched.length > 0 ? `__AFFIX[${matched.sort().join('__')}]` : ''
+        }
+
         const lotTotalsMap = new Map<string, number>();
         (activeLotsData || []).forEach((lot: any) => {
             const wNorm = normalizeWarehouseName(lot.warehouse_name);
-            const addLotQty = (pid: string, qty: number, u: string) => {
+            const allLotTags = Array.isArray(lot.lot_tags) ? lot.lot_tags : [];
+            const addLotQty = (pid: string, qty: number, u: string, itemId: string | null) => {
                 if (!pid || !qty) return;
                 const prod = productMap.get(pid);
                 const baseUnit = prod?.unit || '';
                 const uRaw = (u || baseUnit || '').trim();
+
+                const itemTags = allLotTags
+                    .filter((t: any) => (itemId && t.lot_item_id === itemId) || !t.lot_item_id)
+                    .map((t: any) => t.tag);
+                const affixSuffix = getAffixSuffix(itemTags);
 
                 // Enrich unit with weight suffix (e.g. "Thùng" -> "Thùng (20kg)") matching InventoryReconciliation
                 let enrichedUnit = uRaw;
@@ -626,8 +658,8 @@ export async function GET(request: Request) {
                 );
                 if (targetUnitId && isConvertible && targetUnit) {
                     const convertedQty = convertUnitLogic(pid, enrichedUnit, targetUnit.name, qty, baseUnit, unitNameMap, conversionMap);
-                    const targetKeyWh = `${pid}_${wNorm}_TARGET_${targetUnitId}`;
-                    const targetKeyAll = `${pid}_TARGET_${targetUnitId}`;
+                    const targetKeyWh = `${pid}_${wNorm}_TARGET_${targetUnitId}${affixSuffix}`;
+                    const targetKeyAll = `${pid}_TARGET_${targetUnitId}${affixSuffix}`;
                     lotTotalsMap.set(targetKeyWh, (lotTotalsMap.get(targetKeyWh) || 0) + convertedQty);
                     lotTotalsMap.set(targetKeyAll, (lotTotalsMap.get(targetKeyAll) || 0) + convertedQty);
                 }
@@ -642,9 +674,9 @@ export async function GET(request: Request) {
                 );
 
                 unitVariants.forEach(uKey => {
-                    const keyWithWh = `${pid}_${wNorm}_${uKey}`;
+                    const keyWithWh = `${pid}_${wNorm}_${uKey}${affixSuffix}`;
                     lotTotalsMap.set(keyWithWh, (lotTotalsMap.get(keyWithWh) || 0) + qty);
-                    const keyOverall = `${pid}_${uKey}`;
+                    const keyOverall = `${pid}_${uKey}${affixSuffix}`;
                     lotTotalsMap.set(keyOverall, (lotTotalsMap.get(keyOverall) || 0) + qty);
                 });
             };
@@ -652,21 +684,23 @@ export async function GET(request: Request) {
             if (lot.lot_items && lot.lot_items.length > 0) {
                 lot.lot_items.forEach((item: any) => {
                     const prod = productMap.get(item.product_id);
-                    addLotQty(item.product_id, item.quantity, item.unit || prod?.unit || '');
+                    addLotQty(item.product_id, item.quantity, item.unit || prod?.unit || '', item.id || null);
                 });
             } else if (lot.product_id) {
                 const prod = productMap.get(lot.product_id);
-                addLotQty(lot.product_id, lot.quantity, prod?.unit || '');
+                addLotQty(lot.product_id, lot.quantity, prod?.unit || '', null);
             }
         });
 
-        // Precompute total accounting balance per (productId + warehouse + unit) across category splits
+        // Precompute total accounting balance per (productId + warehouse + unit + affixTag) across category splits
         // so that multi-category order items (e.g. -33 and +33 summing to 0) match InventoryReconciliation
         const productUnitAccountingTotals = new Map<string, number>();
         inventoryMap.forEach((entry) => {
             const wNorm = normalizeWarehouseName(entry.warehouse);
             const uCanon = canonicalizeUnit(entry.unit);
-            const groupKey = `${entry.productId}_${wNorm}_${uCanon}`;
+            const entryTags = entry.tag ? entry.tag.split(',').map(s => s.trim()).filter(Boolean) : [];
+            const affixSuffix = getAffixSuffix(entryTags);
+            const groupKey = `${entry.productId}_${wNorm}_${uCanon}${affixSuffix}`;
             productUnitAccountingTotals.set(groupKey, (productUnitAccountingTotals.get(groupKey) || 0) + entry.balance);
         });
 
@@ -677,34 +711,36 @@ export async function GET(request: Request) {
             const uCanonRaw = canonicalizeUnit(entry.unitRaw || entry.unit);
             const uDisplay = entry.unit;
             const uRaw = entry.unitRaw || '';
+            const entryTags = entry.tag ? entry.tag.split(',').map(s => s.trim()).filter(Boolean) : [];
+            const affixSuffix = getAffixSuffix(entryTags);
 
             let finalLotQty = 0;
             if (targetUnitId && entry.isUnconvertible !== true && targetUnit) {
-                const targetWhQty = lotTotalsMap.get(`${entry.productId}_${wNorm}_TARGET_${targetUnitId}`);
+                const targetWhQty = lotTotalsMap.get(`${entry.productId}_${wNorm}_TARGET_${targetUnitId}${affixSuffix}`);
                 const targetAllQty = (!warehouse || warehouse === 'Tất cả')
-                    ? lotTotalsMap.get(`${entry.productId}_TARGET_${targetUnitId}`)
+                    ? lotTotalsMap.get(`${entry.productId}_TARGET_${targetUnitId}${affixSuffix}`)
                     : undefined;
                 finalLotQty = targetWhQty ?? targetAllQty ?? 0;
             } else {
-                let physicalQty = lotTotalsMap.get(`${entry.productId}_${wNorm}_${uCanonDisplay}`);
+                let physicalQty = lotTotalsMap.get(`${entry.productId}_${wNorm}_${uCanonDisplay}${affixSuffix}`);
                 if (physicalQty === undefined) {
-                    physicalQty = lotTotalsMap.get(`${entry.productId}_${wNorm}_${uCanonRaw}`);
+                    physicalQty = lotTotalsMap.get(`${entry.productId}_${wNorm}_${uCanonRaw}${affixSuffix}`);
                 }
                 if (physicalQty === undefined && uRaw) {
-                    physicalQty = lotTotalsMap.get(`${entry.productId}_${wNorm}_${uRaw}`);
+                    physicalQty = lotTotalsMap.get(`${entry.productId}_${wNorm}_${uRaw}${affixSuffix}`);
                 }
                 if (physicalQty === undefined) {
-                    physicalQty = lotTotalsMap.get(`${entry.productId}_${wNorm}_${uDisplay}`);
+                    physicalQty = lotTotalsMap.get(`${entry.productId}_${wNorm}_${uDisplay}${affixSuffix}`);
                 }
                 if (physicalQty === undefined && (!warehouse || warehouse === 'Tất cả')) {
-                    physicalQty = lotTotalsMap.get(`${entry.productId}_${uCanonDisplay}`) ?? lotTotalsMap.get(`${entry.productId}_${uCanonRaw}`);
+                    physicalQty = lotTotalsMap.get(`${entry.productId}_${uCanonDisplay}${affixSuffix}`) ?? lotTotalsMap.get(`${entry.productId}_${uCanonRaw}${affixSuffix}`);
                 }
                 finalLotQty = physicalQty || 0;
             }
 
             entry.lotBalance = Math.round((finalLotQty + Number.EPSILON) * 1000) / 1000;
 
-            const groupKey = `${entry.productId}_${wNorm}_${uCanonDisplay}`;
+            const groupKey = `${entry.productId}_${wNorm}_${uCanonDisplay}${affixSuffix}`;
             const totalAccountingForProductUnit = productUnitAccountingTotals.get(groupKey) ?? entry.balance;
             entry.lotDiff = Math.round(((entry.lotBalance - totalAccountingForProductUnit) + Number.EPSILON) * 1000) / 1000;
 
@@ -774,7 +810,7 @@ export async function GET(request: Request) {
                 const checkName = matchSearch(i.productName, q) || matchSearch(i.internalName, q) || checkAlias
                 const checkCode = matchSearch(i.productCode, q) || matchSearch(i.internalCode, q) || relatedLots.some(l => matchSearch(l.code, q)) || (i.lotBreakdown || []).some(lb => matchSearch(lb.lotCode, q))
                 const checkCategory = matchSearch(categoryName, q)
-                const checkTag = tags.some(t => matchSearch(t, q)) || (i.lotBreakdown || []).some(lb => matchSearch(lb.lotCode, q))
+                const checkTag = matchSearch(i.tag, q) || tags.some(t => matchSearch(t, q)) || (i.lotBreakdown || []).some(lb => matchSearch(lb.lotCode, q))
                 const checkPos = positions.some(p => matchSearch(p.code, q))
 
                 if (searchMode === 'name') return checkName

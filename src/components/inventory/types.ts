@@ -17,6 +17,11 @@ export type Unit = Database['public']['Tables']['units']['Row']
 export type Supplier = Database['public']['Tables']['suppliers']['Row']
 export type Customer = { id: string, name: string, address?: string | null, phone?: string | null }
 
+export interface MasterTagOption {
+    name: string
+    append_to_product_name?: boolean | null
+}
+
 export interface OrderItem {
     id: string
     productId: string
@@ -30,6 +35,7 @@ export interface OrderItem {
     customer_name?: string | null
     customerId?: string | null
     categoryId?: string | null
+    tag?: string | null
     isDocQtyVisible?: boolean
     isNoteOpen?: boolean
     needsUnbundle?: boolean

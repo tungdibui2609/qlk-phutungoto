@@ -4,7 +4,7 @@ import { useToast } from '@/components/ui/ToastProvider'
 import { useSystem } from '@/contexts/SystemContext'
 import { useUser } from '@/contexts/UserContext'
 import { useUnitConversion } from '@/hooks/useUnitConversion'
-import { Product, Supplier, Unit, OrderItem } from '../types'
+import { Product, Supplier, Unit, OrderItem, MasterTagOption } from '../types'
 import { generateOrderCode, getOrderTypePrefix } from '@/lib/orderCodeUtils'
 import { calculateNewInQtyByProduct } from '@/lib/lotSummaryUtils'
 import { format } from 'date-fns'
@@ -44,6 +44,7 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
     const [units, setUnits] = useState<Unit[]>([])
     const [orderTypes, setOrderTypes] = useState<any[]>([])
     const [categories, setCategories] = useState<any[]>([])
+    const [masterTags, setMasterTags] = useState<MasterTagOption[]>([])
     const [simplePlanId, setSimplePlanId] = useState<string>('')
     const [simplePlans, setSimplePlans] = useState<Array<{ id: string; code: string; name: string; production_lot_code?: string | null; status?: string }>>([])
     const [loadingData, setLoadingData] = useState(false)
@@ -110,7 +111,7 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
     async function fetchData() {
         setLoadingData(true)
         try {
-            const [prodRes, suppRes, branchRes, unitRes, typeRes, catRes, plansRes] = await Promise.all([
+            const [prodRes, suppRes, branchRes, unitRes, typeRes, catRes, plansRes, tagsRes] = await Promise.all([
                 supabase.from('products').select('*, product_units(unit_id, conversion_rate)').eq('system_type', systemCode).order('name'),
                 supabase.from('suppliers').select('*').eq('system_code', systemCode).order('name'),
                 supabase.from('branches').select('*').order('is_default', { ascending: false }).order('name'),
@@ -123,7 +124,12 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
                         .eq('system_code', systemCode)
                         .order('created_at', { ascending: false })
                         .limit(200)
-                    : Promise.resolve({ data: [] })
+                    : Promise.resolve({ data: [] }),
+                (supabase.from('master_tags') as any)
+                    .select('name, append_to_product_name')
+                    .eq('system_code', systemCode === 'FROZEN' ? 'KHO_DONG_LANH' : systemCode === 'DRY' ? 'KHO_VAT_TU_BAO_BI' : systemCode)
+                    .order('append_to_product_name', { ascending: false })
+                    .order('name', { ascending: true })
             ])
 
             if (prodRes.data) setProducts(prodRes.data)
@@ -132,6 +138,7 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
             if (typeRes.data) setOrderTypes(typeRes.data)
             if (catRes && catRes.data) setCategories(catRes.data)
             if (plansRes && Array.isArray(plansRes.data)) setSimplePlans(plansRes.data)
+            if (tagsRes && Array.isArray(tagsRes.data)) setMasterTags(tagsRes.data)
             const branchesData = branchRes.data as any[] || []
             setBranches(branchesData)
 
@@ -201,7 +208,8 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
                             note: rawNote,
                             batch_code: batch_code || undefined,
                             customer_name: customer_name || undefined,
-                            categoryId: i.category_id || null
+                            categoryId: i.category_id || null,
+                            tag: i.tag || null
                         }
                     }))
                 }
@@ -256,7 +264,8 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
                             note: rawNote,
                             batch_code: batch_code || undefined,
                             customer_name: customer_name || undefined,
-                            categoryId: i.category_id || null
+                            categoryId: i.category_id || null,
+                            tag: i.tag || null
                         }
                     }))
                 }
@@ -274,7 +283,8 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
                         }
                         return {
                             ...item,
-                            categoryId: catId || null
+                            categoryId: catId || null,
+                            tag: item.tag || null
                         }
                     })
                     setItems(mappedItems)
@@ -336,7 +346,7 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
 
     const addItem = useCallback(() => {
         setItems(prev => [...prev, {
-            id: crypto.randomUUID(), productId: '', productName: '', unit: '', quantity: 1, document_quantity: 1, price: 0, note: '', categoryId: null
+            id: crypto.randomUUID(), productId: '', productName: '', unit: '', quantity: 1, document_quantity: 1, price: 0, note: '', categoryId: null, tag: null
         }])
     }, [])
 
@@ -464,7 +474,8 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
                     document_quantity: item.document_quantity || item.quantity,
                     price: item.price,
                     note: note || null,
-                    category_id: item.categoryId || null
+                    category_id: item.categoryId || null,
+                    tag: item.tag?.trim() ? item.tag.trim().toUpperCase() : null
                 }
             })
 
@@ -619,7 +630,7 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
         targetUnit, setTargetUnit,
         simplePlanId, setSimplePlanId, simplePlans,
         createdAt, setCreatedAt,
-        products, suppliers, branches, units, orderTypes, categories,
+        products, suppliers, branches, units, orderTypes, categories, masterTags,
         loadingData, submitting, handleSubmit,
         hasModule,
         convertUnit,
