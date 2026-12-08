@@ -79,7 +79,8 @@ export async function exportWarehouseMovementsToExcel(data: MovementExportData) 
                           m.type === 'exported' ? 'Xuất / Dọn ô' : 
                           m.type === 'replaced' ? 'Thay thế' : 'Khác';
         
-        const productsInfo = m.lot?.products?.map((p: any) => `${p.sku}: ${p.name} (${p.quantity} ${p.unit})`).join('\n') || 
+        const activeProducts = m.lot?.products?.length ? m.lot.products : m.oldLot?.products;
+        const productsInfo = activeProducts?.map((p: any) => `${p.sku}: ${p.name} (${p.quantity} ${p.unit})`).join('\n') || 
                             m.oldLot?.code || '---';
 
         const row = worksheet.addRow({
@@ -89,7 +90,7 @@ export async function exportWarehouseMovementsToExcel(data: MovementExportData) 
             position: m.position?.code || '---',
             oldPosition: m.sourcePositionCode || '---',
             productInfo: productsInfo,
-            weightKg: m.lot?.totalWeightKg || 0,
+            weightKg: m.lot?.totalWeightKg || m.oldLot?.totalWeightKg || 0,
             user: m.performedBy?.fullName || 'Hệ thống'
         });
 

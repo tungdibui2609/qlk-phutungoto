@@ -8,6 +8,7 @@ import { useToast } from '@/components/ui/ToastProvider'
 import { Database } from '@/lib/database.types'
 import { logActivity } from '@/lib/audit'
 import { logLotsDeletion } from '@/lib/lotDeleteLogger'
+import { confirmNotedPositionsBeforeAssign } from '@/lib/positionNotesGuard'
 import { LoosePositionConfig } from '@/app/api/warehouses/positions/loose/route'
 
 import { LotForm } from '@/app/(dashboard)/warehouses/lots/_components/LotForm'
@@ -274,9 +275,18 @@ export function usePositionActionManager({
         }
 
         if (action === 'create') {
+            const targetIds: string[] = (pos as any).realIds || [pos.id]
+            const confirmed = await confirmNotedPositionsBeforeAssign({
+                systemCode: currentSystemCode,
+                positionIds: targetIds,
+                positionCodeById: { [pos.id]: pos.code },
+                showConfirm,
+                actionLabel: 'tạo và gán LOT vào'
+            })
+            if (!confirmed) return
             await fetchCommonData()
             setEditingLot(null)
-            setTargetPositionId((pos as any).realIds || [pos.id])
+            setTargetPositionId(targetIds)
             setShowLotForm(true)
         }
 

@@ -3,7 +3,7 @@ import { useState, useRef, useEffect, useMemo } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import Image from 'next/image'
-import { LayoutDashboard, Package, Truck, Settings, LogOut, Warehouse, ChevronRight, ChevronDown, Building2, Car, List, FolderTree, Map, MapPin, ArrowDownToLine, ArrowUpFromLine, Boxes, ClipboardCheck, Users, BookUser, Shield, BarChart3, History, FileText, TrendingUp, AlertTriangle, PackageSearch, DollarSign, PieChart, Globe, Key, ShieldCheck, Tag, Tags, Layers, ArrowRightLeft, Activity, Star, StickyNote, HardHat, ShieldAlert, QrCode, Printer, Smartphone, Factory, Leaf, ClipboardList, CheckSquare, Hash, Stamp, LayoutGrid, Clock, CalendarClock, FileCheck, Zap, Link2, Scale, Handshake, Sprout, UserCheck, Keyboard, Briefcase, Images, Sparkles, FileSpreadsheet, Landmark, FlaskConical } from 'lucide-react'
+import { LayoutDashboard, Package, Truck, Settings, LogOut, Warehouse, ChevronRight, ChevronDown, ChevronsDown, ChevronsUp, Building2, Car, List, FolderTree, Map, MapPin, ArrowDownToLine, ArrowUpFromLine, Boxes, ClipboardCheck, Users, BookUser, Shield, BarChart3, History, FileText, TrendingUp, AlertTriangle, PackageSearch, DollarSign, PieChart, Globe, Key, ShieldCheck, Tag, Tags, Layers, ArrowRightLeft, Activity, Star, StickyNote, HardHat, ShieldAlert, QrCode, Printer, Smartphone, Factory, Leaf, ClipboardList, CheckSquare, Hash, Stamp, LayoutGrid, Clock, CalendarClock, FileCheck, Zap, Link2, Scale, Handshake, Sprout, UserCheck, Keyboard, Briefcase, Images, Sparkles, FileSpreadsheet, Landmark, FlaskConical } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { useRouter } from 'next/navigation'
 import { useSidebar } from './SidebarContext'
@@ -134,8 +134,8 @@ const menuItems: MenuItem[] = [
         icon: FileSpreadsheet,
         requiredModule: 'ge_tracking',
         children: [
-            { id: 'ge_inbound', name: 'Nhập Ge', href: '/ge/inbound', icon: ArrowDownToLine, requiredModule: 'ge_tracking', requiredPermission: 'inbound.view' },
-            { id: 'ge_outbound', name: 'Xuất Ge', href: '/ge/outbound', icon: ArrowUpFromLine, requiredModule: 'ge_tracking', requiredPermission: 'outbound.view' },
+            { id: 'ge_inbound', name: 'Nhập Ge', href: '/ge/inbound', icon: ArrowDownToLine, requiredModule: 'ge_tracking', requiredPermission: 'ge.view' },
+            { id: 'ge_outbound', name: 'Xuất Ge', href: '/ge/outbound', icon: ArrowUpFromLine, requiredModule: 'ge_tracking', requiredPermission: 'ge.view' },
         ]
     },
     {
@@ -225,6 +225,147 @@ const menuItems: MenuItem[] = [
     { id: 'settings', name: 'Cài đặt', href: '/settings', icon: Settings },
 ]
 
+type ParentMenuTheme = {
+    button: string
+    buttonActive: string
+    iconBox: string
+    iconBoxActive: string
+    chevron: string
+    subBorder: string
+}
+
+const DEFAULT_PARENT_THEME: ParentMenuTheme = {
+    button: 'bg-stone-50/80 text-stone-700 border-stone-200/70 hover:bg-stone-100/90',
+    buttonActive: 'bg-stone-100 text-stone-900 border-stone-300/80',
+    iconBox: 'bg-stone-200/70 text-stone-600 group-hover:bg-stone-300/70',
+    iconBoxActive: 'bg-stone-600 text-white shadow-sm',
+    chevron: 'text-stone-500',
+    subBorder: 'border-stone-200',
+}
+
+const PARENT_MENU_THEMES: Record<string, ParentMenuTheme> = {
+    products_cat: {
+        button: 'bg-blue-50/75 text-blue-800 border-blue-100/90 hover:bg-blue-100/80',
+        buttonActive: 'bg-blue-100/90 text-blue-900 border-blue-200',
+        iconBox: 'bg-blue-100 text-blue-600 group-hover:bg-blue-200/80',
+        iconBoxActive: 'bg-blue-600 text-white shadow-sm',
+        chevron: 'text-blue-500',
+        subBorder: 'border-blue-200',
+    },
+    info_cat: {
+        button: 'bg-indigo-50/75 text-indigo-800 border-indigo-100/90 hover:bg-indigo-100/80',
+        buttonActive: 'bg-indigo-100/90 text-indigo-900 border-indigo-200',
+        iconBox: 'bg-indigo-100 text-indigo-600 group-hover:bg-indigo-200/80',
+        iconBoxActive: 'bg-indigo-600 text-white shadow-sm',
+        chevron: 'text-indigo-500',
+        subBorder: 'border-indigo-200',
+    },
+    warehouse_cat: {
+        button: 'bg-emerald-50/75 text-emerald-800 border-emerald-100/90 hover:bg-emerald-100/80',
+        buttonActive: 'bg-emerald-100/90 text-emerald-900 border-emerald-200',
+        iconBox: 'bg-emerald-100 text-emerald-600 group-hover:bg-emerald-200/80',
+        iconBoxActive: 'bg-emerald-600 text-white shadow-sm',
+        chevron: 'text-emerald-500',
+        subBorder: 'border-emerald-200',
+    },
+    qr_scan_parent: {
+        button: 'bg-violet-50/75 text-violet-800 border-violet-100/90 hover:bg-violet-100/80',
+        buttonActive: 'bg-violet-100/90 text-violet-900 border-violet-200',
+        iconBox: 'bg-violet-100 text-violet-600 group-hover:bg-violet-200/80',
+        iconBoxActive: 'bg-violet-600 text-white shadow-sm',
+        chevron: 'text-violet-500',
+        subBorder: 'border-violet-200',
+    },
+    construction_cat: {
+        button: 'bg-amber-50/80 text-amber-900 border-amber-200/70 hover:bg-amber-100/80',
+        buttonActive: 'bg-amber-100/90 text-amber-950 border-amber-300/80',
+        iconBox: 'bg-amber-100 text-amber-600 group-hover:bg-amber-200/80',
+        iconBoxActive: 'bg-amber-600 text-white shadow-sm',
+        chevron: 'text-amber-600',
+        subBorder: 'border-amber-200',
+    },
+    production_cat: {
+        button: 'bg-orange-50/75 text-orange-800 border-orange-100/90 hover:bg-orange-100/80',
+        buttonActive: 'bg-orange-100/90 text-orange-900 border-orange-200',
+        iconBox: 'bg-orange-100 text-orange-600 group-hover:bg-orange-200/80',
+        iconBoxActive: 'bg-orange-600 text-white shadow-sm',
+        chevron: 'text-orange-500',
+        subBorder: 'border-orange-200',
+    },
+    fresh_materials_cat: {
+        button: 'bg-lime-50/80 text-lime-800 border-lime-200/70 hover:bg-lime-100/80',
+        buttonActive: 'bg-lime-100/90 text-lime-900 border-lime-300/80',
+        iconBox: 'bg-lime-100 text-lime-700 group-hover:bg-lime-200/80',
+        iconBoxActive: 'bg-lime-600 text-white shadow-sm',
+        chevron: 'text-lime-600',
+        subBorder: 'border-lime-200',
+    },
+    accounting_cat: {
+        button: 'bg-rose-50/75 text-rose-800 border-rose-100/90 hover:bg-rose-100/80',
+        buttonActive: 'bg-rose-100/90 text-rose-900 border-rose-200',
+        iconBox: 'bg-rose-100 text-rose-600 group-hover:bg-rose-200/80',
+        iconBoxActive: 'bg-rose-600 text-white shadow-sm',
+        chevron: 'text-rose-500',
+        subBorder: 'border-rose-200',
+    },
+    ge_cat: {
+        button: 'bg-teal-50/75 text-teal-800 border-teal-100/90 hover:bg-teal-100/80',
+        buttonActive: 'bg-teal-100/90 text-teal-900 border-teal-200',
+        iconBox: 'bg-teal-100 text-teal-600 group-hover:bg-teal-200/80',
+        iconBoxActive: 'bg-teal-600 text-white shadow-sm',
+        chevron: 'text-teal-500',
+        subBorder: 'border-teal-200',
+    },
+    delivery_journal_cat: {
+        button: 'bg-sky-50/75 text-sky-800 border-sky-100/90 hover:bg-sky-100/80',
+        buttonActive: 'bg-sky-100/90 text-sky-900 border-sky-200',
+        iconBox: 'bg-sky-100 text-sky-600 group-hover:bg-sky-200/80',
+        iconBoxActive: 'bg-sky-600 text-white shadow-sm',
+        chevron: 'text-sky-500',
+        subBorder: 'border-sky-200',
+    },
+    reports_cat: {
+        button: 'bg-cyan-50/75 text-cyan-800 border-cyan-100/90 hover:bg-cyan-100/80',
+        buttonActive: 'bg-cyan-100/90 text-cyan-900 border-cyan-200',
+        iconBox: 'bg-cyan-100 text-cyan-700 group-hover:bg-cyan-200/80',
+        iconBoxActive: 'bg-cyan-600 text-white shadow-sm',
+        chevron: 'text-cyan-600',
+        subBorder: 'border-cyan-200',
+    },
+    simulation_cat: {
+        button: 'bg-fuchsia-50/75 text-fuchsia-800 border-fuchsia-100/90 hover:bg-fuchsia-100/80',
+        buttonActive: 'bg-fuchsia-100/90 text-fuchsia-900 border-fuchsia-200',
+        iconBox: 'bg-fuchsia-100 text-fuchsia-600 group-hover:bg-fuchsia-200/80',
+        iconBoxActive: 'bg-fuchsia-600 text-white shadow-sm',
+        chevron: 'text-fuchsia-500',
+        subBorder: 'border-fuchsia-200',
+    },
+    print_cat: {
+        button: 'bg-pink-50/75 text-pink-800 border-pink-100/90 hover:bg-pink-100/80',
+        buttonActive: 'bg-pink-100/90 text-pink-900 border-pink-200',
+        iconBox: 'bg-pink-100 text-pink-600 group-hover:bg-pink-200/80',
+        iconBoxActive: 'bg-pink-600 text-white shadow-sm',
+        chevron: 'text-pink-500',
+        subBorder: 'border-pink-200',
+    },
+    work_cat: {
+        button: 'bg-amber-50/75 text-amber-800 border-amber-100/90 hover:bg-amber-100/80',
+        buttonActive: 'bg-amber-100/90 text-amber-900 border-amber-200',
+        iconBox: 'bg-amber-100 text-amber-600 group-hover:bg-amber-200/80',
+        iconBoxActive: 'bg-amber-600 text-white shadow-sm',
+        chevron: 'text-amber-500',
+        subBorder: 'border-amber-200',
+    },
+    users_cat: {
+        button: 'bg-slate-100/80 text-slate-800 border-slate-200/80 hover:bg-slate-200/70',
+        buttonActive: 'bg-slate-200/80 text-slate-900 border-slate-300',
+        iconBox: 'bg-slate-200/80 text-slate-600 group-hover:bg-slate-300/80',
+        iconBoxActive: 'bg-slate-700 text-white shadow-sm',
+        chevron: 'text-slate-500',
+        subBorder: 'border-slate-300',
+    },
+}
+
 type CompanyInfo = {
     name: string
     logo_url: string | null
@@ -242,6 +383,8 @@ export default function Sidebar() {
 
     const [openSubMenus, setOpenSubMenus] = useState<string[]>([])
     const sidebarRef = useRef<HTMLElement>(null)
+    const navRef = useRef<HTMLElement>(null)
+    const menuGroupRefs = useRef<Record<string, HTMLDivElement | null>>({})
     const [companyInfo, setCompanyInfo] = useState<CompanyInfo>({ name: 'Toàn Thắng', logo_url: null })
 
     // Utility helper
@@ -276,6 +419,7 @@ export default function Sidebar() {
         const hasPermission = (code?: string) => {
             if (canAccessAdminMenus) return true // Admins have broad access
             if (!code) return true // No permission required
+            if (code === 'ge.view' && userPermissions.includes('ge.manage')) return true
             return userPermissions.includes(code) || userPermissions.includes('system.full_access')
         }
 
@@ -494,12 +638,63 @@ export default function Sidebar() {
         router.push('/login')
     }
 
+    const expandableMenuNames = useMemo(
+        () => visibleMenuItems.filter(item => item.children && item.children.length > 0).map(item => item.name),
+        [visibleMenuItems]
+    )
+    const allExpanded = expandableMenuNames.length > 0 && expandableMenuNames.every(name => expandedMenus.includes(name))
+    const noneExpanded = expandedMenus.length === 0
+
+    const scrollMenuIntoView = (menuName: string) => {
+        requestAnimationFrame(() => {
+            const nav = navRef.current
+            const groupEl = menuGroupRefs.current[menuName]
+            if (!nav || !groupEl) return
+
+            const navRect = nav.getBoundingClientRect()
+            const groupRect = groupEl.getBoundingClientRect()
+            const padding = 10
+
+            let targetScrollTop: number | null = null
+
+            if (groupRect.height >= navRect.height - padding * 2) {
+                // Nhóm quá cao so với màn hình -> đưa đầu menu cha lên sát mép trên để thấy được nhiều mục con nhất
+                targetScrollTop = nav.scrollTop + (groupRect.top - navRect.top) - padding
+            } else if (groupRect.bottom > navRect.bottom - padding) {
+                // Phần đáy của menu con bị khuất bên dưới -> cuộn xuống vừa đủ để thấy trọn cả menu cha lẫn tất cả con
+                targetScrollTop = nav.scrollTop + (groupRect.bottom - navRect.bottom) + padding
+            } else if (groupRect.top < navRect.top + padding) {
+                // Phần đầu bị khuất bên trên -> cuộn lên vừa đủ
+                targetScrollTop = nav.scrollTop - (navRect.top - groupRect.top) - padding
+            }
+
+            if (targetScrollTop !== null) {
+                nav.scrollTo({
+                    top: Math.max(0, targetScrollTop),
+                    behavior: 'smooth',
+                })
+            }
+        })
+    }
+
     const toggleMenu = (menuName: string) => {
+        const willExpand = !expandedMenus.includes(menuName)
         setExpandedMenus(prev =>
             prev.includes(menuName)
                 ? prev.filter(m => m !== menuName)
                 : [...prev, menuName]
         )
+        if (willExpand) {
+            scrollMenuIntoView(menuName)
+        }
+    }
+
+    const expandAllMenus = () => {
+        setExpandedMenus(expandableMenuNames)
+    }
+
+    const collapseAllMenus = () => {
+        setExpandedMenus([])
     }
 
     const handleMenuClick = () => {
@@ -577,7 +772,7 @@ export default function Sidebar() {
                 </div>
 
                 {/* NAVIGATION */}
-                <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-0.5">
+                <nav ref={navRef} className="flex-1 overflow-y-auto py-3 px-2 space-y-0.5">
                     {/* Quick Access Section */}
                     {favoriteItems.length > 0 && (
                         <div className="mb-4">
@@ -622,6 +817,38 @@ export default function Sidebar() {
                         </div>
                     )}
 
+                    {/* Expand / Collapse All Parent Menus */}
+                    {showExpanded && expandableMenuNames.length > 0 && (
+                        <div className="mb-2 flex items-center gap-1.5 px-0.5">
+                            <button
+                                type="button"
+                                onClick={expandAllMenus}
+                                disabled={allExpanded}
+                                className={`flex-1 flex items-center justify-center gap-1 py-1 px-2 rounded-md text-[11px] font-medium border transition-all duration-150 ${allExpanded
+                                    ? 'bg-stone-50 text-stone-300 border-stone-100 cursor-not-allowed'
+                                    : 'bg-white text-stone-600 border-stone-200 hover:text-emerald-700 hover:bg-emerald-50 hover:border-emerald-200'
+                                    }`}
+                                title="Mở tất cả menu"
+                            >
+                                <ChevronsDown size={12} />
+                                <span>Mở hết</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={collapseAllMenus}
+                                disabled={noneExpanded}
+                                className={`flex-1 flex items-center justify-center gap-1 py-1 px-2 rounded-md text-[11px] font-medium border transition-all duration-150 ${noneExpanded
+                                    ? 'bg-stone-50 text-stone-300 border-stone-100 cursor-not-allowed'
+                                    : 'bg-white text-stone-600 border-stone-200 hover:text-amber-700 hover:bg-amber-50 hover:border-amber-200'
+                                    }`}
+                                title="Thu gọn tất cả menu"
+                            >
+                                <ChevronsUp size={12} />
+                                <span>Thu gọn</span>
+                            </button>
+                        </div>
+                    )}
+
                     {visibleMenuItems.map((item) => {
                         const Icon = item.icon
                         const hasChildren = item.children && item.children.length > 0
@@ -630,33 +857,41 @@ export default function Sidebar() {
 
                         // Parent menu with children
                         if (hasChildren) {
+                            const theme = PARENT_MENU_THEMES[item.id] || DEFAULT_PARENT_THEME
+                            const isHighlighted = isActive || isExpanded
+
                             return (
-                                <div key={item.name}>
+                                <div
+                                    key={item.name}
+                                    ref={(el) => {
+                                        menuGroupRefs.current[item.name] = el
+                                    }}
+                                >
                                     <button
                                         onClick={() => {
                                             handleMenuClick()
                                             if (showExpanded) toggleMenu(item.name)
                                         }}
-                                        className={`group relative flex items-center gap-2 px-2.5 py-2 rounded-lg transition-all duration-200 w-full ${isActive
-                                            ? 'text-emerald-700 bg-emerald-50'
-                                            : 'text-stone-600 hover:text-emerald-600 hover:bg-emerald-50'
+                                        className={`group relative flex items-center gap-2 px-2.5 py-2 rounded-lg border transition-all duration-200 w-full ${isHighlighted
+                                            ? theme.buttonActive
+                                            : theme.button
                                             } ${showCollapsed ? 'justify-center px-2' : ''}`}
                                         title={showCollapsed ? item.name : undefined}
                                     >
-                                        <div className={`p-1.5 rounded-md transition-all duration-200 ${isActive
-                                            ? 'bg-emerald-100'
-                                            : 'bg-stone-100 group-hover:bg-emerald-100'
+                                        <div className={`p-1.5 rounded-md transition-all duration-200 ${isHighlighted
+                                            ? theme.iconBoxActive
+                                            : theme.iconBox
                                             }`}>
-                                            <Icon size={16} strokeWidth={isActive ? 2.5 : 2} />
+                                            <Icon size={16} strokeWidth={isHighlighted ? 2.5 : 2} />
                                         </div>
 
                                         {showExpanded && (
                                             <>
-                                                <span className="text-xs font-medium flex-1 text-left">{item.name}</span>
+                                                <span className="text-xs font-semibold flex-1 text-left tracking-tight">{item.name}</span>
                                                 {isExpanded ? (
-                                                    <ChevronDown size={14} className="text-stone-400" />
+                                                    <ChevronDown size={14} className={theme.chevron} />
                                                 ) : (
-                                                    <ChevronRight size={14} className="text-stone-400" />
+                                                    <ChevronRight size={14} className={theme.chevron} />
                                                 )}
                                             </>
                                         )}
@@ -664,7 +899,7 @@ export default function Sidebar() {
 
                                     {/* Sub-menu */}
                                     {isExpanded && (
-                                        <div className="ml-3 mt-0.5 space-y-0.5 border-l border-stone-100 pl-2">
+                                        <div className={`ml-3 mt-1 pb-1.5 space-y-0.5 border-l-2 ${theme.subBorder} pl-2`}>
                                             {item.children!.map((child) => {
                                                 const ChildIcon = child.icon
                                                 // Ensure href exists before using it

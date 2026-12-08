@@ -82,9 +82,30 @@ export function usePositionNotes({ systemType, initialModules }: UsePositionNote
                 setPositionNotes(parsePositionNotesMap(event.newValue))
             }
         }
+        const handleNotesUpdated = (event: Event) => {
+            const detail = (event as CustomEvent<{ systemCode?: string; removedIds?: string[] }>)?.detail
+            if (!detail || detail.systemCode !== systemType || !Array.isArray(detail.removedIds) || detail.removedIds.length === 0) {
+                return
+            }
+            setPositionNotes(prev => {
+                const next = { ...prev }
+                let changed = false
+                detail.removedIds!.forEach(id => {
+                    if (id in next) {
+                        delete next[id]
+                        changed = true
+                    }
+                })
+                return changed ? next : prev
+            })
+        }
         window.addEventListener('storage', handleStorage)
-        return () => window.removeEventListener('storage', handleStorage)
-    }, [storageKey])
+        window.addEventListener('warehouse-position-notes-updated', handleNotesUpdated)
+        return () => {
+            window.removeEventListener('storage', handleStorage)
+            window.removeEventListener('warehouse-position-notes-updated', handleNotesUpdated)
+        }
+    }, [storageKey, systemType])
 
     const callBackendApi = useCallback((action: 'set' | 'remove' | 'clear', positionIds?: string[], note?: string) => {
         if (!systemType) return

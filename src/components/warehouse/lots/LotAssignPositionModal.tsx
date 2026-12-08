@@ -8,6 +8,7 @@ import { useToast } from '@/components/ui/ToastProvider'
 import { Lot } from '@/app/(dashboard)/warehouses/lots/_hooks/useLotManagement'
 import { useSystem } from '@/contexts/SystemContext'
 import { logActivity } from '@/lib/audit'
+import { confirmNotedPositionsBeforeAssign } from '@/lib/positionNotesGuard'
 
 interface LotAssignPositionModalProps {
     lot: Lot
@@ -543,6 +544,18 @@ export function LotAssignPositionModal({ lot, onClose, onSuccess }: LotAssignPos
                 }
             }
 
+            // Kiểm tra cảnh báo nếu vị trí đích đang có ghi chú trên sơ đồ kho
+            const confirmedNotedPos = await confirmNotedPositionsBeforeAssign({
+                systemCode: currentSystem?.code,
+                positionIds: [assignedTargetPosId],
+                positionCodeById: { [assignedTargetPosId]: assignedTargetCode },
+                showConfirm,
+            })
+            if (!confirmedNotedPos) {
+                setLoading(false)
+                return
+            }
+
             // 1. Get current positions for "Move" audit trail
             const { data: oldPositions } = await (supabase.from('positions') as any)
                 .select('id, code')
@@ -692,6 +705,18 @@ export function LotAssignPositionModal({ lot, onClose, onSuccess }: LotAssignPos
                 return (zps as any).zone_id === hall.id;
             });
             const targetPos = (floorPositions.length > 0 ? floorPositions[0] : posData[0]) as any;
+
+            // Kiểm tra cảnh báo nếu vị trí đích đang có ghi chú trên sơ đồ kho
+            const confirmedNotedHallPos = await confirmNotedPositionsBeforeAssign({
+                systemCode: currentSystem.code,
+                positionIds: [targetPos.id],
+                positionCodeById: { [targetPos.id]: targetPos.code },
+                showConfirm,
+            })
+            if (!confirmedNotedHallPos) {
+                setLoading(false);
+                return;
+            }
 
             // 3. Clear existing mappings for this lot
             const { data: oldPositions } = await (supabase.from('positions') as any)

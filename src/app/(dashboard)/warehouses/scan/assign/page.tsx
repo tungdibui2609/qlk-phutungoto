@@ -12,6 +12,7 @@ import { ZoneCascadeSelector } from './_components/ZoneCascadeSelector'
 import { ScanHistory, ScanHistoryItem, ScanHistoryType } from './_components/ScanHistory'
 import { Database } from '@/lib/database.types'
 import { logActivity } from '@/lib/audit'
+import { confirmNotedPositionsBeforeAssign } from '@/lib/positionNotesGuard'
 
 type ScanStep = 0 | 1 | 2
 type Zone = Database['public']['Tables']['zones']['Row']
@@ -19,7 +20,7 @@ type Zone = Database['public']['Tables']['zones']['Row']
 export default function FastScanPage() {
     const { profile } = useUser()
     const { currentSystem, hasModule } = useSystem()
-    const { showToast } = useToast()
+    const { showToast, showConfirm } = useToast()
 
     // State
     const [step, setStep] = useState<ScanStep>(0)
@@ -314,6 +315,19 @@ export default function FastScanPage() {
     }
 
     const proceedWithAutoAssign = async (lot: any, targetPos: any) => {
+        const confirmedNotedPos = await confirmNotedPositionsBeforeAssign({
+            systemCode: currentSystem?.code,
+            positionIds: [targetPos.id],
+            positionCodeById: { [targetPos.id]: targetPos.code },
+            showConfirm,
+            actionLabel: 'gán LOT vào',
+        })
+        if (!confirmedNotedPos) {
+            setPaused(false)
+            setLoading(false)
+            return
+        }
+
         setLoading(true)
         try {
             setScannedLots(prev => new Set(prev).add(lot.id))
@@ -504,6 +518,20 @@ export default function FastScanPage() {
                     setLoading(false)
                     return
                 }
+            }
+
+            const confirmedNotedManual = await confirmNotedPositionsBeforeAssign({
+                systemCode: currentSystem?.code,
+                positionIds: [targetPos.id],
+                positionCodeById: { [targetPos.id]: targetPos.code },
+                showConfirm,
+                actionLabel: 'gán LOT vào',
+            })
+            if (!confirmedNotedManual) {
+                addHistory('info', 'Hủy gán vào vị trí có ghi chú', `Tại ${targetPos.code}`)
+                setPaused(false)
+                setLoading(false)
+                return
             }
 
             // [FIX] Clear LOT from any previous positions first

@@ -29,11 +29,57 @@ export function LotBulkChangeProductModal({ onClose, onSuccess, products, lotIds
     const [sourceProductId, setSourceProductId] = useState(preselectedProductId || '')
     const [targetProductId, setTargetProductId] = useState('')
 
+    // Danh sách product_id thực tế có trong các LOT được tích chọn (nếu truyền lotIds)
+    const [lotProductCounts, setLotProductCounts] = useState<Record<string, number> | null>(null)
+
     useEffect(() => {
         if (preselectedProductId) {
             setSourceProductId(preselectedProductId)
         }
     }, [preselectedProductId])
+
+    // Khi mở từ các LOT được tích chọn, lấy danh sách sản phẩm thực tế có trong các LOT đó
+    useEffect(() => {
+        if (!lotIds || lotIds.length === 0 || !currentSystem?.code) {
+            setLotProductCounts(null)
+            return
+        }
+
+        let isMounted = true
+        const fetchProductsInSelectedLots = async () => {
+            const { data, error } = await supabase
+                .from('lot_items')
+                .select('product_id, lot_id, lots!inner(system_code)')
+                .in('lot_id', lotIds)
+                .eq('lots.system_code', currentSystem.code)
+
+            if (!isMounted || error || !data) return
+
+            const counts: Record<string, Set<string>> = {}
+            data.forEach((row: any) => {
+                if (row.product_id) {
+                    if (!counts[row.product_id]) counts[row.product_id] = new Set()
+                    counts[row.product_id].add(row.lot_id)
+                }
+            })
+
+            const countMap: Record<string, number> = {}
+            Object.entries(counts).forEach(([pid, set]) => {
+                countMap[pid] = set.size
+            })
+            setLotProductCounts(countMap)
+
+            const availableIds = Object.keys(countMap)
+            if (availableIds.length > 0) {
+                setSourceProductId(prev => (prev && countMap[prev] ? prev : availableIds[0]))
+            }
+        }
+
+        fetchProductsInSelectedLots()
+        return () => {
+            isMounted = false
+        }
+    }, [lotIds, currentSystem?.code])
 
     // Thống kê ảnh hưởng
     const [affectedItems, setAffectedItems] = useState<any[]>([])
@@ -47,9 +93,27 @@ export function LotBulkChangeProductModal({ onClose, onSuccess, products, lotIds
         success: boolean;
     } | null>(null)
 
-    // Lọc danh sách sản phẩm thuộc hệ thống hiện tại (nếu có trường system_type hoặc system_code)
-    // Hoặc đơn giản là hiển thị tất cả các sản phẩm có sẵn
+    // Lọc danh sách sản phẩm thuộc hệ thống hiện tại
     const activeProducts = products.filter(p => p.is_active !== false)
+
+    // Danh sách gợi ý sản phẩm nguồn (nếu có chọn sẵn LOT thì chỉ hiển thị các mã có trong các LOT đã chọn)
+    const sourceProductOptions = useMemo(() => {
+        const list =
+            lotIds && lotIds.length > 0 && lotProductCounts && Object.keys(lotProductCounts).length > 0
+                ? products.filter(p => lotProductCounts[p.id])
+                : activeProducts
+
+        return list.map(p => ({
+            value: p.id,
+            label: `[${p.sku}] ${p.name}`,
+            sku: p.sku,
+            name: p.name,
+            aliases: (p as any).aliases || '',
+            internal_code: (p as any).internal_code || '',
+            internal_name: (p as any).internal_name || '',
+            lotCount: lotProductCounts?.[p.id] || 0,
+        }))
+    }, [products, activeProducts, lotIds, lotProductCounts])
 
     // Danh sách gợi ý sản phẩm đích (loại bỏ sản phẩm nguồn đang chọn)
     const targetProductOptions = useMemo(() => {
@@ -61,6 +125,8 @@ export function LotBulkChangeProductModal({ onClose, onSuccess, products, lotIds
                 sku: p.sku,
                 name: p.name,
                 aliases: (p as any).aliases || '',
+                internal_code: (p as any).internal_code || '',
+                internal_name: (p as any).internal_name || '',
             }))
     }, [activeProducts, sourceProductId])
 
@@ -113,7 +179,7 @@ export function LotBulkChangeProductModal({ onClose, onSuccess, products, lotIds
         }
 
         checkAffectedLots()
-    }, [sourceProductId, currentSystem?.code])
+    }, [sourceProductId, currentSystem?.code, lotIds])
 
     // 2. Xử lý đổi mã hàng loạt
     const handleSubmit = async (e: React.FormEvent) => {
@@ -224,6 +290,17 @@ export function LotBulkChangeProductModal({ onClose, onSuccess, products, lotIds
                 }
             }
 
+            // Đồng bộ cột product_id trên bảng lots (legacy fallback) cho các LOT vừa đổi mã
+            const affectedLotIds = Array.from(new Set(affectedItems.map(item => item.lot_id).filter(Boolean)))
+            if (affectedLotIds.length > 0) {
+                await supabase
+                    .from('lots')
+                    .update({ product_id: targetProductId })
+                    .in('id', affectedLotIds)
+                    .eq('product_id', sourceProductId)
+                    .eq('system_code', currentSystem.code)
+            }
+
             // Ghi nhận Audit Log
             const sourceSku = products.find(p => p.id === sourceProductId)?.sku || sourceProductId
             const targetSku = products.find(p => p.id === targetProductId)?.sku || targetProductId
@@ -276,7 +353,12 @@ export function LotBulkChangeProductModal({ onClose, onSuccess, products, lotIds
                         </div>
                     </div>
                     <button
-                        onClick={onClose}
+                        onClick={() => {
+                            if (results?.success) {
+                                onSuccess()
+                            }
+                            onClose()
+                        }}
                         disabled={loading}
                         className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-all"
                     >
@@ -341,25 +423,53 @@ export function LotBulkChangeProductModal({ onClose, onSuccess, products, lotIds
                                 </div>
                             </div>
 
-                            {/* Dropdown Sản phẩm nguồn */}
+                            {/* Combobox Sản phẩm nguồn */}
                             <div className="space-y-1.5">
                                 <label className="block text-sm font-bold text-slate-700 dark:text-slate-300">
                                     Mã sản phẩm hiện tại (Nguồn)
                                 </label>
-                                <select
+                                <Combobox
+                                    options={sourceProductOptions}
                                     value={sourceProductId}
-                                    onChange={(e) => setSourceProductId(e.target.value)}
+                                    onChange={(val) => setSourceProductId(val || '')}
+                                    placeholder="-- Chọn hoặc gõ tìm mã cần thay đổi --"
+                                    suggestionLabel="Sản phẩm nguồn cần đổi"
+                                    emptyText="Không tìm thấy sản phẩm phù hợp"
                                     disabled={loading}
-                                    required
-                                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500/50 dark:focus:ring-teal-500/30 text-sm"
-                                >
-                                    <option value="">-- Chọn mã cần thay đổi --</option>
-                                    {activeProducts.map((p) => (
-                                        <option key={p.id} value={p.id}>
-                                            [{p.sku}] {p.name}
-                                        </option>
-                                    ))}
-                                </select>
+                                    className="w-full text-sm"
+                                    renderOption={(option) => (
+                                        <div className="flex flex-col text-left py-1 min-w-0 flex-1 pr-2">
+                                            <div className="flex items-center gap-2">
+                                                <span className="font-mono text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-1.5 py-0.5 rounded border border-amber-200/60 dark:border-amber-800/40 shrink-0">
+                                                    {option.sku}
+                                                </span>
+                                                <span className="truncate font-medium text-slate-800 dark:text-slate-200 text-sm flex-1">
+                                                    {option.name}
+                                                </span>
+                                                {option.lotCount > 0 && (
+                                                    <span className="text-[11px] font-bold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/50 px-1.5 py-0.5 rounded-md shrink-0">
+                                                        {option.lotCount} LOT
+                                                    </span>
+                                                )}
+                                            </div>
+                                            {option.aliases && (
+                                                <span className="text-[11px] text-slate-400 dark:text-slate-500 truncate mt-0.5">
+                                                    Viết tắt: {option.aliases}
+                                                </span>
+                                            )}
+                                        </div>
+                                    )}
+                                    renderValue={(option) => (
+                                        <div className="flex items-center gap-2 truncate">
+                                            <span className="font-mono text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 px-1.5 py-0.5 rounded border border-amber-200/60 dark:border-amber-800/40 shrink-0">
+                                                {option.sku}
+                                            </span>
+                                            <span className="truncate font-medium text-slate-800 dark:text-slate-200 text-sm">
+                                                {option.name}
+                                            </span>
+                                        </div>
+                                    )}
+                                />
                             </div>
 
                             {/* Thống kê ảnh hưởng */}

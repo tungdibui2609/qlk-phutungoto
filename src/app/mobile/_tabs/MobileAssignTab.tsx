@@ -5,11 +5,11 @@ import { useUser } from '@/contexts/UserContext'
 import { useSystem } from '@/contexts/SystemContext'
 import { supabase } from '@/lib/supabaseClient'
 import { useToast } from '@/components/ui/ToastProvider'
-import { CheckCircle2, MapPin, Hash, PlayCircle, X, Loader2, Download, RotateCcw, Send, Package, Trash2 } from 'lucide-react'
+import { CheckCircle2, MapPin, Hash, PlayCircle, X, Loader2, Download, RotateCcw, Send, Package, Trash2, AlertTriangle } from 'lucide-react'
 import { groupWarehouseData, sortPositionsByBinPriority } from '@/lib/warehouseUtils'
 import { Database } from '@/lib/database.types'
 import { useMobile } from '@/contexts/MobileContext'
-import { encodeSTT, decodeSTT } from '@/lib/numberUtils'
+import { encodeSTT, decodeSTT, normalizeSttKey } from '@/lib/numberUtils'
 
 interface LocalLot {
     id: string
@@ -37,12 +37,32 @@ interface PendingAssignment {
     timestamp: number
 }
 
+interface ShiftDbAssignment {
+    id: string
+    positionId: string
+    positionCode: string
+    stt: string
+    sttKey: string
+    status: string
+}
+
+interface DuplicateSttConflict {
+    source: 'session_queue' | 'shift_pending' | 'shift_approved'
+    sourceLabel: string
+    positionId: string
+    positionCode: string
+    stt: string
+    dbRecordId?: string
+}
+
+const SHIFT_WINDOW_HOURS = 14
+
 type Zone = Database['public']['Tables']['zones']['Row']
 
 export default function MobileAssignTab() {
     const { profile } = useUser()
     const { currentSystem } = useSystem()
-    const { showToast } = useToast()
+    const { showToast, showConfirm } = useToast()
     const { state, updateData, updateSelection, addAssignment, clearAssignments, removeAssignment } = useMobile()
 
     const [loading, setLoading] = useState(false)
@@ -63,6 +83,121 @@ export default function MobileAssignTab() {
     const [currentStt, setCurrentStt] = useState('')
     const [posSearchTerm, setPosSearchTerm] = useState('')
     const [showPosSuggestions, setShowPosSuggestions] = useState(false)
+    const [shiftDbAssignments, setShiftDbAssignments] = useState<ShiftDbAssignment[]>([])
+    const [duplicateModal, setDuplicateModal] = useState<{
+        stt: string
+        targetPos: LocalPosition
+        conflicts: DuplicateSttConflict[]
+    } | null>(null)
+
+    const fetchShiftAssignments = async (): Promise<ShiftDbAssignment[]> => {
+        if (!currentSystem?.code) return []
+        try {
+            const shiftStartIso = new Date(Date.now() - SHIFT_WINDOW_HOURS * 60 * 60 * 1000).toISOString()
+            const todayStr = new Date().toISOString().split('T')[0]
+
+            const [pendingRes, recentApprovedRes, todayApprovedRes] = await Promise.all([
+                (supabase.from('pending_assignments') as any)
+                    .select('id, position_id, lot_stt, status, created_at')
+                    .eq('system_code', currentSystem.code)
+                    .eq('status', 'pending')
+                    .order('created_at', { ascending: false })
+                    .limit(2000),
+                (supabase.from('pending_assignments') as any)
+                    .select('id, position_id, lot_stt, status, created_at')
+                    .eq('system_code', currentSystem.code)
+                    .ilike('status', 'approved%')
+                    .gte('created_at', shiftStartIso)
+                    .order('created_at', { ascending: false })
+                    .limit(2000),
+                (supabase.from('pending_assignments') as any)
+                    .select('id, position_id, lot_stt, status, created_at')
+                    .eq('system_code', currentSystem.code)
+                    .ilike('status', 'approved%')
+                    .eq('production_date', todayStr)
+                    .order('created_at', { ascending: false })
+                    .limit(2000)
+            ])
+
+            const mergedMap = new Map<string, any>()
+            ;[...(pendingRes.data || []), ...(recentApprovedRes.data || []), ...(todayApprovedRes.data || [])].forEach((row: any) => {
+                if (row?.id && row?.position_id && row?.lot_stt !== null && row?.lot_stt !== undefined && !mergedMap.has(row.id)) {
+                    mergedMap.set(row.id, row)
+                }
+            })
+
+            const rawList = Array.from(mergedMap.values()).sort(
+                (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+            )
+
+            const posCodeMap = new Map<string, string>()
+            const allPosLookup = new Map<string, any>()
+            ;(state.allPositions || []).forEach((p: any) => {
+                if (p?.id) {
+                    if (p.code) posCodeMap.set(p.id, p.code)
+                    allPosLookup.set(p.id, p)
+                }
+            })
+            localPositions.forEach((p: any) => {
+                if (p?.id && p?.code && !posCodeMap.has(p.id)) posCodeMap.set(p.id, p.code)
+            })
+
+            const missingPosIds = Array.from(
+                new Set(rawList.map((r: any) => r.position_id).filter((id: string) => id && !posCodeMap.has(id)))
+            )
+            if (missingPosIds.length > 0) {
+                for (let i = 0; i < missingPosIds.length; i += 200) {
+                    const chunk = missingPosIds.slice(i, i + 200)
+                    const { data: pData } = await (supabase.from('positions') as any)
+                        .select('id, code')
+                        .in('id', chunk)
+                    pData?.forEach((p: any) => {
+                        if (p?.id && p?.code) posCodeMap.set(p.id, p.code)
+                    })
+                }
+            }
+
+            const seenApprovedKeys = new Set<string>()
+            const normalized: ShiftDbAssignment[] = []
+
+            for (const row of rawList) {
+                const decodedStt = decodeSTT(row.lot_stt)
+                const sttKey = normalizeSttKey(decodedStt)
+                if (!sttKey) continue
+
+                const statusStr = String(row.status || '')
+                if (statusStr.startsWith('approved')) {
+                    if (seenApprovedKeys.has(sttKey)) continue
+                    seenApprovedKeys.add(sttKey)
+
+                    const livePos = allPosLookup.get(row.position_id)
+                    if (livePos) {
+                        if (!livePos.lot_id) continue
+                        if (livePos.stt && normalizeSttKey(livePos.stt) !== sttKey) continue
+                    }
+                }
+
+                normalized.push({
+                    id: row.id,
+                    positionId: row.position_id,
+                    positionCode: posCodeMap.get(row.position_id) || '---',
+                    stt: decodedStt,
+                    sttKey,
+                    status: statusStr
+                })
+            }
+
+            setShiftDbAssignments(normalized)
+            return normalized
+        } catch (e) {
+            console.error('Error fetching shift assignments on mobile:', e)
+            return []
+        }
+    }
+
+    useEffect(() => {
+        fetchShiftAssignments()
+    }, [currentSystem])
 
     // Re-calculate grouped data when zones/positions in context change
     useEffect(() => {
@@ -147,6 +282,7 @@ export default function MobileAssignTab() {
                 zones: zonesData || []
             })
 
+            await fetchShiftAssignments()
             showToast(`Dữ liệu sảnh: ${formattedLots.length} món | Kệ: ${formattedPositions.length} trống`, 'success')
         } catch (e: any) {
             showToast('Lỗi tải dữ liệu: ' + e.message, 'error')
@@ -235,39 +371,158 @@ export default function MobileAssignTab() {
         return () => window.removeEventListener('keydown', handleKeyDown)
     }, [step, suggestedPos])
 
-    async function handleConfirmStt() {
-        if (!suggestedPos || !currentStt) return
+    const getSttConflicts = (rawStt: string, excludePosId?: string | null): DuplicateSttConflict[] => {
+        const key = normalizeSttKey(rawStt)
+        if (!key) return []
+
+        const conflicts: DuplicateSttConflict[] = []
+        const seenPosIds = new Set<string>()
+        if (excludePosId) seenPosIds.add(excludePosId)
+
+        for (const ass of assignments) {
+            if (!ass?.positionId || seenPosIds.has(ass.positionId)) continue
+            if (normalizeSttKey(ass.stt) === key) {
+                seenPosIds.add(ass.positionId)
+                conflicts.push({
+                    source: 'session_queue',
+                    sourceLabel: 'Trong hàng chờ ca này',
+                    positionId: ass.positionId,
+                    positionCode: ass.positionCode || '---',
+                    stt: ass.stt
+                })
+            }
+        }
+
+        for (const dbAss of shiftDbAssignments) {
+            if (!dbAss.positionId || seenPosIds.has(dbAss.positionId)) continue
+            if (dbAss.sttKey === key) {
+                seenPosIds.add(dbAss.positionId)
+                const isPending = dbAss.status === 'pending'
+                conflicts.push({
+                    source: isPending ? 'shift_pending' : 'shift_approved',
+                    sourceLabel: isPending ? 'Đang chờ duyệt trong ca' : 'Đã gán & duyệt trong ca',
+                    positionId: dbAss.positionId,
+                    positionCode: dbAss.positionCode || '---',
+                    stt: dbAss.stt,
+                    dbRecordId: dbAss.id
+                })
+            }
+        }
+
+        return conflicts
+    }
+
+    const liveSttConflicts = useMemo(() => {
+        if (!currentStt.trim()) return []
+        return getSttConflicts(currentStt, suggestedPos?.id)
+    }, [currentStt, suggestedPos?.id, assignments, shiftDbAssignments])
+
+    async function commitMobileAssignment(sttVal: string, targetPos: LocalPosition) {
         setLoading(true)
         try {
             const newAssignment: PendingAssignment = {
                 lotId: null, // LUÔN GÁN MÙ
-                lotCode: `STT #${currentStt} (Gán mù)`,
+                lotCode: `STT #${sttVal} (Gán mù)`,
                 productNames: ['Hàng chờ khớp'],
-                positionId: suggestedPos.id,
-                positionCode: suggestedPos.code,
-                stt: currentStt,
+                positionId: targetPos.id,
+                positionCode: targetPos.code,
+                stt: sttVal,
                 productionDate: new Date().toISOString().split('T')[0],
                 timestamp: Date.now()
             }
-            
+
             addAssignment(newAssignment)
-            showToast(`Đã gán: #${newAssignment.stt} → ${suggestedPos.code}`, 'success')
-            
-            const currentPositionId = suggestedPos.id
+            showToast(`Đã gán: #${newAssignment.stt} → ${targetPos.code}`, 'success')
+
+            const currentPositionId = targetPos.id
             setCurrentStt('')
-            
-            // Tìm vị trí tiếp theo ngay lập tức mà không cần delay 100ms
+
             suggestNextPosition(new Set([currentPositionId]))
         } catch (e: any) {
             showToast('Lỗi khi lưu: ' + e.message, 'error')
-            setLoading(false) 
+            setLoading(false)
         }
+    }
+
+    async function handleMoveDuplicateOnMobile() {
+        if (!duplicateModal) return
+        const { stt, targetPos, conflicts } = duplicateModal
+        setLoading(true)
+        try {
+            for (const c of conflicts) {
+                if (c.source === 'session_queue') {
+                    removeAssignment(c.positionId)
+                } else if (c.source === 'shift_pending' && c.dbRecordId && currentSystem?.code) {
+                    const { error } = await (supabase.from('pending_assignments') as any)
+                        .delete()
+                        .eq('id', c.dbRecordId)
+                        .eq('system_code', currentSystem.code)
+                        .eq('status', 'pending')
+                    if (!error) {
+                        setShiftDbAssignments(prev => prev.filter(item => item.id !== c.dbRecordId))
+                    }
+                }
+            }
+            setDuplicateModal(null)
+            await commitMobileAssignment(stt, targetPos)
+        } catch (e: any) {
+            showToast('Lỗi chuyển vị trí STT: ' + e.message, 'error')
+            setLoading(false)
+        }
+    }
+
+    async function handleConfirmStt() {
+        if (!suggestedPos || !currentStt.trim()) return
+        const sttVal = currentStt.trim().toUpperCase()
+        const conflicts = getSttConflicts(sttVal, suggestedPos.id)
+        if (conflicts.length > 0) {
+            setDuplicateModal({
+                stt: sttVal,
+                targetPos: suggestedPos,
+                conflicts
+            })
+            return
+        }
+        await commitMobileAssignment(sttVal, suggestedPos)
     }
 
     async function syncAssignments() {
         if (assignments.length === 0 || !currentSystem?.code) return
         setIsSyncing(true)
         try {
+            const latestShiftDb = await fetchShiftAssignments()
+            const keyPositionsMap = new Map<string, { stt: string, codes: string[] }>()
+
+            assignments.forEach((ass: any) => {
+                const k = normalizeSttKey(ass.stt)
+                if (!k) return
+                const entry: { stt: string, codes: string[] } = keyPositionsMap.get(k) || { stt: String(ass.stt), codes: [] }
+                entry.codes.push(String(ass.positionCode || '---'))
+                keyPositionsMap.set(k, entry)
+            })
+
+            const stagedPosIds = new Set(assignments.map((a: any) => a.positionId))
+            latestShiftDb.forEach(dbAss => {
+                if (stagedPosIds.has(dbAss.positionId)) return
+                const entry = keyPositionsMap.get(dbAss.sttKey)
+                if (entry) entry.codes.push(dbAss.positionCode)
+            })
+
+            const duplicateEntries = Array.from(keyPositionsMap.values()).filter(item => item.codes.length > 1)
+            if (duplicateEntries.length > 0) {
+                const detailLines = duplicateEntries
+                    .slice(0, 5)
+                    .map(d => `• STT #${d.stt}: ${d.codes.join(', ')}`)
+                    .join('\n')
+                const confirmed = await showConfirm(
+                    `Phát hiện ${duplicateEntries.length} STT bị trùng trong ca làm việc:\n${detailLines}\n\nBạn có chắc chắn vẫn muốn đồng bộ không?`
+                )
+                if (!confirmed) {
+                    setIsSyncing(false)
+                    return
+                }
+            }
+
             const toSync = assignments.map((ass: any) => ({
                 position_id: ass.positionId,
                 lot_stt: encodeSTT(ass.stt),
@@ -281,6 +536,7 @@ export default function MobileAssignTab() {
             showToast('Đồng bộ thành công!', 'success')
             clearAssignments()
             updateSelection({ step: 'setup' })
+            fetchShiftAssignments()
         } catch (e: any) {
             showToast('Lỗi đồng bộ: ' + e.message, 'error')
         } finally { setIsSyncing(false) }
@@ -537,19 +793,36 @@ export default function MobileAssignTab() {
                                     <div className="space-y-4">
                                         <label className="text-[11px] font-black text-zinc-400 uppercase tracking-widest text-center block">NHẬP STT CỦA LÔ HÀNG</label>
                                         <div className="relative">
-                                            <Hash className="absolute left-4 top-1/2 -translate-y-1/2 text-emerald-500" size={24} />
+                                            <Hash className={`absolute left-4 top-1/2 -translate-y-1/2 ${liveSttConflicts.length > 0 ? 'text-rose-500' : 'text-emerald-500'}`} size={24} />
                                              <input 
                                                  type="text" 
                                                  autoCapitalize="characters" 
                                                  value={currentStt} 
                                                  onChange={e => setCurrentStt(e.target.value.toUpperCase())} 
                                                  placeholder="Số STT..." 
-                                                 className="w-full bg-white dark:bg-zinc-950 border-2 border-zinc-100 dark:border-zinc-800 focus:border-emerald-500 rounded-2xl py-4 md:py-6 pl-14 pr-6 text-2xl md:text-3xl font-black text-zinc-900 dark:text-white outline-none transition-all placeholder:text-zinc-300 shadow-sm uppercase" 
+                                                 className={`w-full border-2 rounded-2xl py-4 md:py-6 pl-14 pr-6 text-2xl md:text-3xl font-black text-zinc-900 dark:text-white outline-none transition-all placeholder:text-zinc-300 shadow-sm uppercase ${
+                                                     liveSttConflicts.length > 0
+                                                         ? 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-500 focus:border-rose-600'
+                                                         : 'bg-white dark:bg-zinc-950 border-zinc-100 dark:border-zinc-800 focus:border-emerald-500'
+                                                 }`} 
                                                  autoFocus 
                                                  id="mobile-stt-input"
-                                                 onKeyDown={(e) => e.key === 'Enter' && currentStt && handleConfirmStt()}
+                                                 onKeyDown={(e) => e.key === 'Enter' && currentStt.trim() && handleConfirmStt()}
                                              />
                                         </div>
+                                        {liveSttConflicts.length > 0 && (
+                                            <div className="p-3 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 font-bold space-y-1">
+                                                <div className="flex items-center gap-1.5 font-black uppercase">
+                                                    <AlertTriangle size={14} className="shrink-0" />
+                                                    <span>Trùng STT #{currentStt.trim()} trong ca!</span>
+                                                </div>
+                                                {liveSttConflicts.map((c, idx) => (
+                                                    <div key={`${c.positionId}-${idx}`} className="text-[11px]">
+                                                        • Đã gán tại kệ <strong className="font-mono">{c.positionCode}</strong> ({c.sourceLabel})
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
                                         <button onClick={() => handleConfirmStt()} disabled={!currentStt || loading} className={`w-full py-6 rounded-2xl flex items-center justify-center gap-3 text-lg font-black transition-all ${!currentStt || loading ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-300 dark:text-zinc-700' : 'bg-emerald-600 text-white shadow-xl shadow-emerald-500/20 active:scale-95'}`}>
                                             {loading ? <Loader2 className="animate-spin" size={24} /> : <CheckCircle2 size={24} />}
                                             XÁC NHẬN GÁN
@@ -625,6 +898,76 @@ export default function MobileAssignTab() {
                     </div>
                 )}
             </div>
+
+            {duplicateModal && (
+                <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-zinc-950/60 backdrop-blur-sm animate-in fade-in duration-150">
+                    <div className="bg-white dark:bg-zinc-900 border-2 border-rose-500/50 rounded-3xl shadow-2xl max-w-sm w-full p-5 space-y-4">
+                        <div className="flex items-start gap-3">
+                            <div className="w-10 h-10 rounded-2xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 flex items-center justify-center shrink-0">
+                                <AlertTriangle size={22} />
+                            </div>
+                            <div>
+                                <h3 className="text-base font-black text-zinc-900 dark:text-white">
+                                    Trùng STT #{duplicateModal.stt} trong ca!
+                                </h3>
+                                <p className="text-xs text-zinc-500 mt-0.5">
+                                    STT này đã được gán ở vị trí khác trong ca làm việc:
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 rounded-2xl p-3 space-y-1.5 text-xs">
+                            {duplicateModal.conflicts.map((c, idx) => (
+                                <div key={`${c.positionId}-${idx}`} className="flex items-center justify-between font-bold text-zinc-900 dark:text-white">
+                                    <span className="font-mono">📍 {c.positionCode}</span>
+                                    <span className="text-[10px] text-rose-600 dark:text-rose-400">{c.sourceLabel}</span>
+                                </div>
+                            ))}
+                        </div>
+
+                        <div className="flex flex-col gap-2">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setDuplicateModal(null)
+                                    setTimeout(() => {
+                                        const input = document.getElementById('mobile-stt-input') as HTMLInputElement | null
+                                        input?.focus()
+                                        input?.select()
+                                    }, 50)
+                                }}
+                                className="w-full py-3.5 bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 rounded-2xl font-black text-xs uppercase tracking-wider"
+                            >
+                                Nhập lại STT khác
+                            </button>
+
+                            {duplicateModal.conflicts.every(c => c.source === 'session_queue' || c.source === 'shift_pending') && (
+                                <button
+                                    type="button"
+                                    disabled={loading}
+                                    onClick={handleMoveDuplicateOnMobile}
+                                    className="w-full py-3 bg-emerald-600 text-white rounded-2xl font-black text-xs uppercase tracking-wider disabled:opacity-50"
+                                >
+                                    Chuyển STT #{duplicateModal.stt} sang {duplicateModal.targetPos.code}
+                                </button>
+                            )}
+
+                            <button
+                                type="button"
+                                disabled={loading}
+                                onClick={async () => {
+                                    const { stt, targetPos } = duplicateModal
+                                    setDuplicateModal(null)
+                                    await commitMobileAssignment(stt, targetPos)
+                                }}
+                                className="w-full py-2.5 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 rounded-2xl font-bold text-xs disabled:opacity-50"
+                            >
+                                Vẫn giữ cho cả 2 vị trí
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     )
 }

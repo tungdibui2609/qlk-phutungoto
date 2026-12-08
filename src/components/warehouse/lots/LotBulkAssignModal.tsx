@@ -6,6 +6,7 @@ import { useToast } from '@/components/ui/ToastProvider'
 import { Lot } from '@/app/(dashboard)/warehouses/lots/_hooks/useLotManagement'
 import { useSystem } from '@/contexts/SystemContext'
 import { logActivity } from '@/lib/audit'
+import { confirmNotedPositionsBeforeAssign } from '@/lib/positionNotesGuard'
 
 interface LotBulkAssignModalProps {
     onClose: () => void
@@ -24,7 +25,7 @@ export function LotBulkAssignModal({
     selectedLotIds,
     selectedLots
 }: LotBulkAssignModalProps) {
-    const { showToast } = useToast()
+    const { showToast, showConfirm } = useToast()
     const { currentSystem } = useSystem()
     const isSelectedMode = Boolean(selectedLotIds && selectedLotIds.length > 0)
     const [loading, setLoading] = useState(false)
@@ -243,6 +244,18 @@ export function LotBulkAssignModal({
             }
 
             const actualCount = Math.min(availablePositions.length, lotsToAssign.length);
+            const targetPositionsForCheck = availablePositions.slice(0, actualCount) as any[];
+            const confirmedNotedHall = await confirmNotedPositionsBeforeAssign({
+                systemCode: currentSystem.code,
+                positionIds: targetPositionsForCheck.map(p => p.id),
+                positionCodeById: Object.fromEntries(targetPositionsForCheck.map(p => [p.id, p.code])),
+                showConfirm,
+            });
+            if (!confirmedNotedHall) {
+                setLoading(false);
+                return;
+            }
+
             const positionUpdates: any[] = [];
             const historyInserts: any[] = [];
 
@@ -450,6 +463,17 @@ export function LotBulkAssignModal({
             }
 
             const actualUpdateCount = Math.min(validPositions.length, lotsToAssign.length);
+            const targetManualPositions = validPositions.slice(0, actualUpdateCount) as any[];
+            const confirmedNotedManual = await confirmNotedPositionsBeforeAssign({
+                systemCode: currentSystem.code,
+                positionIds: targetManualPositions.map(p => p.id),
+                positionCodeById: Object.fromEntries(targetManualPositions.map(p => [p.id, p.code])),
+                showConfirm,
+            });
+            if (!confirmedNotedManual) {
+                setLoading(false);
+                return;
+            }
 
             // 4. Perform Mapping and Update
             const lotIdsToAssign = lotsToAssign.slice(0, actualUpdateCount).map(l => l.id);

@@ -16,6 +16,7 @@ import { LotDetailsModal } from '@/components/warehouse/lots/LotDetailsModal'
 import { groupWarehouseData, getProductColorStyle } from '@/lib/warehouseUtils'
 import { analyzeWarehouseArrangements } from '@/lib/warehouseArrangement'
 import { logActivity } from '@/lib/audit'
+import { confirmNotedPositionsBeforeAssign } from '@/lib/positionNotesGuard'
 import { resolveCategories } from '@/lib/productCategory'
 import { readUiConfig, writeUiConfig } from '@/lib/systemUiSettings'
 
@@ -27,7 +28,7 @@ interface PositionWithZone extends Position {
 }
 
 function WarehouseStatusContent() {
-    const { showToast } = useToast()
+    const { showToast, showConfirm } = useToast()
     const { systemType, currentSystem, refreshSystems } = useSystem()
     const [positions, setPositions] = useState<PositionWithZone[]>([])
     const [zones, setZones] = useState<Zone[]>([])
@@ -557,6 +558,15 @@ function WarehouseStatusContent() {
         lotCode: string,
         targetPosCode: string
     ): Promise<boolean> => {
+        const confirmedNoted = await confirmNotedPositionsBeforeAssign({
+            systemCode: currentSystem?.code,
+            positionIds: [toPosId],
+            positionCodeById: { [toPosId]: targetPosCode },
+            showConfirm,
+            actionLabel: 'chuyển LOT vào',
+        })
+        if (!confirmedNoted) return false
+
         try {
             // 1. Unassign current position if any
             if (fromPosId) {

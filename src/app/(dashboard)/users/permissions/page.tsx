@@ -241,6 +241,7 @@ export default function UserPermissionsPage() {
                 p.code.startsWith('utility') ||
                 p.code.startsWith('inbound.') ||
                 p.code.startsWith('outbound.') ||
+                p.code.startsWith('ge.') ||
                 p.code.startsWith('warehouse.') ||
                 p.code.startsWith('site_inventory.') ||
                 p.code.startsWith('inventory.')
@@ -546,12 +547,13 @@ export default function UserPermissionsPage() {
                                                             delivery_journal: 'Giao nhận',
                                                             inbound: 'Nhập kho (Kế toán)',
                                                             outbound: 'Xuất kho (Kế toán)',
+                                                            ge: 'Đối chiếu GE (Nhập/Xuất ERP)',
                                                             production: 'Lệnh Sản xuất',
                                                             production_issue: 'Cấp phát sản xuất',
                                                             fresh_material: 'Nguyên liệu tươi',
                                                         }
 
-                                                        const priorityOrder = ['inbound', 'outbound', 'audit', 'inventory', 'product', 'warehouse', 'warehouse_lot']
+                                                        const priorityOrder = ['inbound', 'outbound', 'ge', 'audit', 'inventory', 'product', 'warehouse', 'warehouse_lot']
                                                         const normalizedQuery = permSearch.trim().toLowerCase()
 
                                                         const sortedEntries = Object.entries(featureMap)

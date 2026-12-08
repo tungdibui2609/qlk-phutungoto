@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { supabase } from '@/lib/supabaseClient'
 import { sortPositionsByBinPriority } from '@/lib/warehouseUtils'
 import { logActivity } from '@/lib/audit'
+import { confirmNotedPositionsBeforeAssign } from '@/lib/positionNotesGuard'
 
 interface UseMapPositionMovementsParams {
     positions: any[]
@@ -21,6 +22,8 @@ interface UseMapPositionMovementsParams {
     profile: any
     fetchData: () => Promise<any> | void
     showToast: (message: string, type?: 'success' | 'error' | 'warning' | 'info') => void
+    showConfirm?: (message: string) => Promise<boolean>
+    positionNotes?: Record<string, string>
     router: any
     setIsSelectHallOpen: (open: boolean) => void
     setIsMoveModalOpen: (open: boolean) => void
@@ -43,6 +46,8 @@ export function useMapPositionMovements({
     profile,
     fetchData,
     showToast,
+    showConfirm,
+    positionNotes,
     router,
     setIsSelectHallOpen,
     setIsMoveModalOpen,
@@ -91,6 +96,25 @@ export function useMapPositionMovements({
         return results
     }
 
+    const positionCodeMap = useMemo(() => {
+        const map = new Map<string, string>()
+        positions.forEach(p => {
+            if (p?.id && p?.code) map.set(p.id, p.code)
+        })
+        return map
+    }, [positions])
+
+    async function confirmTargetPositionNotes(targetIds: string[], actionLabel = 'gán LOT vào'): Promise<boolean> {
+        return confirmNotedPositionsBeforeAssign({
+            systemCode: currentSystem?.code || systemType,
+            positionIds: targetIds,
+            positionCodeById: positionCodeMap,
+            fallbackNotesMap: positionNotes,
+            showConfirm,
+            actionLabel,
+        })
+    }
+
     function handlePositionSelect(positionIdOrIds: string | string[]) {
         const targetIds = Array.isArray(positionIdOrIds) ? positionIdOrIds : [positionIdOrIds]
 
@@ -107,17 +131,20 @@ export function useMapPositionMovements({
                     return
                 }
 
-                const oldPositions = positions.filter(p => p.lot_id === assignLotId)
-                const clearOld = oldPositions.map(p => ({ id: p.id, lot_id: null }))
-                const assignNew = targetIds.map(id => ({ id, lot_id: assignLotId }))
-
-                setPositions(prev => prev.map(p => {
-                    if (oldPositions.some(o => o.id === p.id)) return { ...p, lot_id: null }
-                    if (targetIds.includes(p.id)) return { ...p, lot_id: assignLotId }
-                    return p
-                }))
-
                 ;(async () => {
+                    const confirmed = await confirmTargetPositionNotes(targetIds, 'dời LOT vào')
+                    if (!confirmed) return
+
+                    const oldPositions = positions.filter(p => p.lot_id === assignLotId)
+                    const clearOld = oldPositions.map(p => ({ id: p.id, lot_id: null }))
+                    const assignNew = targetIds.map(id => ({ id, lot_id: assignLotId }))
+
+                    setPositions(prev => prev.map(p => {
+                        if (oldPositions.some(o => o.id === p.id)) return { ...p, lot_id: null }
+                        if (targetIds.includes(p.id)) return { ...p, lot_id: assignLotId }
+                        return p
+                    }))
+
                     try {
                         if (clearOld.length > 0) await updatePositionsWithLog(clearOld)
                         if (assignNew.length > 0) await updatePositionsWithLog(assignNew)
@@ -137,17 +164,23 @@ export function useMapPositionMovements({
             const isAssignedToThisLot = firstPos?.lot_id === assignLotId
             const newLotId = isAssignedToThisLot ? null : assignLotId
 
-            setPositions(prev => prev.map(p =>
-                targetIds.includes(p.id) ? { ...p, lot_id: newLotId } : p
-            ))
+            ;(async () => {
+                if (newLotId) {
+                    const confirmed = await confirmTargetPositionNotes(targetIds, 'gán LOT vào')
+                    if (!confirmed) return
+                }
 
-            updatePositionsWithLog(targetIds.map(id => ({ id, lot_id: newLotId }))).then(results => {
+                setPositions(prev => prev.map(p =>
+                    targetIds.includes(p.id) ? { ...p, lot_id: newLotId } : p
+                ))
+
+                const results = await updatePositionsWithLog(targetIds.map(id => ({ id, lot_id: newLotId })))
                 const hasError = results.some(r => r.error)
                 if (hasError) {
                     showToast('Có lỗi xảy ra khi cập nhật vị trí', 'error')
                     fetchData()
                 }
-            })
+            })()
         } else {
             // Multi-select toggle
             setSelectedPositionIds(prev => {
@@ -242,6 +275,9 @@ export function useMapPositionMovements({
         const clearUpdates: any[] = oldPosIdsToClear.map(id => ({ id, lot_id: null }))
         const assignUpdates: any[] = lotsArr.map((lotId, i) => ({ id: availablePositions[i].id, lot_id: lotId }))
 
+        const confirmedHallMove = await confirmTargetPositionNotes(assignUpdates.map(u => u.id), 'di chuyển hàng vào')
+        if (!confirmedHallMove) return
+
         setPositions(prev => prev.map(p => {
             const clearUpd = clearUpdates.find(u => u.id === p.id)
             if (clearUpd) return { ...p, lot_id: null }
@@ -316,6 +352,9 @@ export function useMapPositionMovements({
             assignUpdates = lotsArr.map((lotId, i) => ({ id: candidatePositions[i].id, lot_id: lotId }))
         }
 
+        const confirmedItemsMove = await confirmTargetPositionNotes(assignUpdates.map(u => u.id), 'di chuyển hàng vào')
+        if (!confirmedItemsMove) return
+
         setPositions(prev => prev.map(p => {
             const clearUpd = clearUpdates.find(u => u.id === p.id)
             if (clearUpd) return { ...p, lot_id: null }
@@ -379,6 +418,9 @@ export function useMapPositionMovements({
             await handleSwapLots(sourcePosId, targetPosId)
             return
         }
+
+        const confirmedDragMove = await confirmTargetPositionNotes([targetPosId], 'chuyển hàng vào')
+        if (!confirmedDragMove) return
 
         const movingLotId = sourcePos.lot_id
 
@@ -813,6 +855,9 @@ export function useMapPositionMovements({
 
         const clearUpdates: any[] = oldPosIdsToClear.map(id => ({ id, lot_id: null }))
         const assignUpdates: any[] = lotsArr.map((lotId, i) => ({ id: availablePositions[i].id, lot_id: lotId }))
+
+        const confirmedAutoAssign = await confirmTargetPositionNotes(assignUpdates.map(u => u.id), 'gán hàng vào')
+        if (!confirmedAutoAssign) return
 
         try {
             await updatePositionsWithLog(clearUpdates)

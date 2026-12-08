@@ -125,6 +125,8 @@ export function LotPageManager() {
     const [bulkTagLotIds, setBulkTagLotIds] = useState<string[] | null>(null)
     const [showBulkEditDates, setShowBulkEditDates] = useState(false)
     const [bulkAssignLotIds, setBulkAssignLotIds] = useState<string[] | null>(null)
+    const [bulkChangeProductLotIds, setBulkChangeProductLotIds] = useState<string[] | null>(null)
+    const [bulkChangePreselectedProductId, setBulkChangePreselectedProductId] = useState<string | undefined>(undefined)
 
     // Selection Handlers
     const handleToggleSelect = (id: string) => {
@@ -181,6 +183,29 @@ export function LotPageManager() {
         const ids = Array.from(selectedLotIds)
         if (ids.length === 0) return
         setBulkAssignLotIds(ids)
+    }
+
+    const handleBulkChangeProductSelected = () => {
+        const ids = Array.from(selectedLotIds)
+        if (ids.length === 0) return
+
+        // Tự động gợi ý sản phẩm nguồn từ các LOT đã chọn (đồng bộ với Sơ đồ kho)
+        const selectedLotsList = lots.filter(l => selectedLotIds.has(l.id))
+        let foundProductId: string | undefined = undefined
+        for (const lot of selectedLotsList) {
+            const firstItemWithProduct = lot.lot_items?.find(item => item.product_id)
+            if (firstItemWithProduct?.product_id) {
+                foundProductId = firstItemWithProduct.product_id
+                break
+            }
+            if ((lot as any).product_id) {
+                foundProductId = (lot as any).product_id
+                break
+            }
+        }
+
+        setBulkChangePreselectedProductId(foundProductId)
+        setBulkChangeProductLotIds(ids)
     }
 
     const handleBulkClearDailySeqSelected = async () => {
@@ -814,8 +839,27 @@ export function LotPageManager() {
                 />
             )}
 
+            {/* Bulk Change Product Modal for Multi-Selected LOTs */}
+            {bulkChangeProductLotIds && bulkChangeProductLotIds.length > 0 && (
+                <LotBulkChangeProductModal
+                    lotIds={bulkChangeProductLotIds}
+                    preselectedProductId={bulkChangePreselectedProductId}
+                    products={products}
+                    onClose={() => {
+                        setBulkChangeProductLotIds(null)
+                        setBulkChangePreselectedProductId(undefined)
+                    }}
+                    onSuccess={() => {
+                        setBulkChangeProductLotIds(null)
+                        setBulkChangePreselectedProductId(undefined)
+                        setSelectedLotIds(new Set())
+                        fetchLots(false)
+                    }}
+                />
+            )}
+
             {/* Floating Multi-Select Action Bar */}
-            {selectedLotIds.size > 0 && !bulkAssignLotIds && !bulkTagLotIds && !showBulkEditDates && (
+            {selectedLotIds.size > 0 && !bulkAssignLotIds && !bulkTagLotIds && !showBulkEditDates && !bulkChangeProductLotIds && (
                 <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-1.5rem)] animate-in slide-in-from-bottom-5 duration-200">
                     <div className="bg-slate-900/95 dark:bg-slate-900/95 text-white rounded-2xl shadow-2xl shadow-slate-950/40 border border-slate-700/80 px-3 py-2 flex items-center gap-2 backdrop-blur-xl">
                         {/* Selected Count Pill */}
@@ -841,6 +885,16 @@ export function LotPageManager() {
                                     >
                                         <MapPin size={14} className="shrink-0" />
                                         <span>Gán vị trí</span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={handleBulkChangeProductSelected}
+                                        className="h-9 px-3 flex items-center gap-1.5 text-xs sm:text-[13px] font-semibold bg-violet-500/20 hover:bg-violet-500 text-violet-200 hover:text-white border border-violet-400/35 hover:border-violet-400 rounded-xl transition-all active:scale-95 cursor-pointer whitespace-nowrap shrink-0"
+                                        title="Đổi mã sản phẩm hàng loạt cho các LOT đã chọn"
+                                    >
+                                        <Layers size={14} className="shrink-0" />
+                                        <span>Đổi mã</span>
                                     </button>
 
                                     <button

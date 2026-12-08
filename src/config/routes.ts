@@ -64,6 +64,14 @@ export const APP_ROUTES: RouteItem[] = [
         ]
     },
     {
+        name: 'Đối chiếu GE',
+        path: '/ge',
+        children: [
+            { name: 'Nhập Ge', path: '/ge/inbound' },
+            { name: 'Xuất Ge', path: '/ge/outbound' },
+        ]
+    },
+    {
         name: 'Giao nhận',
         path: '/delivery-management',
         children: [

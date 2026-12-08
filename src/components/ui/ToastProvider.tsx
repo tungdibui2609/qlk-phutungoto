@@ -130,7 +130,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                                 Chờ chút!
                             </h3>
 
-                            <p className="text-slate-500 dark:text-slate-400 font-bold text-sm leading-relaxed px-2">
+                            <p className="text-slate-500 dark:text-slate-400 font-bold text-sm leading-relaxed px-2 whitespace-pre-line">
                                 {confirmDialog.message}
                             </p>
                         </div>

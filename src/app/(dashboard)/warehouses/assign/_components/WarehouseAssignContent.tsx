@@ -10,12 +10,13 @@ import {
     CheckCircle2, MapPin, Hash, PlayCircle, X, Loader2, Download, 
     RotateCcw, Send, Package, Trash2, ArrowRight, ExternalLink, 
     Smartphone, Search, ChevronRight, Layers, ArrowLeft,
-    Check, Sparkles, AlertCircle, RefreshCw
+    Check, Sparkles, AlertCircle, AlertTriangle, RefreshCw
 } from 'lucide-react'
 import { groupWarehouseData, sortPositionsByBinPriority } from '@/lib/warehouseUtils'
 import { Database } from '@/lib/database.types'
 import { useMobile } from '@/contexts/MobileContext'
-import { encodeSTT, decodeSTT, getNextSTT } from '@/lib/numberUtils'
+import { encodeSTT, decodeSTT, getNextSTT, normalizeSttKey } from '@/lib/numberUtils'
+import { confirmNotedPositionsBeforeAssign } from '@/lib/positionNotesGuard'
 
 interface LocalLot {
     id: string
@@ -30,6 +31,8 @@ interface LocalPosition {
     code: string
     lot_id: string | null
     zone_ids: string[]
+    stt?: string | null
+    lot_code?: string | null
 }
 
 interface PendingAssignment {
@@ -43,12 +46,35 @@ interface PendingAssignment {
     timestamp: number
 }
 
+interface ShiftDbAssignment {
+    id: string
+    positionId: string
+    positionCode: string
+    stt: string
+    sttKey: string
+    productionDate: string | null
+    status: string
+    createdAt: string
+}
+
+interface DuplicateSttConflict {
+    source: 'session_queue' | 'shift_pending' | 'shift_approved'
+    sourceLabel: string
+    positionId: string
+    positionCode: string
+    stt: string
+    createdAt?: string | number
+    dbRecordId?: string
+}
+
+const SHIFT_WINDOW_HOURS = 14
+
 type Zone = Database['public']['Tables']['zones']['Row']
 
 export default function WarehouseAssignContent() {
     const { profile } = useUser()
     const { currentSystem } = useSystem()
-    const { showToast } = useToast()
+    const { showToast, showConfirm } = useToast()
     const { state, updateData, updateSelection, addAssignment, clearAssignments, removeAssignment } = useMobile()
 
     const [loading, setLoading] = useState(false)
@@ -75,8 +101,15 @@ export default function WarehouseAssignContent() {
     const [zoneSiblingPositions, setZoneSiblingPositions] = useState<any[]>([])
     const [siblingZoneId, setSiblingZoneId] = useState<string | null>(null)
     const [loadingSiblings, setLoadingSiblings] = useState(false)
+    const [shiftDbAssignments, setShiftDbAssignments] = useState<ShiftDbAssignment[]>([])
+    const [duplicateModal, setDuplicateModal] = useState<{
+        stt: string
+        targetPos: any
+        conflicts: DuplicateSttConflict[]
+    } | null>(null)
 
     const sttInputRef = useRef<HTMLInputElement>(null)
+    const duplicateCancelBtnRef = useRef<HTMLButtonElement>(null)
     const suggestedPosRef = useRef(suggestedPos)
     suggestedPosRef.current = suggestedPos
     const assignmentsRef = useRef(assignments)
@@ -116,9 +149,125 @@ export default function WarehouseAssignContent() {
         }
     }
 
+    // Tải toàn bộ STT đã gán và đồng bộ lên hệ thống trong ca làm việc hiện tại để chống trùng lặp
+    const fetchShiftAssignments = async (overrideAllPositions?: any[]): Promise<ShiftDbAssignment[]> => {
+        if (!currentSystem?.code) return []
+        try {
+            const shiftStartIso = new Date(Date.now() - SHIFT_WINDOW_HOURS * 60 * 60 * 1000).toISOString()
+            const targetProdDate = selectedProductionDate || new Date().toISOString().split('T')[0]
+
+            const [pendingRes, recentApprovedRes, sameDateApprovedRes] = await Promise.all([
+                (supabase.from('pending_assignments') as any)
+                    .select('id, position_id, lot_stt, production_date, status, created_at')
+                    .eq('system_code', currentSystem.code)
+                    .eq('status', 'pending')
+                    .order('created_at', { ascending: false })
+                    .limit(2000),
+                (supabase.from('pending_assignments') as any)
+                    .select('id, position_id, lot_stt, production_date, status, created_at')
+                    .eq('system_code', currentSystem.code)
+                    .ilike('status', 'approved%')
+                    .gte('created_at', shiftStartIso)
+                    .order('created_at', { ascending: false })
+                    .limit(2000),
+                (supabase.from('pending_assignments') as any)
+                    .select('id, position_id, lot_stt, production_date, status, created_at')
+                    .eq('system_code', currentSystem.code)
+                    .ilike('status', 'approved%')
+                    .eq('production_date', targetProdDate)
+                    .order('created_at', { ascending: false })
+                    .limit(2000)
+            ])
+
+            const mergedMap = new Map<string, any>()
+            ;[...(pendingRes.data || []), ...(recentApprovedRes.data || []), ...(sameDateApprovedRes.data || [])].forEach((row: any) => {
+                if (row?.id && row?.position_id && row?.lot_stt !== null && row?.lot_stt !== undefined && !mergedMap.has(row.id)) {
+                    mergedMap.set(row.id, row)
+                }
+            })
+
+            const rawList = Array.from(mergedMap.values()).sort(
+                (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+            )
+
+            // Tra cứu mã kệ (code) cho các position_id
+            const knownPositions = overrideAllPositions || state.allPositions || []
+            const posCodeMap = new Map<string, string>()
+            const allPosLookup = new Map<string, any>()
+            knownPositions.forEach((p: any) => {
+                if (p?.id) {
+                    if (p.code) posCodeMap.set(p.id, p.code)
+                    allPosLookup.set(p.id, p)
+                }
+            })
+            localPositions.forEach((p: any) => {
+                if (p?.id && p?.code && !posCodeMap.has(p.id)) posCodeMap.set(p.id, p.code)
+            })
+            zoneSiblingPositions.forEach((p: any) => {
+                if (p?.id && p?.code && !posCodeMap.has(p.id)) posCodeMap.set(p.id, p.code)
+            })
+
+            const missingPosIds = Array.from(
+                new Set(rawList.map((r: any) => r.position_id).filter((id: string) => id && !posCodeMap.has(id)))
+            )
+            if (missingPosIds.length > 0) {
+                for (let i = 0; i < missingPosIds.length; i += 200) {
+                    const chunk = missingPosIds.slice(i, i + 200)
+                    const { data: pData } = await (supabase.from('positions') as any)
+                        .select('id, code')
+                        .in('id', chunk)
+                    pData?.forEach((p: any) => {
+                        if (p?.id && p?.code) posCodeMap.set(p.id, p.code)
+                    })
+                }
+            }
+
+            const seenApprovedSttKeys = new Set<string>()
+            const normalized: ShiftDbAssignment[] = []
+
+            for (const row of rawList) {
+                const decodedStt = decodeSTT(row.lot_stt)
+                const sttKey = normalizeSttKey(decodedStt)
+                if (!sttKey) continue
+
+                const statusStr = String(row.status || '')
+                if (statusStr.startsWith('approved')) {
+                    // Mỗi STT đã duyệt trong ca chỉ giữ bản ghi mới nhất (tránh báo vị trí cũ nếu đã duyệt dời kệ)
+                    if (seenApprovedSttKeys.has(sttKey)) continue
+                    seenApprovedSttKeys.add(sttKey)
+
+                    // Nếu đã có dữ liệu kệ mới nhất và kệ đó hiện đang trống hoặc mang STT khác (đã xuất/dời đi), bỏ qua để tránh cảnh báo giả
+                    const livePos = allPosLookup.get(row.position_id)
+                    if (livePos) {
+                        if (!livePos.lot_id) continue
+                        if (livePos.stt && normalizeSttKey(livePos.stt) !== sttKey) continue
+                    }
+                }
+
+                normalized.push({
+                    id: row.id,
+                    positionId: row.position_id,
+                    positionCode: posCodeMap.get(row.position_id) || '---',
+                    stt: decodedStt,
+                    sttKey,
+                    productionDate: row.production_date || null,
+                    status: statusStr,
+                    createdAt: row.created_at
+                })
+            }
+
+            setShiftDbAssignments(normalized)
+            return normalized
+        } catch (e) {
+            console.error('Error fetching shift assignments:', e)
+            return []
+        }
+    }
+
     useEffect(() => {
         fetchPendingDbCount()
-    }, [currentSystem])
+        fetchShiftAssignments()
+    }, [currentSystem, selectedProductionDate])
 
     // Auto-fetch warehouse data if context is empty
     useEffect(() => {
@@ -163,9 +312,9 @@ export default function WarehouseAssignContent() {
             const rawLots = await fetchAll(lotsQuery)
             const unassignedLots = rawLots.filter((l: any) => !assignedLotIds.has(l.id))
 
-            const lotMap = new Map<string, { code: string, daily_seq: number | null }>()
+            const lotMap = new Map<string, { code: string, daily_seq: number | null, inbound_date: string | null }>()
             rawLots.forEach((l: any) => {
-                lotMap.set(l.id, { code: l.code, daily_seq: l.daily_seq })
+                lotMap.set(l.id, { code: l.code, daily_seq: l.daily_seq, inbound_date: l.inbound_date || null })
             })
 
             // Fetch pending assignments (status = 'pending')
@@ -222,6 +371,7 @@ export default function WarehouseAssignContent() {
                     lot_id: p.lot_id,
                     stt,
                     lot_code: lotInfo?.code || null,
+                    inbound_date: lotInfo?.inbound_date ? String(lotInfo.inbound_date).split('T')[0] : null,
                     zone_ids: zpMap.get(p.id) || []
                 }
             })
@@ -239,6 +389,7 @@ export default function WarehouseAssignContent() {
             })
 
             fetchPendingDbCount()
+            await fetchShiftAssignments(formattedAllPositions)
 
             if (!isSilent) {
                 showToast(`Đã tải xong: ${formattedLots.length} món tại sảnh | ${formattedPositions.length} vị trí trống`, 'success')
@@ -271,6 +422,44 @@ export default function WarehouseAssignContent() {
         if (assignments.length === 0 || !currentSystem?.code) return
         setIsSyncing(true)
         try {
+            // Kiểm tra chéo lần cuối với dữ liệu mới nhất trên hệ thống trước khi đẩy lên DB
+            const latestShiftDb = await fetchShiftAssignments()
+            const keyPositionsMap = new Map<string, { stt: string, codes: string[] }>()
+
+            assignments.forEach((ass: any) => {
+                const k = normalizeSttKey(ass.stt)
+                if (!k) return
+                const entry: { stt: string, codes: string[] } = keyPositionsMap.get(k) || { stt: String(ass.stt), codes: [] }
+                entry.codes.push(`${ass.positionCode} (hàng chờ)`)
+                keyPositionsMap.set(k, entry)
+            })
+
+            const stagedPosIds = new Set(assignments.map((a: any) => a.positionId))
+            latestShiftDb.forEach(dbAss => {
+                if (stagedPosIds.has(dbAss.positionId)) return
+                const entry = keyPositionsMap.get(dbAss.sttKey)
+                if (entry) {
+                    const tag = dbAss.status === 'pending' ? 'chờ duyệt' : 'đã duyệt trong ca'
+                    entry.codes.push(`${dbAss.positionCode} (${tag})`)
+                }
+            })
+
+            const duplicateEntries = Array.from(keyPositionsMap.values()).filter(item => item.codes.length > 1)
+            if (duplicateEntries.length > 0) {
+                const detailLines = duplicateEntries
+                    .slice(0, 5)
+                    .map(d => `• STT #${d.stt}: ${d.codes.join(', ')}`)
+                    .join('\n')
+                const moreLine = duplicateEntries.length > 5 ? `\n...và ${duplicateEntries.length - 5} STT trùng khác.` : ''
+                const confirmed = await showConfirm(
+                    `Phát hiện ${duplicateEntries.length} STT bị trùng trong ca làm việc:\n${detailLines}${moreLine}\n\nBạn có chắc chắn vẫn muốn đồng bộ tất cả lên hệ thống không?`
+                )
+                if (!confirmed) {
+                    setIsSyncing(false)
+                    return
+                }
+            }
+
             const toSync = assignments.map((ass: any) => ({
                 position_id: ass.positionId,
                 lot_stt: encodeSTT(ass.stt),
@@ -285,6 +474,7 @@ export default function WarehouseAssignContent() {
             clearAssignments()
             updateSelection({ step: 'setup' })
             fetchPendingDbCount()
+            fetchShiftAssignments()
         } catch (e: any) {
             showToast('Lỗi đồng bộ: ' + e.message, 'error')
         } finally {
@@ -827,38 +1017,176 @@ export default function WarehouseAssignContent() {
         }
     }
 
-    // Confirm or update assignment for currently selected position
-    async function handleConfirmStt() {
-        if (!suggestedPos || !currentStt.trim()) return
-        const sttVal = currentStt.trim().toUpperCase()
+    // Kiểm tra trùng STT trong ca làm việc (hàng chờ hiện tại + chờ duyệt + đã duyệt trong ca + lô mới nhập trong ngày trên kệ)
+    const getSttConflicts = (rawStt: string, excludePosId?: string | null): DuplicateSttConflict[] => {
+        const key = normalizeSttKey(rawStt)
+        if (!key) return []
+
+        const conflicts: DuplicateSttConflict[] = []
+        const seenPosIds = new Set<string>()
+        if (excludePosId) seenPosIds.add(excludePosId)
+
+        // 1. Kiểm tra trong Hàng chờ gán của phiên/ca hiện tại trên máy
+        for (const ass of assignments) {
+            if (!ass?.positionId || seenPosIds.has(ass.positionId)) continue
+            if (normalizeSttKey(ass.stt) === key) {
+                seenPosIds.add(ass.positionId)
+                conflicts.push({
+                    source: 'session_queue',
+                    sourceLabel: 'Trong hàng chờ ca này (chưa đồng bộ)',
+                    positionId: ass.positionId,
+                    positionCode: ass.positionCode || '---',
+                    stt: ass.stt,
+                    createdAt: ass.timestamp
+                })
+            }
+        }
+
+        // 2. Kiểm tra các mục đã đồng bộ lên hệ thống trong ca làm việc (pending hoặc approved trong ca)
+        for (const dbAss of shiftDbAssignments) {
+            if (!dbAss.positionId || seenPosIds.has(dbAss.positionId)) continue
+            if (dbAss.sttKey === key) {
+                seenPosIds.add(dbAss.positionId)
+                const isPending = dbAss.status === 'pending'
+                conflicts.push({
+                    source: isPending ? 'shift_pending' : 'shift_approved',
+                    sourceLabel: isPending ? 'Đang chờ duyệt trong ca' : 'Đã gán & duyệt trong ca',
+                    positionId: dbAss.positionId,
+                    positionCode: dbAss.positionCode || '---',
+                    stt: dbAss.stt,
+                    createdAt: dbAss.createdAt,
+                    dbRecordId: dbAss.id
+                })
+            }
+        }
+
+        // 3. Kiểm tra các kệ đang có lô nhập cùng ngày SX / hôm nay (phòng trường hợp gán trực tiếp không qua pending_assignments)
+        const todayStr = new Date().toISOString().split('T')[0]
+        const targetProdDate = selectedProductionDate || todayStr
+        for (const p of state.allPositions || []) {
+            if (!p?.id || seenPosIds.has(p.id) || !p.stt) continue
+            if (normalizeSttKey(p.stt) === key && p.inbound_date && (p.inbound_date === targetProdDate || p.inbound_date === todayStr)) {
+                seenPosIds.add(p.id)
+                conflicts.push({
+                    source: 'shift_approved',
+                    sourceLabel: 'Đã nằm trên kệ trong ca/ngày này',
+                    positionId: p.id,
+                    positionCode: p.code || '---',
+                    stt: String(p.stt)
+                })
+            }
+        }
+
+        return conflicts
+    }
+
+    // Cảnh báo theo thời gian thực ngay khi đang gõ STT
+    const liveSttConflicts = useMemo(() => {
+        if (!currentStt.trim()) return []
+        return getSttConflicts(currentStt, suggestedPos?.id)
+    }, [currentStt, suggestedPos?.id, assignments, shiftDbAssignments, state.allPositions, selectedProductionDate])
+
+    // Kiểm tra các kệ đang giữ lô cũ trùng STT từ các ngày trước (nhắc nhẹ tham khảo, không nhầm với trùng trong ca)
+    const legacyShelfMatches = useMemo(() => {
+        const key = normalizeSttKey(currentStt)
+        if (!key) return []
+        const conflictPosIds = new Set<string>(liveSttConflicts.map(c => c.positionId))
+        if (suggestedPos?.id) conflictPosIds.add(suggestedPos.id)
+
+        return (state.allPositions || []).filter((p: any) => {
+            if (!p?.id || conflictPosIds.has(p.id) || !p.stt) return false
+            return normalizeSttKey(p.stt) === key
+        })
+    }, [currentStt, suggestedPos?.id, liveSttConflicts, state.allPositions])
+
+    // Bản đồ các mục bị trùng STT ngay trong danh sách Hàng chờ gán bên dưới
+    const stagedConflictsMap = useMemo(() => {
+        const map = new Map<string, string[]>()
+        for (const ass of assignments) {
+            if (!ass?.positionId) continue
+            const conflicts = getSttConflicts(ass.stt, ass.positionId)
+            if (conflicts.length > 0) {
+                map.set(ass.positionId, conflicts.map(c => c.positionCode))
+            }
+        }
+        return map
+    }, [assignments, shiftDbAssignments, state.allPositions, selectedProductionDate])
+
+    useEffect(() => {
+        if (duplicateModal) {
+            const timer = setTimeout(() => {
+                duplicateCancelBtnRef.current?.focus()
+            }, 30)
+            return () => clearTimeout(timer)
+        }
+    }, [duplicateModal])
+
+    const closeDuplicateModalAndRefocus = () => {
+        setDuplicateModal(null)
+        setTimeout(() => {
+            if (sttInputRef.current) {
+                sttInputRef.current.focus()
+                sttInputRef.current.select()
+            }
+        }, 40)
+    }
+
+    const handleJumpToConflictPosition = (positionId: string, positionCode: string) => {
+        const target =
+            navigationPositions.find((p: any) => p.id === positionId) ||
+            displaySiblingPositions.find((p: any) => p.id === positionId) ||
+            (state.allPositions || []).find((p: any) => p.id === positionId) ||
+            localPositions.find((p: any) => p.id === positionId)
+
+        if (target) {
+            setDuplicateModal(null)
+            selectPosition(target)
+            showToast(`Đã chuyển con trỏ tới kệ ${positionCode}`, 'info')
+        } else {
+            showToast(`Kệ ${positionCode} nằm ở khu vực khác trong kho`, 'info')
+        }
+    }
+
+    async function commitSttAssignment(sttVal: string, targetPos: any, extraExcludedOldPosIds?: string[]) {
+        const confirmedNotedPos = await confirmNotedPositionsBeforeAssign({
+            systemCode: currentSystem?.code,
+            positionIds: [targetPos.id],
+            positionCodeById: { [targetPos.id]: targetPos.code },
+            showConfirm,
+            actionLabel: `gán STT #${sttVal} vào`,
+        })
+        if (!confirmedNotedPos) return
+
         setLoading(true)
         try {
-            const isEditingExisting = assignments.some((a: any) => a.positionId === suggestedPos.id)
+            const isEditingExisting = assignments.some((a: any) => a.positionId === targetPos.id)
             const newAssignment: PendingAssignment = {
-                lotId: suggestedPos.lot_id || null, // Gán STT cho lot hiện có hoặc gán mù
-                lotCode: suggestedPos.lot_code || `STT #${sttVal} (Gán mù)`,
+                lotId: targetPos.lot_id || null, // Gán STT cho lot hiện có hoặc gán mù
+                lotCode: targetPos.lot_code || `STT #${sttVal} (Gán mù)`,
                 productNames: ['Hàng chờ khớp'],
-                positionId: suggestedPos.id,
-                positionCode: suggestedPos.code,
+                positionId: targetPos.id,
+                positionCode: targetPos.code,
                 stt: sttVal,
                 productionDate: selectedProductionDate || new Date().toISOString().split('T')[0],
                 timestamp: Date.now()
             }
 
             addAssignment(newAssignment)
-            setLastAssignedNotice({ stt: sttVal, positionCode: suggestedPos.code })
+            setLastAssignedNotice({ stt: sttVal, positionCode: targetPos.code })
             showToast(
-                isEditingExisting 
-                    ? `Đã cập nhật: #${sttVal} → ${suggestedPos.code}` 
-                    : `Đã gán: #${sttVal} → ${suggestedPos.code}`, 
+                extraExcludedOldPosIds && extraExcludedOldPosIds.length > 0
+                    ? `Đã chuyển STT #${sttVal} sang kệ ${targetPos.code}`
+                    : isEditingExisting
+                        ? `Đã cập nhật: #${sttVal} → ${targetPos.code}`
+                        : `Đã gán: #${sttVal} → ${targetPos.code}`,
                 'success'
             )
 
-            const currentPositionId = suggestedPos.id
+            const currentPositionId = targetPos.id
 
             // Tự động tìm ô trống tiếp theo trong khu vực để tiếp tục nhập nhanh
             const nextEmpty = findNextEmptyPosition(currentPositionId)
-            if (nextEmpty) {
+            if (nextEmpty && nextEmpty.id !== currentPositionId) {
                 selectPosition(nextEmpty)
             } else {
                 showToast('Đã gán xong tất cả vị trí trong khu vực này!', 'success')
@@ -868,6 +1196,57 @@ export default function WarehouseAssignContent() {
         } finally {
             setLoading(false)
         }
+    }
+
+    // Chuyển STT từ vị trí cũ (trong hàng chờ hoặc pending chưa duyệt của ca) sang vị trí mới đang chọn
+    async function handleMoveDuplicateSttToTarget() {
+        if (!duplicateModal) return
+        const { stt, targetPos, conflicts } = duplicateModal
+        setLoading(true)
+        try {
+            const movedPosIds: string[] = []
+            for (const c of conflicts) {
+                if (c.source === 'session_queue') {
+                    removeAssignment(c.positionId)
+                    movedPosIds.push(c.positionId)
+                } else if (c.source === 'shift_pending' && c.dbRecordId && currentSystem?.code) {
+                    const { error } = await (supabase.from('pending_assignments') as any)
+                        .delete()
+                        .eq('id', c.dbRecordId)
+                        .eq('system_code', currentSystem.code)
+                        .eq('status', 'pending')
+                    if (!error) {
+                        movedPosIds.push(c.positionId)
+                        setShiftDbAssignments(prev => prev.filter(item => item.id !== c.dbRecordId))
+                    }
+                }
+            }
+            fetchPendingDbCount()
+            setDuplicateModal(null)
+            await commitSttAssignment(stt, targetPos, movedPosIds)
+        } catch (e: any) {
+            showToast('Lỗi khi chuyển vị trí STT: ' + e.message, 'error')
+            setLoading(false)
+        }
+    }
+
+    // Confirm or update assignment for currently selected position
+    async function handleConfirmStt() {
+        if (!suggestedPos || !currentStt.trim()) return
+        const sttVal = currentStt.trim().toUpperCase()
+
+        // Kiểm tra trùng STT trong cùng ca làm việc trước khi ghi nhận
+        const conflicts = getSttConflicts(sttVal, suggestedPos.id)
+        if (conflicts.length > 0) {
+            setDuplicateModal({
+                stt: sttVal,
+                targetPos: suggestedPos,
+                conflicts
+            })
+            return
+        }
+
+        await commitSttAssignment(sttVal, suggestedPos)
     }
 
     // Remove staged assignment for currently selected position
@@ -886,6 +1265,14 @@ export default function WarehouseAssignContent() {
     // Keyboard navigation
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
+            if (duplicateModal) {
+                if (e.key === 'Escape') {
+                    e.preventDefault()
+                    closeDuplicateModalAndRefocus()
+                }
+                return
+            }
+
             if (step !== 'working') return
 
             // Shift + Enter: Đưa con trỏ quay lại ô nhập STT từ bất kỳ đâu
@@ -917,7 +1304,7 @@ export default function WarehouseAssignContent() {
         }
         window.addEventListener('keydown', handleKeyDown)
         return () => window.removeEventListener('keydown', handleKeyDown)
-    }, [step, suggestedPos, navigationPositions, assignments])
+    }, [step, suggestedPos, navigationPositions, assignments, duplicateModal])
 
     return (
         <div className="space-y-6 pb-24 max-w-7xl mx-auto">
@@ -1675,7 +2062,7 @@ export default function WarehouseAssignContent() {
                                         </div>
 
                                         <div className="relative">
-                                            <Hash className="absolute left-5 top-1/2 -translate-y-1/2 text-emerald-500" size={28} />
+                                            <Hash className={`absolute left-5 top-1/2 -translate-y-1/2 transition-colors ${liveSttConflicts.length > 0 ? 'text-rose-500' : 'text-emerald-500'}`} size={28} />
                                             <input
                                                 ref={sttInputRef}
                                                 type="text"
@@ -1683,7 +2070,11 @@ export default function WarehouseAssignContent() {
                                                 value={currentStt}
                                                 onChange={e => setCurrentStt(e.target.value.toUpperCase())}
                                                 placeholder="STT LÔ (VD: 101, A20)..."
-                                                className="w-full bg-zinc-50 dark:bg-zinc-950 border-2 border-zinc-200 dark:border-zinc-800 focus:border-emerald-500 dark:focus:border-emerald-500 rounded-2xl py-5 pl-16 pr-6 text-2xl md:text-3xl font-black font-mono text-zinc-900 dark:text-white outline-none transition-all placeholder:text-zinc-300 dark:placeholder:text-zinc-700 shadow-inner uppercase"
+                                                className={`w-full rounded-2xl py-5 pl-16 pr-6 text-2xl md:text-3xl font-black font-mono text-zinc-900 dark:text-white outline-none transition-all placeholder:text-zinc-300 dark:placeholder:text-zinc-700 shadow-inner uppercase border-2 ${
+                                                    liveSttConflicts.length > 0
+                                                        ? 'bg-rose-50/50 dark:bg-rose-950/20 border-rose-500 dark:border-rose-500 focus:border-rose-600 dark:focus:border-rose-400'
+                                                        : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 focus:border-emerald-500 dark:focus:border-emerald-500'
+                                                }`}
                                                 onKeyDown={(e) => {
                                                     if (e.key === 'Enter') {
                                                         if (e.shiftKey) {
@@ -1700,6 +2091,44 @@ export default function WarehouseAssignContent() {
                                                 }}
                                             />
                                         </div>
+
+                                        {/* Cảnh báo trực tiếp ngay khi gõ trùng STT trong ca làm việc */}
+                                        {liveSttConflicts.length > 0 && (
+                                            <div className="p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border-2 border-rose-300 dark:border-rose-800/80 space-y-2 animate-in fade-in duration-150">
+                                                <div className="flex items-center gap-2 text-rose-700 dark:text-rose-300 text-xs font-black uppercase tracking-wide">
+                                                    <AlertTriangle size={16} className="text-rose-600 dark:text-rose-400 shrink-0" />
+                                                    <span>Trùng STT #{currentStt.trim()} trong ca làm việc!</span>
+                                                </div>
+                                                <div className="space-y-1.5">
+                                                    {liveSttConflicts.map((c, idx) => (
+                                                        <div key={`${c.positionId}-${idx}`} className="flex items-center justify-between gap-2 text-xs bg-white/80 dark:bg-zinc-900/70 px-2.5 py-1.5 rounded-xl border border-rose-200/70 dark:border-rose-900/50">
+                                                            <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
+                                                                <MapPin size={12} className="text-rose-500 shrink-0" />
+                                                                <span className="font-mono font-black text-zinc-900 dark:text-white">{c.positionCode}</span>
+                                                                <span className="text-[11px] text-rose-600 dark:text-rose-400 font-semibold">• {c.sourceLabel}</span>
+                                                            </div>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleJumpToConflictPosition(c.positionId, c.positionCode)}
+                                                                className="text-[10px] font-black text-blue-600 dark:text-blue-400 hover:underline shrink-0 cursor-pointer"
+                                                            >
+                                                                Xem ô
+                                                            </button>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {/* Nhắc nhẹ nếu trùng với lô cũ từ ca/ngày trước đang nằm trên kệ */}
+                                        {liveSttConflicts.length === 0 && legacyShelfMatches.length > 0 && (
+                                            <div className="px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 flex items-center gap-2 text-xs text-amber-800 dark:text-amber-300 font-semibold animate-in fade-in duration-150">
+                                                <AlertCircle size={14} className="text-amber-600 shrink-0" />
+                                                <span>
+                                                    Lưu ý: Trên kệ <strong className="font-mono font-black">{legacyShelfMatches.map((p: any) => p.code).join(', ')}</strong> đang có lô cũ mang STT #{currentStt.trim()}.
+                                                </span>
+                                            </div>
+                                        )}
 
                                         {/* Quick Keyboard Shortcuts Guide */}
                                         <div className="flex flex-wrap items-center justify-between text-[11px] text-zinc-400 font-medium px-1 gap-2 min-h-[26px]">
@@ -1796,10 +2225,18 @@ export default function WarehouseAssignContent() {
                         
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-3 border-b border-zinc-100 dark:border-zinc-800">
                             <div>
-                                <h3 className="font-black text-sm sm:text-base text-zinc-900 dark:text-white uppercase tracking-tight flex items-center gap-2">
-                                    <Sparkles size={18} className="text-amber-500" />
-                                    <span>Hàng chờ gán ({assignments.length})</span>
-                                </h3>
+                                <div className="flex items-center gap-2.5 flex-wrap">
+                                    <h3 className="font-black text-sm sm:text-base text-zinc-900 dark:text-white uppercase tracking-tight flex items-center gap-2">
+                                        <Sparkles size={18} className="text-amber-500" />
+                                        <span>Hàng chờ gán ({assignments.length})</span>
+                                    </h3>
+                                    {stagedConflictsMap.size > 0 && (
+                                        <span className="px-2.5 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800 text-[11px] font-black flex items-center gap-1">
+                                            <AlertTriangle size={12} />
+                                            <span>{stagedConflictsMap.size} mục trùng STT</span>
+                                        </span>
+                                    )}
+                                </div>
                                 <p className="text-xs text-zinc-400 mt-0.5">Lưu tạm tại trình duyệt, sẵn sàng đồng bộ lên hệ thống</p>
                             </div>
 
@@ -1838,39 +2275,148 @@ export default function WarehouseAssignContent() {
 
                         {/* List of Staged Items as a responsive grid */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 max-h-[360px] overflow-y-auto pr-1">
-                            {assignments.map((ass: PendingAssignment, idx: number) => (
-                                <div
-                                    key={ass.positionId || idx}
-                                    className="p-3 bg-zinc-50 dark:bg-zinc-800/60 rounded-2xl border border-zinc-100 dark:border-zinc-700/60 flex items-center justify-between group hover:border-emerald-300 dark:hover:border-emerald-700 transition-all text-xs"
-                                >
-                                    <div className="flex items-center gap-2.5 min-w-0">
-                                        <div className="w-8 h-8 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 flex items-center justify-center font-mono font-black shrink-0">
-                                            #{ass.stt}
-                                        </div>
-                                        <div className="min-w-0">
-                                            <div className="font-mono font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-1">
-                                                <MapPin size={11} className="text-red-500 shrink-0" />
-                                                <span className="truncate">{ass.positionCode}</span>
-                                            </div>
-                                            <div className="text-[10px] text-zinc-400">
-                                                {ass.productionDate}
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    <button
-                                        onClick={() => removeAssignment(ass.positionId)}
-                                        title="Xóa mục này"
-                                        className="w-7 h-7 flex items-center justify-center text-zinc-400 hover:text-red-600 rounded-lg hover:bg-white dark:hover:bg-zinc-800 transition-all opacity-70 group-hover:opacity-100"
+                            {assignments.map((ass: PendingAssignment, idx: number) => {
+                                const dupCodes = stagedConflictsMap.get(ass.positionId)
+                                const isDup = !!dupCodes && dupCodes.length > 0
+                                return (
+                                    <div
+                                        key={ass.positionId || idx}
+                                        className={`p-3 rounded-2xl border flex items-center justify-between group transition-all text-xs ${
+                                            isDup
+                                                ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-300 dark:border-rose-800 hover:border-rose-500'
+                                                : 'bg-zinc-50 dark:bg-zinc-800/60 border-zinc-100 dark:border-zinc-700/60 hover:border-emerald-300 dark:hover:border-emerald-700'
+                                        }`}
                                     >
-                                        <Trash2 size={14} />
-                                    </button>
-                                </div>
-                            ))}
+                                        <div className="flex items-center gap-2.5 min-w-0">
+                                            <div className={`w-8 h-8 rounded-xl flex items-center justify-center font-mono font-black shrink-0 ${
+                                                isDup
+                                                    ? 'bg-rose-100 dark:bg-rose-900/60 text-rose-700 dark:text-rose-300'
+                                                    : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                            }`}>
+                                                #{ass.stt}
+                                            </div>
+                                            <div className="min-w-0">
+                                                <div className="font-mono font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-1">
+                                                    <MapPin size={11} className="text-red-500 shrink-0" />
+                                                    <span className="truncate">{ass.positionCode}</span>
+                                                </div>
+                                                {isDup ? (
+                                                    <div className="text-[10px] font-bold text-rose-600 dark:text-rose-400 truncate" title={`Trùng STT với: ${dupCodes.join(', ')}`}>
+                                                        ⚠️ Trùng: {dupCodes.join(', ')}
+                                                    </div>
+                                                ) : (
+                                                    <div className="text-[10px] text-zinc-400">
+                                                        {ass.productionDate}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        <button
+                                            onClick={() => removeAssignment(ass.positionId)}
+                                            title="Xóa mục này"
+                                            className="w-7 h-7 flex items-center justify-center text-zinc-400 hover:text-red-600 rounded-lg hover:bg-white dark:hover:bg-zinc-800 transition-all opacity-70 group-hover:opacity-100"
+                                        >
+                                            <Trash2 size={14} />
+                                        </button>
+                                    </div>
+                                )
+                            })}
                         </div>
                     </div>
                 )}
             </div>
+
+            {/* Modal chặn và cảnh báo khi phát hiện trùng STT trong cùng 1 ca làm việc */}
+            {duplicateModal && (
+                <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-zinc-950/60 backdrop-blur-sm animate-in fade-in duration-150">
+                    <div className="bg-white dark:bg-zinc-900 border-2 border-rose-500/50 rounded-3xl shadow-2xl max-w-md w-full p-6 space-y-5 animate-in zoom-in-95 duration-150">
+                        <div className="flex items-start gap-3.5">
+                            <div className="w-12 h-12 rounded-2xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                                <AlertTriangle size={26} />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                                <h3 className="text-lg font-black text-zinc-900 dark:text-white leading-tight">
+                                    Trùng STT <span className="font-mono text-rose-600 dark:text-rose-400">#{duplicateModal.stt}</span> trong ca làm việc!
+                                </h3>
+                                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">
+                                    Số STT này đã được gán cho vị trí khác trong ca làm việc hiện tại. Vui lòng kiểm tra trước khi tiếp tục.
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="space-y-2 bg-rose-50/70 dark:bg-rose-950/25 border border-rose-200 dark:border-rose-900/50 rounded-2xl p-3.5">
+                            <div className="text-[11px] font-black uppercase tracking-wider text-rose-700 dark:text-rose-300">
+                                Vị trí đã gán STT #{duplicateModal.stt}:
+                            </div>
+                            <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                                {duplicateModal.conflicts.map((c, idx) => (
+                                    <div key={`${c.positionId}-${idx}`} className="flex items-center justify-between gap-2 bg-white dark:bg-zinc-900 px-3 py-2 rounded-xl border border-rose-200/60 dark:border-rose-800/50 text-xs">
+                                        <div className="min-w-0">
+                                            <div className="font-mono font-black text-sm text-zinc-900 dark:text-white flex items-center gap-1.5">
+                                                <MapPin size={13} className="text-rose-500 shrink-0" />
+                                                <span>{c.positionCode}</span>
+                                            </div>
+                                            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 font-medium">
+                                                {c.sourceLabel}
+                                            </div>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleJumpToConflictPosition(c.positionId, c.positionCode)}
+                                            className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 font-bold text-[11px] hover:bg-blue-100 transition-colors shrink-0 cursor-pointer"
+                                        >
+                                            Đi tới ô
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+
+                            <div className="pt-2 border-t border-rose-200/70 dark:border-rose-800/50 flex items-center justify-between text-xs">
+                                <span className="text-zinc-500 dark:text-zinc-400 font-semibold">Vị trí đang chọn gán mới:</span>
+                                <span className="font-mono font-black text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-0.5 rounded-lg border border-emerald-200 dark:border-emerald-800">
+                                    {duplicateModal.targetPos?.code}
+                                </span>
+                            </div>
+                        </div>
+
+                        <div className="flex flex-col gap-2.5">
+                            <button
+                                ref={duplicateCancelBtnRef}
+                                type="button"
+                                onClick={closeDuplicateModalAndRefocus}
+                                className="w-full py-3.5 px-4 bg-zinc-900 hover:bg-zinc-800 dark:bg-white dark:hover:bg-zinc-100 text-white dark:text-zinc-900 rounded-2xl font-black text-xs uppercase tracking-wider transition-all shadow-md cursor-pointer"
+                            >
+                                Nhập lại STT khác (Esc)
+                            </button>
+
+                            {duplicateModal.conflicts.every(c => c.source === 'session_queue' || c.source === 'shift_pending') && (
+                                <button
+                                    type="button"
+                                    disabled={loading}
+                                    onClick={handleMoveDuplicateSttToTarget}
+                                    className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-xs uppercase tracking-wider transition-all shadow-sm cursor-pointer disabled:opacity-50"
+                                >
+                                    Chuyển STT #{duplicateModal.stt} sang kệ {duplicateModal.targetPos?.code}
+                                </button>
+                            )}
+
+                            <button
+                                type="button"
+                                disabled={loading}
+                                onClick={async () => {
+                                    const { stt, targetPos } = duplicateModal
+                                    setDuplicateModal(null)
+                                    await commitSttAssignment(stt, targetPos)
+                                }}
+                                className="w-full py-2.5 px-4 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 rounded-2xl font-bold text-xs transition-all cursor-pointer disabled:opacity-50"
+                            >
+                                Vẫn giữ STT #{duplicateModal.stt} cho cả 2 vị trí
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     )
 }

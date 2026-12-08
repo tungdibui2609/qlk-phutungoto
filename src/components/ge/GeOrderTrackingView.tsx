@@ -9,6 +9,7 @@ import { useUnitConversion } from '@/hooks/useUnitConversion'
 import { getOrderTypeBadgeColor } from '@/lib/orderTypeUtils'
 import InboundOrderDetailModal from '@/app/(dashboard)/inbound/InboundOrderDetailModal'
 import OutboundOrderDetailModal from '@/app/(dashboard)/outbound/OutboundOrderDetailModal'
+import GeReconcileModal from '@/components/ge/GeReconcileModal'
 import { format, subDays, startOfMonth } from 'date-fns'
 import ExcelJS from 'exceljs'
 import {
@@ -33,6 +34,15 @@ import {
     ShieldAlert,
     Tag,
     Package,
+    ImagePlus,
+    Trash2,
+    ExternalLink,
+    Loader2,
+    Upload,
+    ClipboardPaste,
+    ZoomIn,
+    ZoomOut,
+    FileSpreadsheet,
 } from 'lucide-react'
 
 export type GeDirection = 'inbound' | 'outbound'
@@ -46,8 +56,21 @@ interface GeRecord {
     ge_diff: string
     ge_note: string
     ge_warehouse: string
+    ge_image_urls: string[]
     updated_by_name?: string | null
     updated_at?: string | null
+}
+
+function normalizeGeImageUrls(row?: { ge_image_urls?: unknown; ge_image_url?: string | null } | null): string[] {
+    if (!row) return []
+    if (Array.isArray(row.ge_image_urls)) {
+        const clean = row.ge_image_urls.filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
+        if (clean.length > 0) return clean
+    }
+    if (row.ge_image_url && row.ge_image_url.trim()) {
+        return [row.ge_image_url.trim()]
+    }
+    return []
 }
 
 interface OrderItemRow {
@@ -230,12 +253,14 @@ function formatNum(n: number | null | undefined): string {
 
 export default function GeOrderTrackingView({ direction }: { direction: GeDirection }) {
     const { systemType, currentSystem, hasModule } = useSystem()
-    const { profile } = useUser()
+    const { profile, hasPermission, isLoading: userLoading } = useUser()
     const { showToast } = useToast()
     const { convertUnit } = useUnitConversion()
 
     const isInbound = direction === 'inbound'
     const moduleEnabled = hasModule('ge_tracking')
+    const canViewGe = hasPermission('ge.view') || hasPermission('ge.manage')
+    const canManageGe = hasPermission('ge.manage')
 
     const [orders, setOrders] = useState<any[]>([])
     const [geMap, setGeMap] = useState<Record<string, GeRecord>>({})
@@ -265,6 +290,15 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
 
     // Detail modal
     const [detailOrder, setDetailOrder] = useState<any | null>(null)
+    const [showReconcileModal, setShowReconcileModal] = useState(false)
+
+    // GE Image modal & upload state
+    const [imageModalOrder, setImageModalOrder] = useState<any | null>(null)
+    const [activeImageIndex, setActiveImageIndex] = useState(0)
+    const [uploadingImageOrderId, setUploadingImageOrderId] = useState<string | null>(null)
+    const [isDraggingImage, setIsDraggingImage] = useState(false)
+    const [isImageZoomed, setIsImageZoomed] = useState(false)
+    const geImageInputRef = useRef<HTMLInputElement>(null)
 
     useEffect(() => {
         const handleClickOutside = (e: MouseEvent) => {
@@ -299,7 +333,7 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
     }, [systemType, isInbound, moduleEnabled])
 
     const fetchData = useCallback(async () => {
-        if (!systemType || !moduleEnabled) {
+        if (!systemType || !moduleEnabled || !canViewGe) {
             setLoading(false)
             return
         }
@@ -351,6 +385,7 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
                             ge_diff: row.ge_diff !== null && row.ge_diff !== undefined ? String(row.ge_diff) : '',
                             ge_note: row.ge_note || '',
                             ge_warehouse: row.ge_warehouse || '',
+                            ge_image_urls: normalizeGeImageUrls(row),
                             updated_by_name: row.updated_by_name || null,
                             updated_at: row.updated_at || null,
                         }
@@ -367,7 +402,7 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
         } finally {
             setLoading(false)
         }
-    }, [systemType, direction, isInbound, startDate, endDate, moduleEnabled, showToast])
+    }, [systemType, direction, isInbound, startDate, endDate, moduleEnabled, canViewGe, showToast])
 
     useEffect(() => {
         fetchData()
@@ -397,6 +432,7 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
                 ge_diff: '',
                 ge_note: '',
                 ge_warehouse: '',
+                ge_image_urls: [],
             }
         },
         [draftMap, geMap]
@@ -412,13 +448,15 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
                 ge_diff: '',
                 ge_note: '',
                 ge_warehouse: '',
+                ge_image_urls: [],
             }
             return (
                 draft.ge_code !== saved.ge_code ||
                 draft.ge_status !== saved.ge_status ||
                 draft.ge_diff !== saved.ge_diff ||
                 draft.ge_note !== saved.ge_note ||
-                draft.ge_warehouse !== saved.ge_warehouse
+                draft.ge_warehouse !== saved.ge_warehouse ||
+                JSON.stringify(draft.ge_image_urls || []) !== JSON.stringify(saved.ge_image_urls || [])
             )
         },
         [draftMap, geMap]
@@ -456,6 +494,10 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
     }
 
     const saveGeRecord = async (orderId: string, overrideRecord?: GeRecord) => {
+        if (!canManageGe) {
+            showToast('Bạn chỉ có quyền xem, không có quyền thao tác sửa đổi GE', 'warning')
+            return
+        }
         const rec = overrideRecord || getEffectiveGe(orderId)
         const existing = geMap[orderId]
 
@@ -469,12 +511,15 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
         setSavingIds((prev) => new Set(prev).add(orderId))
         try {
             const actorName = profile?.full_name || profile?.email || 'Nhân viên'
+            const imageUrls = Array.isArray(rec.ge_image_urls) ? rec.ge_image_urls.filter(Boolean) : []
             const payload = {
                 ge_code: rec.ge_code.trim() || null,
                 ge_status: rec.ge_status,
                 ge_diff: parsedDiff,
                 ge_note: rec.ge_note.trim() || null,
                 ge_warehouse: rec.ge_warehouse.trim() || null,
+                ge_image_url: imageUrls[0] || null,
+                ge_image_urls: imageUrls,
                 updated_by: profile?.id || null,
                 updated_by_name: actorName,
             }
@@ -515,6 +560,7 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
                 ge_diff: savedRow.ge_diff !== null && savedRow.ge_diff !== undefined ? String(savedRow.ge_diff) : '',
                 ge_note: savedRow.ge_note || '',
                 ge_warehouse: savedRow.ge_warehouse || '',
+                ge_image_urls: normalizeGeImageUrls(savedRow),
                 updated_by_name: savedRow.updated_by_name || actorName,
                 updated_at: savedRow.updated_at || new Date().toISOString(),
             }
@@ -543,6 +589,147 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
             })
         }
     }
+
+    const handleUploadGeImages = useCallback(
+        async (order: any, fileList: File[] | FileList) => {
+            if (!canManageGe) {
+                showToast('Bạn chỉ có quyền xem, không có quyền tải ảnh GE', 'warning')
+                return
+            }
+            const files = Array.from(fileList).filter((f) => {
+                if (!f.type.startsWith('image/')) {
+                    showToast(`Bỏ qua "${f.name}": không phải file ảnh`, 'warning')
+                    return false
+                }
+                if (f.size > 10 * 1024 * 1024) {
+                    showToast(`Bỏ qua "${f.name}": vượt quá 10MB`, 'warning')
+                    return false
+                }
+                return true
+            })
+            if (files.length === 0) return
+
+            setUploadingImageOrderId(order.id)
+            try {
+                const uploadedUrls: string[] = []
+                const safeCode = (order.code || order.id).replace(/[^a-zA-Z0-9_-]/g, '_')
+
+                for (let idx = 0; idx < files.length; idx++) {
+                    const file = files[idx]
+                    const ext = file.name?.includes('.') ? file.name.split('.').pop() : 'png'
+                    const fileName = `GE_${isInbound ? 'IN' : 'OUT'}_${safeCode}_${Date.now()}_${idx + 1}.${ext}`
+                    const formData = new FormData()
+                    formData.append('file', file, fileName)
+                    formData.append('filename', fileName)
+                    formData.append('folder', isInbound ? 'ge-inbound' : 'ge-outbound')
+
+                    const res = await fetch('/api/upload', {
+                        method: 'POST',
+                        body: formData,
+                    })
+
+                    if (!res.ok) {
+                        const errBody = await res.json().catch(() => ({}))
+                        throw new Error(errBody?.message || errBody?.error || `HTTP ${res.status}`)
+                    }
+
+                    const data = await res.json()
+                    const imageUrl: string | undefined = data.secureUrl || data.viewUrl
+                    if (imageUrl) {
+                        uploadedUrls.push(imageUrl)
+                    }
+                }
+
+                if (uploadedUrls.length === 0) {
+                    throw new Error('Không nhận được đường dẫn ảnh sau khi tải lên')
+                }
+
+                const current = getEffectiveGe(order.id)
+                const nextUrls = [...(current.ge_image_urls || []), ...uploadedUrls]
+                const updated: GeRecord = { ...current, ge_image_urls: nextUrls }
+                updateDraft(order.id, { ge_image_urls: nextUrls })
+                await saveGeRecord(order.id, updated)
+                setActiveImageIndex(nextUrls.length - 1)
+                setIsImageZoomed(false)
+                showToast(`Đã đính kèm ${uploadedUrls.length} ảnh phiếu GE`, 'success')
+            } catch (err: any) {
+                showToast('Lỗi tải ảnh phiếu GE: ' + (err?.message || 'Không xác định'), 'error')
+            } finally {
+                setUploadingImageOrderId(null)
+                if (geImageInputRef.current) {
+                    geImageInputRef.current.value = ''
+                }
+            }
+        },
+        [isInbound, canManageGe, getEffectiveGe, showToast]
+    )
+
+    const handleRemoveGeImageAt = async (orderId: string, indexToRemove: number) => {
+        if (!canManageGe) {
+            showToast('Bạn chỉ có quyền xem, không có quyền xóa ảnh GE', 'warning')
+            return
+        }
+        const current = getEffectiveGe(orderId)
+        const prevUrls = current.ge_image_urls || []
+        const nextUrls = prevUrls.filter((_, idx) => idx !== indexToRemove)
+        const updated: GeRecord = { ...current, ge_image_urls: nextUrls }
+        updateDraft(orderId, { ge_image_urls: nextUrls })
+        await saveGeRecord(orderId, updated)
+        setActiveImageIndex((prev) => Math.max(0, Math.min(prev, nextUrls.length - 1)))
+        setIsImageZoomed(false)
+        showToast('Đã xóa ảnh phiếu GE', 'success')
+    }
+
+    // Hỗ trợ dán ảnh chụp màn hình (Ctrl + V), nhấn ←/→ chuyển ảnh và Esc đóng khi đang mở modal ảnh GE
+    useEffect(() => {
+        setIsImageZoomed(false)
+        setActiveImageIndex(0)
+        if (!imageModalOrder) return
+
+        const handlePaste = (e: ClipboardEvent) => {
+            if (!canManageGe) return
+            const items = e.clipboardData?.items
+            if (!items) return
+            const pastedFiles: File[] = []
+            for (let i = 0; i < items.length; i++) {
+                if (items[i].type.startsWith('image/')) {
+                    const file = items[i].getAsFile()
+                    if (file) pastedFiles.push(file)
+                }
+            }
+            if (pastedFiles.length > 0) {
+                e.preventDefault()
+                handleUploadGeImages(imageModalOrder, pastedFiles)
+            }
+        }
+
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                setImageModalOrder(null)
+            } else if (e.key === 'ArrowLeft') {
+                const total = getEffectiveGe(imageModalOrder.id).ge_image_urls.length
+                if (total > 1) {
+                    e.preventDefault()
+                    setIsImageZoomed(false)
+                    setActiveImageIndex((prev) => (prev - 1 + total) % total)
+                }
+            } else if (e.key === 'ArrowRight') {
+                const total = getEffectiveGe(imageModalOrder.id).ge_image_urls.length
+                if (total > 1) {
+                    e.preventDefault()
+                    setIsImageZoomed(false)
+                    setActiveImageIndex((prev) => (prev + 1) % total)
+                }
+            }
+        }
+
+        window.addEventListener('paste', handlePaste)
+        window.addEventListener('keydown', handleKeyDown)
+        return () => {
+            window.removeEventListener('paste', handlePaste)
+            window.removeEventListener('keydown', handleKeyDown)
+        }
+    }, [imageModalOrder, canManageGe, handleUploadGeImages, getEffectiveGe])
 
     const handleCopyOrderSummary = (order: any) => {
         const items: OrderItemRow[] = order.items || []
@@ -703,6 +890,7 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
                 { header: 'Trạng thái GE', key: 'ge_status', width: 16 },
                 { header: 'Chênh lệch với GE', key: 'ge_diff', width: 16 },
                 { header: 'Ghi chú GE', key: 'ge_note', width: 28 },
+                { header: 'Ảnh phiếu GE', key: 'ge_image_url', width: 34 },
                 { header: 'Người cập nhật', key: 'updated_by', width: 18 },
             ]
 
@@ -735,6 +923,7 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
                     ge_status: GE_STATUS_CONFIG[ge.ge_status]?.label || ge.ge_status,
                     ge_diff: ge.ge_diff !== '' ? Number(ge.ge_diff) : '',
                     ge_note: ge.ge_note,
+                    ge_image_url: (ge.ge_image_urls || []).join('\n'),
                     updated_by: ge.updated_by_name || '',
                 })
             })
@@ -753,6 +942,22 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
         } catch (err: any) {
             showToast('Lỗi xuất Excel: ' + (err?.message || 'Không xác định'), 'error')
         }
+    }
+
+    if (!userLoading && !canViewGe) {
+        return (
+            <div className="p-6 max-w-2xl mx-auto mt-10">
+                <div className="bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 rounded-2xl p-6 text-center space-y-3">
+                    <ShieldAlert className="w-10 h-10 text-rose-500 mx-auto" />
+                    <h2 className="text-lg font-bold text-stone-800 dark:text-stone-100">
+                        Bạn không có quyền truy cập chức năng Đối chiếu GE
+                    </h2>
+                    <p className="text-sm text-stone-600 dark:text-stone-400">
+                        Vui lòng liên hệ quản trị viên để được cấp quyền <strong>Đối chiếu GE (Xem / Quản lý)</strong> trong mục Phân quyền.
+                    </p>
+                </div>
+            </div>
+        )
     }
 
     if (!moduleEnabled) {
@@ -798,7 +1003,15 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
                     </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                    <button
+                        type="button"
+                        onClick={() => setShowReconcileModal(true)}
+                        className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-colors cursor-pointer"
+                    >
+                        <FileSpreadsheet className="w-3.5 h-3.5" />
+                        Đối chiếu file GE
+                    </button>
                     <button
                         onClick={handleExportExcel}
                         disabled={filteredOrders.length === 0}
@@ -986,15 +1199,16 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
                     </div>
                 </div>
 
-                {/* Clean 6-Column Full-Fit Table (aligned single-row rhythm) */}
+                {/* Clean 7-Column Full-Fit Table (aligned single-row rhythm) */}
                 <div className="overflow-x-auto">
-                    <table className="w-full table-fixed text-left border-collapse min-w-[980px]">
+                    <table className="w-full table-fixed text-left border-collapse min-w-[1040px]">
                         <colgroup>
+                            <col className="w-[16%]" />
+                            <col className="w-[23%]" />
                             <col className="w-[17%]" />
-                            <col className="w-[24%]" />
-                            <col className="w-[19%]" />
-                            <col className="w-[13%]" />
-                            <col className="w-[18%]" />
+                            <col className="w-[12%]" />
+                            <col className="w-[16%]" />
+                            <col className="w-[7%]" />
                             <col className="w-[9%]" />
                         </colgroup>
                         <thead>
@@ -1006,24 +1220,26 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
                                 </th>
                                 <th className="py-2.5 px-2.5">Trạng thái GE</th>
                                 <th className="py-2.5 px-2.5">Ghi chú GE</th>
+                                <th className="py-2.5 px-2 text-center">Ảnh GE</th>
                                 <th className="py-2.5 px-2 text-right pr-3">Thao tác</th>
                             </tr>
                         </thead>
-                        <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
+                        <tbody className="divide-y divide-stone-200/80 dark:divide-stone-800">
                             {loading ? (
                                 <tr>
-                                    <td colSpan={6} className="py-14 text-center text-stone-400 text-sm">
+                                    <td colSpan={7} className="py-14 text-center text-stone-400 text-sm">
                                         Đang tải danh sách phiếu...
                                     </td>
                                 </tr>
                             ) : pagedOrders.length === 0 ? (
                                 <tr>
-                                    <td colSpan={6} className="py-14 text-center text-stone-400 text-sm">
+                                    <td colSpan={7} className="py-14 text-center text-stone-400 text-sm">
                                         Không tìm thấy phiếu nào phù hợp bộ lọc.
                                     </td>
                                 </tr>
                             ) : (
-                                pagedOrders.map((order) => {
+                                pagedOrders.map((order, rowIdx) => {
+                                    const isStriped = rowIdx % 2 === 1
                                     const ge = getEffectiveGe(order.id)
                                     const dirty = isDirty(order.id)
                                     const saving = savingIds.has(order.id)
@@ -1041,10 +1257,16 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
                                             <tr
                                                 className={`align-middle transition-colors group ${
                                                     ge.ge_status === 'issue'
-                                                        ? 'bg-rose-50/35 dark:bg-rose-950/10 hover:bg-rose-50/60'
+                                                        ? isStriped
+                                                            ? 'bg-rose-50/75 dark:bg-rose-950/25 hover:bg-rose-100/70'
+                                                            : 'bg-rose-50/40 dark:bg-rose-950/15 hover:bg-rose-100/60'
                                                         : ge.ge_status === 'done'
-                                                        ? 'bg-emerald-50/15 dark:bg-emerald-950/5 hover:bg-stone-50/80 dark:hover:bg-stone-800/40'
-                                                        : 'bg-white dark:bg-stone-900 hover:bg-stone-50/80 dark:hover:bg-stone-800/40'
+                                                        ? isStriped
+                                                            ? 'bg-emerald-50/55 dark:bg-emerald-950/20 hover:bg-emerald-100/50 dark:hover:bg-emerald-950/35'
+                                                            : 'bg-emerald-50/20 dark:bg-emerald-950/5 hover:bg-emerald-100/40 dark:hover:bg-emerald-950/30'
+                                                        : isStriped
+                                                        ? 'bg-slate-100/70 dark:bg-stone-800/45 hover:bg-indigo-50/55 dark:hover:bg-indigo-950/25'
+                                                        : 'bg-white dark:bg-stone-900 hover:bg-indigo-50/55 dark:hover:bg-indigo-950/25'
                                                 }`}
                                             >
                                                 {/* Col 1: Phiếu kho (2 dòng gọn) */}
@@ -1111,15 +1333,16 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
                                                     <input
                                                         type="text"
                                                         value={ge.ge_code}
+                                                        disabled={!canManageGe}
                                                         onChange={(e) => updateDraft(order.id, { ge_code: e.target.value })}
                                                         onKeyDown={(e) => {
-                                                            if (e.key === 'Enter') {
+                                                            if (e.key === 'Enter' && canManageGe) {
                                                                 e.preventDefault()
                                                                 saveGeRecord(order.id)
                                                             }
                                                         }}
-                                                        placeholder="Nhập mã phiếu GE..."
-                                                        className="w-full h-8 px-2.5 text-xs font-mono font-medium rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 placeholder:text-stone-400 hover:border-stone-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors"
+                                                        placeholder={canManageGe ? 'Nhập mã phiếu GE...' : '—'}
+                                                        className="w-full h-8 px-2.5 text-xs font-mono font-medium rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 placeholder:text-stone-400 hover:border-stone-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 disabled:bg-stone-50 disabled:text-stone-500 disabled:cursor-not-allowed transition-colors"
                                                     />
                                                 </td>
 
@@ -1127,6 +1350,7 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
                                                 <td className="py-2.5 px-2.5">
                                                     <select
                                                         value={ge.ge_status}
+                                                        disabled={!canManageGe}
                                                         onChange={(e) => {
                                                             const newStatus = e.target.value as GeStatus
                                                             const updated: GeRecord = {
@@ -1136,7 +1360,9 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
                                                             updateDraft(order.id, updated)
                                                             saveGeRecord(order.id, updated)
                                                         }}
-                                                        className={`w-full h-8 px-2 text-xs font-semibold rounded-md border cursor-pointer focus:outline-none transition-colors ${
+                                                        className={`w-full h-8 px-2 text-xs font-semibold rounded-md border focus:outline-none transition-colors disabled:opacity-75 disabled:cursor-not-allowed ${
+                                                            canManageGe ? 'cursor-pointer' : ''
+                                                        } ${
                                                             GE_STATUS_CONFIG[ge.ge_status].selectClass
                                                         }`}
                                                     >
@@ -1152,45 +1378,88 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
                                                     <input
                                                         type="text"
                                                         value={ge.ge_note}
+                                                        disabled={!canManageGe}
                                                         onChange={(e) => updateDraft(order.id, { ge_note: e.target.value })}
                                                         onKeyDown={(e) => {
-                                                            if (e.key === 'Enter') {
+                                                            if (e.key === 'Enter' && canManageGe) {
                                                                 e.preventDefault()
                                                                 saveGeRecord(order.id)
                                                             }
                                                         }}
-                                                        placeholder="Ghi chú..."
+                                                        placeholder={canManageGe ? 'Ghi chú...' : '—'}
                                                         title={
                                                             ge.updated_by_name && ge.updated_at
                                                                 ? `Cập nhật bởi ${ge.updated_by_name} lúc ${format(new Date(ge.updated_at), 'dd/MM/yyyy HH:mm')}`
                                                                 : undefined
                                                         }
-                                                        className="w-full h-8 px-2.5 text-xs rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 placeholder:text-stone-400 hover:border-stone-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors"
+                                                        className="w-full h-8 px-2.5 text-xs rounded-md border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 placeholder:text-stone-400 hover:border-stone-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 disabled:bg-stone-50 disabled:text-stone-500 disabled:cursor-not-allowed transition-colors"
                                                     />
                                                 </td>
 
-                                                {/* Col 6: Actions (3 nút nằm ngang thẳng tắp) */}
+                                                {/* Col 6: Ảnh chụp màn hình phiếu GE (nhiều ảnh) */}
+                                                <td className="py-2.5 px-2 text-center">
+                                                    <div className="flex items-center justify-center">
+                                                        {uploadingImageOrderId === order.id ? (
+                                                            <div className="w-11 h-8 rounded-md border border-indigo-200 bg-indigo-50/70 dark:bg-indigo-950/40 dark:border-indigo-800 inline-flex items-center justify-center">
+                                                                <Loader2 className="w-4 h-4 text-indigo-600 animate-spin" />
+                                                            </div>
+                                                        ) : ge.ge_image_urls.length > 0 ? (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setImageModalOrder(order)}
+                                                                title={`Xem ${ge.ge_image_urls.length} ảnh phiếu GE${canManageGe ? ' hoặc tải thêm' : ''}`}
+                                                                className="relative group/thumb w-11 h-8 rounded-md overflow-hidden border border-emerald-300 dark:border-emerald-700 bg-stone-100 dark:bg-stone-800 shadow-xs hover:ring-2 hover:ring-emerald-500/40 transition-all cursor-pointer"
+                                                            >
+                                                                <img
+                                                                    src={ge.ge_image_urls[0]}
+                                                                    alt={`Phiếu GE ${order.code}`}
+                                                                    className="w-full h-full object-cover group-hover/thumb:scale-105 transition-transform"
+                                                                />
+                                                                {ge.ge_image_urls.length > 1 && (
+                                                                    <span className="absolute bottom-0 right-0 px-1 py-0.2 bg-stone-900/80 text-white text-[9px] font-bold leading-tight rounded-tl">
+                                                                        +{ge.ge_image_urls.length - 1}
+                                                                    </span>
+                                                                )}
+                                                            </button>
+                                                        ) : canManageGe ? (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setImageModalOrder(order)}
+                                                                title="Đính kèm ảnh chụp màn hình phiếu GE (chọn nhiều file hoặc Ctrl+V)"
+                                                                className="w-10 h-8 rounded-md border border-dashed border-stone-300 dark:border-stone-700 text-stone-400 hover:text-indigo-600 hover:border-indigo-400 hover:bg-indigo-50/60 dark:hover:bg-indigo-950/30 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                                            >
+                                                                <ImagePlus className="w-4 h-4" />
+                                                            </button>
+                                                        ) : (
+                                                            <span className="text-xs text-stone-300 dark:text-stone-600">—</span>
+                                                        )}
+                                                    </div>
+                                                </td>
+
+                                                {/* Col 7: Actions (3 nút nằm ngang thẳng tắp) */}
                                                 <td className="py-2.5 px-2 pr-3">
                                                     <div className="flex items-center justify-end gap-1">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => saveGeRecord(order.id)}
-                                                            disabled={saving || !dirty}
-                                                            title={dirty ? 'Lưu thay đổi (Enter)' : 'Đã lưu'}
-                                                            className={`w-8 h-8 rounded-md inline-flex items-center justify-center transition-colors ${
-                                                                dirty
-                                                                    ? 'bg-orange-600 hover:bg-orange-700 text-white shadow-xs cursor-pointer'
-                                                                    : justSaved
-                                                                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                                                    : 'text-stone-300 dark:text-stone-600 cursor-default'
-                                                            }`}
-                                                        >
-                                                            {justSaved ? (
-                                                                <Check className="w-4 h-4" />
-                                                            ) : (
-                                                                <Save className="w-4 h-4" />
-                                                            )}
-                                                        </button>
+                                                        {canManageGe && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => saveGeRecord(order.id)}
+                                                                disabled={saving || !dirty}
+                                                                title={dirty ? 'Lưu thay đổi (Enter)' : 'Đã lưu'}
+                                                                className={`w-8 h-8 rounded-md inline-flex items-center justify-center transition-colors ${
+                                                                    dirty
+                                                                        ? 'bg-orange-600 hover:bg-orange-700 text-white shadow-xs cursor-pointer'
+                                                                        : justSaved
+                                                                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                                                        : 'text-stone-300 dark:text-stone-600 cursor-default'
+                                                                }`}
+                                                            >
+                                                                {justSaved ? (
+                                                                    <Check className="w-4 h-4" />
+                                                                ) : (
+                                                                    <Save className="w-4 h-4" />
+                                                                )}
+                                                            </button>
+                                                        )}
                                                         <button
                                                             type="button"
                                                             onClick={() => handleCopyOrderSummary(order)}
@@ -1218,7 +1487,7 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
                                             {/* Expandable Items Detail Sub-row */}
                                             {isExpanded && (
                                                 <tr className="bg-stone-50/90 dark:bg-stone-800/40">
-                                                    <td colSpan={6} className="px-4 py-3 border-t border-dashed border-stone-200 dark:border-stone-700">
+                                                    <td colSpan={7} className="px-4 py-3 border-t border-dashed border-stone-200 dark:border-stone-700">
                                                         <div className="flex items-center justify-between mb-2">
                                                             <div className="text-xs font-semibold text-stone-700 dark:text-stone-200">
                                                                 Chi tiết {items.length} mặt hàng trong phiếu <span className="font-mono text-indigo-600">{order.code}</span>
@@ -1243,7 +1512,7 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
                                                                         <th className="py-1.5 px-2.5 text-right">Quy đổi (kg)</th>
                                                                     </tr>
                                                                 </thead>
-                                                                <tbody className="divide-y divide-stone-100 dark:divide-stone-800">
+                                                                <tbody className="divide-y divide-stone-200/80 dark:divide-stone-800">
                                                                     {items.map((it, idx) => {
                                                                         const unit = it.unit || it.products?.unit || ''
                                                                         const { kg: kgVal } = getItemKgValue(it, convertUnit)
@@ -1327,6 +1596,284 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
                     </div>
                 )}
             </div>
+
+            {/* Modal Đính kèm & Xem Nhiều Ảnh Chụp Màn Hình Phiếu GE (Gallery) */}
+            {imageModalOrder && (() => {
+                const modalGe = getEffectiveGe(imageModalOrder.id)
+                const modalImages = modalGe.ge_image_urls || []
+                const safeIdx = Math.min(activeImageIndex, Math.max(0, modalImages.length - 1))
+                const currentRawUrl = modalImages[safeIdx] || null
+                const hiResImageUrl = currentRawUrl ? currentRawUrl.replace(/=w\d+$/, '=w2000') : null
+                const isUploadingThis = uploadingImageOrderId === imageModalOrder.id
+
+                const goPrev = () => {
+                    if (modalImages.length <= 1) return
+                    setIsImageZoomed(false)
+                    setActiveImageIndex((safeIdx - 1 + modalImages.length) % modalImages.length)
+                }
+                const goNext = () => {
+                    if (modalImages.length <= 1) return
+                    setIsImageZoomed(false)
+                    setActiveImageIndex((safeIdx + 1) % modalImages.length)
+                }
+
+                return (
+                    <div
+                        className="fixed inset-0 z-50 bg-black/75 backdrop-blur-[1px] flex items-center justify-center p-2 sm:p-4"
+                        onClick={() => setImageModalOrder(null)}
+                    >
+                        <div
+                            className={`bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 rounded-2xl shadow-2xl w-full max-h-[95vh] flex flex-col overflow-hidden transition-all ${
+                                modalImages.length > 0 ? 'max-w-[94vw] xl:max-w-7xl' : 'max-w-2xl'
+                            }`}
+                            onClick={(e) => e.stopPropagation()}
+                            onDragOver={(e) => {
+                                if (!canManageGe) return
+                                e.preventDefault()
+                                setIsDraggingImage(true)
+                            }}
+                            onDragLeave={() => setIsDraggingImage(false)}
+                            onDrop={(e) => {
+                                if (!canManageGe) return
+                                e.preventDefault()
+                                setIsDraggingImage(false)
+                                if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                                    handleUploadGeImages(imageModalOrder, e.dataTransfer.files)
+                                }
+                            }}
+                        >
+                            {/* Modal Header */}
+                            <div className="px-4 py-2.5 border-b border-stone-200 dark:border-stone-800 flex items-center justify-between gap-3 bg-stone-50/70 dark:bg-stone-900 shrink-0">
+                                <div className="min-w-0 flex items-center gap-2 flex-wrap">
+                                    <h3 className="text-sm font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+                                        Ảnh chụp màn hình phiếu GE
+                                        <span className="font-mono text-xs px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                                            {imageModalOrder.code}
+                                        </span>
+                                    </h3>
+                                    {modalGe.ge_code && (
+                                        <span className="text-xs text-stone-500 dark:text-stone-400">
+                                            • Mã GE: <span className="font-mono font-semibold text-stone-700 dark:text-stone-200">{modalGe.ge_code}</span>
+                                        </span>
+                                    )}
+                                    {modalImages.length > 0 && (
+                                        <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                                            Ảnh {safeIdx + 1} / {modalImages.length}
+                                        </span>
+                                    )}
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setImageModalOrder(null)}
+                                    className="w-8 h-8 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-200/70 dark:hover:bg-stone-800 inline-flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                                >
+                                    <X className="w-4 h-4" />
+                                </button>
+                            </div>
+
+                            {/* Hidden Multi-File Input */}
+                            <input
+                                ref={geImageInputRef}
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                className="hidden"
+                                onChange={(e) => {
+                                    if (e.target.files && e.target.files.length > 0) {
+                                        handleUploadGeImages(imageModalOrder, e.target.files)
+                                    }
+                                }}
+                            />
+
+                            {/* Modal Body */}
+                            <div className="p-3 sm:p-4 flex-1 min-h-0 flex flex-col">
+                                {isUploadingThis ? (
+                                    <div className="h-64 rounded-xl border-2 border-dashed border-indigo-300 dark:border-indigo-700 bg-indigo-50/40 dark:bg-indigo-950/20 flex flex-col items-center justify-center gap-2.5 text-indigo-600 dark:text-indigo-400">
+                                        <Loader2 className="w-8 h-8 animate-spin" />
+                                        <p className="text-sm font-medium">Đang tải ảnh phiếu GE lên...</p>
+                                    </div>
+                                ) : hiResImageUrl ? (
+                                    <div className="flex flex-col flex-1 min-h-0 gap-3">
+                                        {/* Main Image Viewer with Prev/Next Arrows */}
+                                        <div className="relative flex-1 min-h-0">
+                                            <div
+                                                className={`h-full rounded-xl border transition-colors bg-stone-100/80 dark:bg-stone-950 ${
+                                                    isDraggingImage
+                                                        ? 'border-indigo-500 ring-2 ring-indigo-500/30'
+                                                        : 'border-stone-200 dark:border-stone-700'
+                                                } ${
+                                                    isImageZoomed
+                                                        ? 'overflow-auto p-2 cursor-zoom-out max-h-[70vh]'
+                                                        : 'overflow-hidden flex items-center justify-center p-2 cursor-zoom-in'
+                                                }`}
+                                                onClick={() => setIsImageZoomed((z) => !z)}
+                                                title={isImageZoomed ? 'Bấm để thu vừa màn hình' : 'Bấm để phóng to đọc chi tiết'}
+                                            >
+                                                <img
+                                                    src={hiResImageUrl}
+                                                    alt={`Ảnh phiếu GE ${imageModalOrder.code} (${safeIdx + 1}/${modalImages.length})`}
+                                                    className={
+                                                        isImageZoomed
+                                                            ? 'max-w-none w-auto h-auto mx-auto'
+                                                            : 'max-h-[68vh] max-w-full w-auto h-auto object-contain'
+                                                    }
+                                                />
+                                            </div>
+
+                                            {/* Prev / Next Carousel Buttons */}
+                                            {modalImages.length > 1 && (
+                                                <>
+                                                    <button
+                                                        type="button"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation()
+                                                            goPrev()
+                                                        }}
+                                                        title="Ảnh trước (←)"
+                                                        className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-stone-900/70 hover:bg-stone-900 text-white shadow-lg backdrop-blur-xs inline-flex items-center justify-center transition-all cursor-pointer"
+                                                    >
+                                                        <ChevronLeft className="w-5 h-5" />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation()
+                                                            goNext()
+                                                        }}
+                                                        title="Ảnh tiếp theo (→)"
+                                                        className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-stone-900/70 hover:bg-stone-900 text-white shadow-lg backdrop-blur-xs inline-flex items-center justify-center transition-all cursor-pointer"
+                                                    >
+                                                        <ChevronRight className="w-5 h-5" />
+                                                    </button>
+                                                </>
+                                            )}
+                                        </div>
+
+                                        {/* Thumbnail Strip (khi có >= 1 ảnh) */}
+                                        <div className="flex items-center gap-2 overflow-x-auto pb-0.5 shrink-0">
+                                            {modalImages.map((url, idx) => (
+                                                <button
+                                                    key={`${url}-${idx}`}
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setActiveImageIndex(idx)
+                                                        setIsImageZoomed(false)
+                                                    }}
+                                                    className={`relative w-16 h-12 rounded-lg overflow-hidden border-2 shrink-0 transition-all cursor-pointer ${
+                                                        idx === safeIdx
+                                                            ? 'border-indigo-600 ring-2 ring-indigo-500/30'
+                                                            : 'border-stone-200 dark:border-stone-700 opacity-70 hover:opacity-100'
+                                                    }`}
+                                                >
+                                                    <img
+                                                        src={url}
+                                                        alt={`Ảnh ${idx + 1}`}
+                                                        className="w-full h-full object-cover"
+                                                    />
+                                                    <span className="absolute bottom-0 right-0 px-1 bg-black/70 text-white text-[9px] font-bold">
+                                                        {idx + 1}
+                                                    </span>
+                                                </button>
+                                            ))}
+                                            {canManageGe && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => geImageInputRef.current?.click()}
+                                                    title="Thêm ảnh mới"
+                                                    className="w-16 h-12 rounded-lg border-2 border-dashed border-stone-300 dark:border-stone-700 hover:border-indigo-500 hover:bg-indigo-50/50 text-stone-400 hover:text-indigo-600 inline-flex flex-col items-center justify-center shrink-0 transition-colors cursor-pointer"
+                                                >
+                                                    <ImagePlus className="w-4 h-4" />
+                                                    <span className="text-[9px] font-medium mt-0.5">Thêm</span>
+                                                </button>
+                                            )}
+                                        </div>
+
+                                        {/* Footer Actions */}
+                                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500 shrink-0 pt-1 border-t border-stone-100 dark:border-stone-800">
+                                            <span className="inline-flex items-center gap-1.5 text-[11px] text-stone-500 dark:text-stone-400">
+                                                <ClipboardPaste className="w-3.5 h-3.5 text-indigo-500" />
+                                                Bấm ảnh để phóng to • Phím <kbd className="px-1 py-0.5 rounded bg-stone-100 dark:bg-stone-800 border border-stone-300 dark:border-stone-600 font-mono text-[10px]">←</kbd> <kbd className="px-1 py-0.5 rounded bg-stone-100 dark:bg-stone-800 border border-stone-300 dark:border-stone-600 font-mono text-[10px]">→</kbd> chuyển ảnh{canManageGe && <> • <kbd className="px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 border border-stone-300 dark:border-stone-600 font-mono text-[10px]">Ctrl + V</kbd> dán thêm ảnh</>}
+                                            </span>
+                                            <div className="flex items-center gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setIsImageZoomed((z) => !z)}
+                                                    className="h-8 px-3 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 hover:bg-stone-50 text-stone-700 dark:text-stone-200 inline-flex items-center gap-1.5 font-medium transition-colors cursor-pointer"
+                                                >
+                                                    {isImageZoomed ? <ZoomOut className="w-3.5 h-3.5" /> : <ZoomIn className="w-3.5 h-3.5" />}
+                                                    {isImageZoomed ? 'Thu vừa' : 'Phóng to'}
+                                                </button>
+                                                <a
+                                                    href={hiResImageUrl}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="h-8 px-3 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 hover:bg-stone-50 text-stone-700 dark:text-stone-200 inline-flex items-center gap-1.5 font-medium transition-colors"
+                                                >
+                                                    <ExternalLink className="w-3.5 h-3.5" />
+                                                    Mở tab mới
+                                                </a>
+                                                {canManageGe && (
+                                                    <>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => geImageInputRef.current?.click()}
+                                                            className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 font-medium transition-colors cursor-pointer"
+                                                        >
+                                                            <Upload className="w-3.5 h-3.5" />
+                                                            Thêm ảnh
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleRemoveGeImageAt(imageModalOrder.id, safeIdx)}
+                                                            className="h-8 px-3 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-700 dark:text-rose-300 inline-flex items-center gap-1.5 font-medium transition-colors cursor-pointer"
+                                                        >
+                                                            <Trash2 className="w-3.5 h-3.5" />
+                                                            Xóa ảnh này
+                                                        </button>
+                                                    </>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div
+                                        onClick={() => geImageInputRef.current?.click()}
+                                        className={`h-60 rounded-xl border-2 border-dashed flex flex-col items-center justify-center gap-3 p-6 text-center transition-colors cursor-pointer ${
+                                            isDraggingImage
+                                                ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/30'
+                                                : 'border-stone-300 dark:border-stone-700 bg-stone-50/60 dark:bg-stone-800/40 hover:border-indigo-400 hover:bg-indigo-50/30'
+                                        }`}
+                                    >
+                                        <div className="w-12 h-12 rounded-2xl bg-indigo-100 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                                            <ImagePlus className="w-6 h-6" />
+                                        </div>
+                                        <div className="space-y-1">
+                                            <p className="text-sm font-semibold text-stone-800 dark:text-stone-100">
+                                                Nhấn <kbd className="px-1.5 py-0.5 rounded bg-white dark:bg-stone-800 border border-stone-300 dark:border-stone-600 font-mono text-xs">Ctrl + V</kbd> để dán ảnh chụp màn hình ngay
+                                            </p>
+                                            <p className="text-xs text-stone-500 dark:text-stone-400">
+                                                Hoặc bấm vào đây / kéo thả một hoặc nhiều file ảnh phiếu GE (PNG, JPG, WebP — tối đa 10MB/ảnh)
+                                            </p>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                )
+            })()}
+
+            {/* Modal Đối chiếu File Xuất - Nhập - Tồn GE */}
+            {showReconcileModal && (
+                <GeReconcileModal
+                    direction={direction}
+                    systemType={systemType}
+                    defaultStartDate={startDate}
+                    defaultEndDate={endDate}
+                    productsList={productsList}
+                    onClose={() => setShowReconcileModal(false)}
+                />
+            )}
 
             {/* Detail Modal */}
             {detailOrder &&

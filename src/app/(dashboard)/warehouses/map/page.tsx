@@ -516,6 +516,8 @@ function WarehouseMapContent() {
         profile,
         fetchData,
         showToast,
+        showConfirm,
+        positionNotes,
         router,
         setIsSelectHallOpen,
         setIsMoveModalOpen,

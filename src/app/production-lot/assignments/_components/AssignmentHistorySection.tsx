@@ -1,8 +1,15 @@
 'use client'
 
 import React from 'react'
-import { MapPin, Hash, Calendar, Package, Search, RefreshCcw, ChevronDown, History, Info, Plus, Download } from 'lucide-react'
-import { type PendingAssignment, type Lot, safeFormatDate } from './helpers'
+import { MapPin, Hash, Calendar, Package, Search, RefreshCcw, ChevronDown, History, Info, Plus, Download, Flag, AlertTriangle } from 'lucide-react'
+import {
+    type PendingAssignment,
+    type Lot,
+    type HallZoneInfo,
+    safeFormatDate,
+    resolvePositionHallInfo,
+    classifyAssignmentMovement,
+} from './helpers'
 import { exportAssignmentHistoryToExcel } from '@/lib/assignmentExcelExport'
 import { decodeSTT } from '@/lib/numberUtils'
 import { TagDisplay } from '@/components/lots/TagDisplay'
@@ -27,6 +34,8 @@ interface AssignmentHistorySectionProps {
     historyList: PendingAssignment[]
     filteredHistory: PendingAssignment[]
     historyLoading: boolean
+    hallByPosId: Record<string, HallZoneInfo>
+    hallByPosCode: Record<string, HallZoneInfo>
     dateFilterType: 'created_at' | 'production_date'
     setDateFilterType: React.Dispatch<React.SetStateAction<'created_at' | 'production_date'>>
     historyDateFrom: string
@@ -51,6 +60,8 @@ export function AssignmentHistorySection({
     historyList,
     filteredHistory,
     historyLoading,
+    hallByPosId,
+    hallByPosCode,
     dateFilterType,
     setDateFilterType,
     historyDateFrom,
@@ -279,35 +290,105 @@ export function AssignmentHistorySection({
                                                     </span>
                                                 </td>
                                                 <td className="px-4 py-3">
-                                                    <div className="flex flex-col">
-                                                        <div className="flex items-center gap-2">
-                                                            <MapPin size={12} className="text-emerald-500" />
-                                                            <span className="font-bold text-zinc-900 dark:text-zinc-200 uppercase">{h.position?.code}</span>
-                                                        </div>
-                                                        <div className="flex items-center gap-1 mt-1">
-                                                            <span className="text-[9px] font-bold text-zinc-400 uppercase">
-                                                                {h.assignment_type === 'move' ? 'Từ:' : 'Nguồn:'}
-                                                            </span>
-                                                            <span className={`text-[9px] font-black uppercase ${h.assignment_type === 'move' ? 'text-blue-600 dark:text-blue-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                                                                {h.old_position_code || 'Sảnh'}
-                                                            </span>
-                                                        </div>
-                                                    </div>
+                                                    {(() => {
+                                                        const targetHall = resolvePositionHallInfo(h.position?.id || h.position_id, h.position?.code, hallByPosId, hallByPosCode)
+                                                        const oldCodes = (h.old_position_code || '')
+                                                            .split(',')
+                                                            .map(s => s.trim())
+                                                            .filter(Boolean)
+                                                        const oldPositions = oldCodes.map(code => ({ code }))
+                                                        const oldHasHall = oldCodes.some(c => Boolean(resolvePositionHallInfo(null, c, hallByPosId, hallByPosCode)))
+                                                        const oldHasRack = oldCodes.some(c => !resolvePositionHallInfo(null, c, hallByPosId, hallByPosCode))
+
+                                                        return (
+                                                            <div className="flex flex-col">
+                                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                                    {targetHall ? (
+                                                                        <Flag size={12} className="text-indigo-500 shrink-0" />
+                                                                    ) : (
+                                                                        <MapPin size={12} className="text-emerald-500 shrink-0" />
+                                                                    )}
+                                                                    <span className="font-bold text-zinc-900 dark:text-zinc-200 uppercase">{h.position?.code}</span>
+                                                                    <span className={`px-1 py-0.2 rounded text-[8px] font-black uppercase ${
+                                                                        targetHall
+                                                                            ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300'
+                                                                            : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400'
+                                                                    }`}>
+                                                                        {targetHall ? 'Sảnh' : 'Kệ'}
+                                                                    </span>
+                                                                </div>
+                                                                <div className="flex items-center gap-1 mt-1">
+                                                                    <span className="text-[9px] font-bold text-zinc-400 uppercase">
+                                                                        {h.assignment_type === 'move' && oldPositions.length > 0 ? 'Từ:' : 'Nguồn:'}
+                                                                    </span>
+                                                                    {h.assignment_type === 'move' && oldCodes.length > 0 ? (
+                                                                        <span className={`text-[9px] font-black uppercase ${
+                                                                            oldHasRack
+                                                                                ? 'text-amber-700 dark:text-amber-400'
+                                                                                : oldHasHall
+                                                                                ? 'text-sky-600 dark:text-sky-400'
+                                                                                : 'text-blue-600 dark:text-blue-400'
+                                                                        }`}>
+                                                                            {oldHasRack ? 'Kệ ' : oldHasHall ? 'Sảnh ' : ''}{h.old_position_code}
+                                                                        </span>
+                                                                    ) : (
+                                                                        <span className="text-[9px] font-black uppercase text-emerald-600 dark:text-emerald-400">
+                                                                            Chưa có vị trí
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                            </div>
+                                                        )
+                                                    })()}
                                                 </td>
                                                 <td className="px-4 py-3">
-                                                    {h.status.startsWith('approved') ? (
-                                                        h.assignment_type === 'move' ? (
-                                                            <div className="flex flex-col">
-                                                                <span className="text-blue-600 dark:text-blue-400 font-black uppercase text-[9px] flex items-center gap-1">
-                                                                    <RefreshCcw size={10} /> Di chuyển
+                                                    {h.status.startsWith('approved') ? (() => {
+                                                        const oldCodes = (h.old_position_code || '')
+                                                            .split(',')
+                                                            .map(s => s.trim())
+                                                            .filter(Boolean)
+                                                        const mv = classifyAssignmentMovement({
+                                                            currentPositions: h.assignment_type === 'move' ? oldCodes.map(code => ({ code })) : [],
+                                                            targetPosId: h.position?.id || h.position_id,
+                                                            targetPosCode: h.position?.code,
+                                                            hallByPosId,
+                                                            hallByPosCode,
+                                                        })
+
+                                                        if (mv.kind === 'rack_to_hall') {
+                                                            return (
+                                                                <span className="text-rose-600 dark:text-rose-400 font-black uppercase text-[9px] flex items-center gap-1">
+                                                                    <AlertTriangle size={10} /> Kệ → Sảnh
                                                                 </span>
-                                                            </div>
-                                                        ) : (
+                                                            )
+                                                        }
+                                                        if (mv.kind === 'rack_to_rack') {
+                                                            return (
+                                                                <span className="text-amber-600 dark:text-amber-400 font-black uppercase text-[9px] flex items-center gap-1">
+                                                                    <RefreshCcw size={10} /> Kệ → Kệ
+                                                                </span>
+                                                            )
+                                                        }
+                                                        if (mv.kind === 'hall_to_rack') {
+                                                            return (
+                                                                <span className="text-sky-600 dark:text-sky-400 font-black uppercase text-[9px] flex items-center gap-1">
+                                                                    <Flag size={10} /> Sảnh → Kệ
+                                                                </span>
+                                                            )
+                                                        }
+                                                        if (mv.kind === 'hall_to_hall') {
+                                                            return (
+                                                                <span className="text-indigo-600 dark:text-indigo-400 font-black uppercase text-[9px] flex items-center gap-1">
+                                                                    <Flag size={10} /> Sảnh → Sảnh
+                                                                </span>
+                                                            )
+                                                        }
+                                                        return (
                                                             <span className="text-emerald-600 dark:text-emerald-400 font-black uppercase text-[9px] flex items-center gap-1">
-                                                                <Plus size={10} /> Gán mới
+                                                                <Plus size={10} /> {mv.shortLabel}
                                                             </span>
                                                         )
-                                                    ) : (
+                                                    })() : (
                                                         <span className="text-zinc-400">---</span>
                                                     )}
                                                 </td>

@@ -1,10 +1,21 @@
 'use client'
 
-import React from 'react'
-import { CheckCircle2, MapPin, Loader2, AlertCircle, Trash2, Check, X, XCircle, ArrowRight, Search, Filter, AlertTriangle, Edit2, Info } from 'lucide-react'
-import { type PendingAssignment, type Lot, safeFormatDate, getLotDateStr } from './helpers'
+import React, { useMemo, useState } from 'react'
+import { CheckCircle2, MapPin, Loader2, AlertCircle, Trash2, Check, X, XCircle, ArrowRight, Search, Filter, AlertTriangle, Edit2, Info, Flag, RefreshCcw, Plus } from 'lucide-react'
+import {
+    type PendingAssignment,
+    type Lot,
+    type HallZoneInfo,
+    type AssignmentMovementInfo,
+    safeFormatDate,
+    getLotDateStr,
+    resolvePositionHallInfo,
+    classifyAssignmentMovement,
+} from './helpers'
 import { decodeSTT } from '@/lib/numberUtils'
 import { TagDisplay } from '@/components/lots/TagDisplay'
+
+type MovementFilterType = 'all' | 'new' | 'hall_to_rack' | 'rack_to_rack' | 'rack_to_hall' | 'hall_to_hall'
 
 interface PendingAssignmentsListProps {
     loading: boolean
@@ -13,6 +24,8 @@ interface PendingAssignmentsListProps {
     unmatchedPendingList: PendingAssignment[]
     lotsInDay: Lot[]
     allPositions: any[]
+    hallByPosId: Record<string, HallZoneInfo>
+    hallByPosCode: Record<string, HallZoneInfo>
     pendingSearchTerm: string
     setPendingSearchTerm: React.Dispatch<React.SetStateAction<string>>
     showOnlyUnassigned: boolean
@@ -41,6 +54,8 @@ export function PendingAssignmentsList({
     unmatchedPendingList,
     lotsInDay,
     allPositions,
+    hallByPosId,
+    hallByPosCode,
     pendingSearchTerm,
     setPendingSearchTerm,
     showOnlyUnassigned,
@@ -61,6 +76,176 @@ export function PendingAssignmentsList({
     handleDeleteAssignment,
     startEdit,
 }: PendingAssignmentsListProps) {
+    const [movementFilter, setMovementFilter] = useState<MovementFilterType>('all')
+
+    const hasRackPlacement = (lot: Lot) => {
+        const positions = getLotPositions(lot)
+        if (positions.length === 0) return false
+        return positions.some(p => !resolvePositionHallInfo(p.id, p.code, hallByPosId, hallByPosCode))
+    }
+
+    const resolveTargetPos = (ass: PendingAssignment) => {
+        const manual = manualEdits[ass.id]
+        if (manual) {
+            const found = allPositions.find(p => p.code?.trim().toLowerCase() === manual.position_code.trim().toLowerCase())
+            return {
+                id: found?.id || null,
+                code: manual.position_code.trim() || '---',
+            }
+        }
+        return {
+            id: ass.position_id,
+            code: ass.position?.code || '---',
+        }
+    }
+
+    // Phân tích trước thông tin khớp lô & loại dịch chuyển (Sảnh / Kệ) cho từng yêu cầu
+    const analyzedItems = useMemo(() => {
+        return filteredPendingList.map(ass => {
+            const targetStt = manualEdits[ass.id]?.lot_stt || ass.lot_stt
+            const targetPos = resolveTargetPos(ass)
+            const targetHallInfo = resolvePositionHallInfo(targetPos.id, targetPos.code, hallByPosId, hallByPosCode)
+
+            const allMatchedLotsRaw = lotsInDay.filter(l => l.daily_seq === targetStt)
+            const notOnRackLots = allMatchedLotsRaw.filter(l => !hasRackPlacement(l))
+            const allMatchedLots = showOnlyUnassigned && notOnRackLots.length > 0 ? notOnRackLots : allMatchedLotsRaw
+            const dateMatchedLots = allMatchedLots.filter(l => getLotDateStr(l) === ass.production_date)
+            const perfectMatch = dateMatchedLots.length === 1 ? dateMatchedLots[0] : null
+
+            const effectiveMatchedLots = allMatchedLotsRaw.length > 0 ? (allMatchedLots.length > 0 ? allMatchedLots : allMatchedLotsRaw) : []
+
+            // Xác định luồng dịch chuyển chính của yêu cầu này (ưu tiên perfectMatch, hoặc lô duy nhất khớp STT)
+            const representativeLot = perfectMatch || (effectiveMatchedLots.length === 1 ? effectiveMatchedLots[0] : null)
+            const primaryMovement: AssignmentMovementInfo | null = representativeLot
+                ? classifyAssignmentMovement({
+                      currentPositions: getLotPositions(representativeLot),
+                      targetPosId: targetPos.id,
+                      targetPosCode: targetPos.code,
+                      hallByPosId,
+                      hallByPosCode,
+                  })
+                : effectiveMatchedLots.length > 1
+                ? (() => {
+                      // Nếu có nhiều lô trùng STT, kiểm tra xem có lô nào gây cảnh báo Kệ -> Sảnh không
+                      const movements = effectiveMatchedLots.map(l =>
+                          classifyAssignmentMovement({
+                              currentPositions: getLotPositions(l),
+                              targetPosId: targetPos.id,
+                              targetPosCode: targetPos.code,
+                              hallByPosId,
+                              hallByPosCode,
+                          })
+                      )
+                      return (
+                          movements.find(m => m.kind === 'rack_to_hall') ||
+                          movements.find(m => m.kind === 'hall_to_rack') ||
+                          movements.find(m => m.kind === 'rack_to_rack') ||
+                          movements[0] ||
+                          null
+                      )
+                  })()
+                : null
+
+            return {
+                ass,
+                targetStt,
+                targetPos,
+                targetHallInfo,
+                allMatchedLotsRaw,
+                notOnRackLots,
+                allMatchedLots,
+                perfectMatch,
+                effectiveMatchedLots,
+                primaryMovement,
+            }
+        })
+    }, [filteredPendingList, manualEdits, lotsInDay, showOnlyUnassigned, allPositions, hallByPosId, hallByPosCode])
+
+    const movementCounts = useMemo(() => {
+        const counts = {
+            all: analyzedItems.length,
+            new: 0,
+            hall_to_rack: 0,
+            rack_to_rack: 0,
+            rack_to_hall: 0,
+            hall_to_hall: 0,
+        }
+        analyzedItems.forEach(item => {
+            const k = item.primaryMovement?.kind
+            if (!k) return
+            if (k === 'new_to_rack' || k === 'new_to_hall') counts.new++
+            else if (k === 'hall_to_rack') counts.hall_to_rack++
+            else if (k === 'rack_to_rack') counts.rack_to_rack++
+            else if (k === 'rack_to_hall') counts.rack_to_hall++
+            else if (k === 'hall_to_hall') counts.hall_to_hall++
+        })
+        return counts
+    }, [analyzedItems])
+
+    const visibleItems = useMemo(() => {
+        if (movementFilter === 'all') return analyzedItems
+        return analyzedItems.filter(item => {
+            const k = item.primaryMovement?.kind
+            if (!k) return false
+            if (movementFilter === 'new') return k === 'new_to_rack' || k === 'new_to_hall'
+            return k === movementFilter
+        })
+    }, [analyzedItems, movementFilter])
+
+    const renderMovementBadge = (mv: AssignmentMovementInfo) => {
+        switch (mv.kind) {
+            case 'rack_to_hall':
+                return (
+                    <span className="px-2 py-0.5 bg-rose-600 text-white text-[9px] font-black uppercase rounded-md shadow-xs flex items-center gap-1 shrink-0 animate-pulse">
+                        <AlertTriangle size={10} />
+                        <span>⚠️ Trên Kệ → Lên Sảnh</span>
+                    </span>
+                )
+            case 'rack_to_rack':
+                return (
+                    <span className="px-2 py-0.5 bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-[9px] font-black uppercase rounded-md flex items-center gap-1 shrink-0">
+                        <RefreshCcw size={9} />
+                        <span>Chuyển Kệ → Kệ</span>
+                    </span>
+                )
+            case 'hall_to_rack':
+                return (
+                    <span className="px-2 py-0.5 bg-sky-100 dark:bg-sky-900/50 text-sky-800 dark:text-sky-200 border border-sky-300 dark:border-sky-700 text-[9px] font-black uppercase rounded-md flex items-center gap-1 shrink-0">
+                        <Flag size={9} />
+                        <span>Từ Sảnh → Lên Kệ</span>
+                    </span>
+                )
+            case 'hall_to_hall':
+                return (
+                    <span className="px-2 py-0.5 bg-indigo-100 dark:bg-indigo-900/50 text-indigo-800 dark:text-indigo-200 border border-indigo-300 dark:border-indigo-700 text-[9px] font-black uppercase rounded-md flex items-center gap-1 shrink-0">
+                        <Flag size={9} />
+                        <span>Đổi vị trí Sảnh → Sảnh</span>
+                    </span>
+                )
+            case 'new_to_hall':
+                return (
+                    <span className="px-2 py-0.5 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 text-[9px] font-black uppercase rounded-md flex items-center gap-1 shrink-0">
+                        <Plus size={9} />
+                        <span>Gán mới → Sảnh</span>
+                    </span>
+                )
+            case 'same_position':
+                return (
+                    <span className="px-2 py-0.5 bg-blue-100 dark:bg-blue-900/40 text-blue-800 dark:text-blue-300 border border-blue-300 dark:border-blue-700 text-[9px] font-black uppercase rounded-md flex items-center gap-1 shrink-0">
+                        <Check size={9} />
+                        <span>{mv.shortLabel}</span>
+                    </span>
+                )
+            default:
+                return (
+                    <span className="px-2 py-0.5 bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-700 text-[9px] font-black uppercase rounded-md flex items-center gap-1 shrink-0">
+                        <Plus size={9} />
+                        <span>Gán mới → Kệ</span>
+                    </span>
+                )
+        }
+    }
+
     return (
         <>
             {/* Header danh sách & Công cụ chọn hàng loạt */}
@@ -141,6 +326,95 @@ export function PendingAssignmentsList({
                 </div>
             </div>
 
+            {/* Thanh thống kê & lọc nhanh theo luồng Sảnh / Kệ */}
+            {pendingList.length > 0 && (
+                <div className="flex items-center gap-2 flex-wrap px-2">
+                    <button
+                        type="button"
+                        onClick={() => setMovementFilter('all')}
+                        className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all cursor-pointer ${
+                            movementFilter === 'all'
+                                ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-white dark:text-zinc-900 dark:border-white shadow-sm'
+                                : 'bg-white dark:bg-zinc-900 text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-zinc-800 hover:border-zinc-400'
+                        }`}
+                    >
+                        Tất cả ({movementCounts.all})
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => setMovementFilter(movementFilter === 'new' ? 'all' : 'new')}
+                        className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all flex items-center gap-1.5 cursor-pointer ${
+                            movementFilter === 'new'
+                                ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                                : 'bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/60 hover:bg-emerald-100/80'
+                        }`}
+                    >
+                        <Plus size={11} />
+                        <span>Gán mới ({movementCounts.new})</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => setMovementFilter(movementFilter === 'hall_to_rack' ? 'all' : 'hall_to_rack')}
+                        className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all flex items-center gap-1.5 cursor-pointer ${
+                            movementFilter === 'hall_to_rack'
+                                ? 'bg-sky-600 text-white border-sky-600 shadow-sm'
+                                : 'bg-sky-50/80 dark:bg-sky-950/30 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800/60 hover:bg-sky-100/80'
+                        }`}
+                        title="Luồng bình thường: Lô đang tạm nằm ở Zone Sảnh được chuyển lên Kệ"
+                    >
+                        <Flag size={11} />
+                        <span>Từ Sảnh lên Kệ ({movementCounts.hall_to_rack})</span>
+                    </button>
+
+                    <button
+                        type="button"
+                        onClick={() => setMovementFilter(movementFilter === 'rack_to_rack' ? 'all' : 'rack_to_rack')}
+                        className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all flex items-center gap-1.5 cursor-pointer ${
+                            movementFilter === 'rack_to_rack'
+                                ? 'bg-amber-600 text-white border-amber-600 shadow-sm'
+                                : 'bg-amber-50/80 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800/60 hover:bg-amber-100/80'
+                        }`}
+                        title="Di chuyển vị trí từ Kệ này sang Kệ khác"
+                    >
+                        <RefreshCcw size={11} />
+                        <span>Kệ qua Kệ ({movementCounts.rack_to_rack})</span>
+                    </button>
+
+                    {(movementCounts.rack_to_hall > 0 || movementFilter === 'rack_to_hall') && (
+                        <button
+                            type="button"
+                            onClick={() => setMovementFilter(movementFilter === 'rack_to_hall' ? 'all' : 'rack_to_hall')}
+                            className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border-2 transition-all flex items-center gap-1.5 cursor-pointer ${
+                                movementFilter === 'rack_to_hall'
+                                    ? 'bg-rose-600 text-white border-rose-600 shadow-md'
+                                    : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-400 dark:border-rose-700 hover:bg-rose-100'
+                            }`}
+                            title="Cảnh báo bất thường: Lô đang nằm trên Kệ lại chuyển ra Zone Sảnh!"
+                        >
+                            <AlertTriangle size={12} />
+                            <span>⚠️ Kệ lên Sảnh ({movementCounts.rack_to_hall})</span>
+                        </button>
+                    )}
+
+                    {movementCounts.hall_to_hall > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => setMovementFilter(movementFilter === 'hall_to_hall' ? 'all' : 'hall_to_hall')}
+                            className={`px-3 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider border transition-all flex items-center gap-1.5 cursor-pointer ${
+                                movementFilter === 'hall_to_hall'
+                                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                                    : 'bg-indigo-50/80 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800/60 hover:bg-indigo-100/80'
+                            }`}
+                        >
+                            <Flag size={11} />
+                            <span>Sảnh qua Sảnh ({movementCounts.hall_to_hall})</span>
+                        </button>
+                    )}
+                </div>
+            )}
+
             {/* Bulk Action Bar khi có chọn items */}
             {selectedIds.size > 0 && (
                 <div className="sticky top-2 z-20 bg-zinc-900/95 dark:bg-zinc-800/95 backdrop-blur-md text-white px-5 py-3.5 rounded-2xl shadow-xl border border-zinc-700 flex flex-wrap items-center justify-between gap-4 animate-in slide-in-from-top-2 duration-200">
@@ -212,28 +486,55 @@ export function PendingAssignmentsList({
                         Xóa từ khóa tìm kiếm
                     </button>
                 </div>
+            ) : visibleItems.length === 0 ? (
+                <div className="py-16 flex flex-col items-center justify-center bg-white dark:bg-zinc-900 rounded-[32px] border border-dashed border-zinc-200 dark:border-zinc-800 text-zinc-400">
+                    <Filter size={36} className="mb-3 opacity-30 text-zinc-400" />
+                    <p className="text-zinc-700 dark:text-zinc-200 font-black text-sm">Không có yêu cầu thuộc nhóm này</p>
+                    <button
+                        onClick={() => setMovementFilter('all')}
+                        className="mt-4 px-3.5 py-1.5 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 text-xs font-bold rounded-xl hover:bg-blue-100 transition-colors"
+                    >
+                        Xem tất cả yêu cầu
+                    </button>
+                </div>
             ) : (
                 <div className="space-y-2">
-                    {filteredPendingList.map((ass) => {
+                    {visibleItems.map((item) => {
+                        const {
+                            ass,
+                            targetStt,
+                            targetPos,
+                            targetHallInfo,
+                            allMatchedLotsRaw,
+                            notOnRackLots,
+                            allMatchedLots,
+                            perfectMatch,
+                            effectiveMatchedLots,
+                            primaryMovement,
+                        } = item
                         const isSelected = selectedIds.has(ass.id)
-                        const targetStt = manualEdits[ass.id]?.lot_stt || ass.lot_stt
-                        const allMatchedLotsRaw = lotsInDay.filter(l => l.daily_seq === targetStt)
 
-                        // Lô đã có vị trí trong kho trùng STT này
+                        // Lô đã có vị trí trong kho trùng STT này (tách rõ đang ở Sảnh hay trên Kệ)
                         const duplicateAssignedLots = allMatchedLotsRaw.filter(l => getLotPositions(l).length > 0)
-                        const duplicatePosCodes = Array.from(new Set(duplicateAssignedLots.flatMap(l => getLotPositions(l).map(p => p.code)))).filter(Boolean)
+                        const duplicateRackCodes: string[] = []
+                        const duplicateHallCodes: string[] = []
+                        duplicateAssignedLots.forEach(l => {
+                            getLotPositions(l).forEach(p => {
+                                if (!p?.code) return
+                                const hInfo = resolvePositionHallInfo(p.id, p.code, hallByPosId, hallByPosCode)
+                                if (hInfo) {
+                                    if (!duplicateHallCodes.includes(p.code)) duplicateHallCodes.push(p.code)
+                                } else {
+                                    if (!duplicateRackCodes.includes(p.code)) duplicateRackCodes.push(p.code)
+                                }
+                            })
+                        })
+                        const duplicatePosCodes = [...duplicateRackCodes, ...duplicateHallCodes]
 
-                        const unassignedLots = allMatchedLotsRaw.filter(l => getLotPositions(l).length === 0)
-                        // Nếu bật lọc và có lô chưa gán, ưu tiên các lô chưa gán; nếu không có lô chưa gán thì hiển thị toàn bộ để không ẩn vị trí
-                        const allMatchedLots = (showOnlyUnassigned && unassignedLots.length > 0) ? unassignedLots : allMatchedLotsRaw
-                        const dateMatchedLots = allMatchedLots.filter(l => getLotDateStr(l) === ass.production_date)
-                        const perfectMatch = dateMatchedLots.length === 1 ? dateMatchedLots[0] : null
-
-                        // Danh sách lô trùng STT để hiển thị
-                        const effectiveMatchedLots = allMatchedLotsRaw.length > 0 ? (allMatchedLots.length > 0 ? allMatchedLots : allMatchedLotsRaw) : []
                         const effectiveHasMatches = effectiveMatchedLots.length > 0
                         const hiddenByFilter = allMatchedLotsRaw.length > 0 && allMatchedLots.length === 0
-                        const effectiveHiddenByFilter = hiddenByFilter && unassignedLots.length === 0 && effectiveMatchedLots.length === 0
+                        const effectiveHiddenByFilter = hiddenByFilter && notOnRackLots.length === 0 && effectiveMatchedLots.length === 0
+                        const isCardRackToHallWarning = primaryMovement?.kind === 'rack_to_hall'
 
                         return (
                             <div 
@@ -241,11 +542,13 @@ export function PendingAssignmentsList({
                                 className={`bg-white dark:bg-zinc-900 border rounded-2xl p-3 sm:p-3.5 shadow-sm hover:shadow transition-all group relative ${
                                     isSelected 
                                         ? 'border-blue-500 bg-blue-50/15 dark:bg-blue-950/20 dark:border-blue-500 ring-2 ring-blue-500/20' 
+                                        : isCardRackToHallWarning
+                                        ? 'border-rose-400 dark:border-rose-700 ring-1 ring-rose-400/30 bg-rose-50/10'
                                         : 'border-zinc-200/80 dark:border-zinc-800'
                                 }`}
                             >
                                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                                    {/* Cột trái: Checkbox + STT + Vị trí */}
+                                    {/* Cột trái: Checkbox + STT + Vị trí đích (kèm phân loại Kệ / Sảnh) */}
                                     <div className="flex items-center gap-3 shrink-0">
                                         {/* Checkbox chọn từng item */}
                                         <button
@@ -268,27 +571,49 @@ export function PendingAssignmentsList({
 
                                         <ArrowRight size={14} className="text-zinc-300 dark:text-zinc-700 shrink-0" />
 
-                                        {/* Khối Vị trí */}
+                                        {/* Khối Vị trí đích */}
                                         <div className="flex flex-col gap-1 shrink-0">
                                             <div 
-                                                className="px-3 py-1.5 bg-zinc-50 dark:bg-zinc-950 border border-zinc-150 dark:border-zinc-800 rounded-xl cursor-pointer hover:border-blue-300 dark:hover:border-blue-700 transition-all flex items-center gap-2" 
+                                                className={`px-3 py-1.5 border rounded-xl cursor-pointer transition-all flex items-center gap-2 ${
+                                                    targetHallInfo
+                                                        ? 'bg-indigo-50/70 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800/60 hover:border-indigo-400'
+                                                        : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-150 dark:border-zinc-800 hover:border-blue-300 dark:hover:border-blue-700'
+                                                }`} 
                                                 onClick={() => startEdit(ass)}
-                                                title="Bấm để chỉnh sửa STT hoặc Vị trí"
+                                                title="Bấm để chỉnh sửa STT hoặc Vị trí đích"
                                             >
-                                                <MapPin size={13} className="text-red-500 shrink-0" />
+                                                {targetHallInfo ? (
+                                                    <Flag size={13} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
+                                                ) : (
+                                                    <MapPin size={13} className="text-red-500 shrink-0" />
+                                                )}
                                                 <div className="flex flex-col">
-                                                    <span className="text-sm font-black uppercase text-zinc-900 dark:text-white leading-tight">
-                                                        {manualEdits[ass.id]?.position_code || ass.position?.code || '---'}
-                                                    </span>
+                                                    <div className="flex items-center gap-1.5">
+                                                        <span className="text-sm font-black uppercase text-zinc-900 dark:text-white leading-tight">
+                                                            {targetPos.code}
+                                                        </span>
+                                                        {targetHallInfo ? (
+                                                            <span
+                                                                title={`Vị trí đích thuộc Zone gắn cờ Sảnh: ${targetHallInfo.hallName}`}
+                                                                className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[8px] font-black uppercase tracking-wider"
+                                                            >
+                                                                Sảnh
+                                                            </span>
+                                                        ) : (
+                                                            <span className="px-1.5 py-0.5 rounded bg-zinc-200/80 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 text-[8px] font-black uppercase">
+                                                                Kệ
+                                                            </span>
+                                                        )}
+                                                    </div>
                                                     <span className="text-[8px] text-zinc-500 font-bold uppercase tracking-wider">
-                                                        SX: {safeFormatDate(ass.production_date)}
+                                                        {targetHallInfo ? `${targetHallInfo.hallName} • ` : ''}SX: {safeFormatDate(ass.production_date)}
                                                     </span>
                                                 </div>
                                             </div>
 
                                             {/* Cảnh báo vị trí đích đang bị chiếm bởi lô khác */}
                                             {(() => {
-                                                const targetPosCode = manualEdits[ass.id]?.position_code || ass.position?.code
+                                                const targetPosCode = targetPos.code
                                                 if (!targetPosCode || targetPosCode === '---') return null
                                                 const pos = allPositions.find(p => p.code === targetPosCode)
                                                 if (pos?.lot_id) {
@@ -306,114 +631,210 @@ export function PendingAssignmentsList({
                                                 return null
                                             })()}
 
-                                            {/* Hiển thị vị trí hiện tại của lô trùng STT nếu đã có vị trí trong kho */}
-                                            {duplicatePosCodes.length > 0 && (
-                                                <div className="px-2 py-0.5 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/40 rounded-lg text-[8px] font-bold text-amber-700 dark:text-amber-300 flex items-center gap-1" title={`Lô mang STT này hiện đang nằm ở vị trí: ${duplicatePosCodes.join(', ')}`}>
-                                                    <MapPin size={9} className="text-amber-600 shrink-0" /> Trùng STT ở: {duplicatePosCodes.join(', ')}
+                                            {/* Hiển thị rõ vị trí hiện tại của lô trùng STT là đang ở Sảnh hay trên Kệ */}
+                                            {duplicateRackCodes.length > 0 && (
+                                                <div className="px-2 py-0.5 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/40 rounded-lg text-[8px] font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1" title={`Đang nằm trên kệ: ${duplicateRackCodes.join(', ')}`}>
+                                                    <MapPin size={9} className="text-amber-600 shrink-0" />
+                                                    <span>Đang trên Kệ: {duplicateRackCodes.join(', ')}</span>
+                                                </div>
+                                            )}
+                                            {duplicateHallCodes.length > 0 && (
+                                                <div className="px-2 py-0.5 bg-sky-50 dark:bg-sky-900/20 border border-sky-200 dark:border-sky-800/40 rounded-lg text-[8px] font-bold text-sky-700 dark:text-sky-300 flex items-center gap-1" title={`Đang nằm ở Zone Sảnh: ${duplicateHallCodes.join(', ')}`}>
+                                                    <Flag size={9} className="text-sky-600 shrink-0" />
+                                                    <span>Đang ở Sảnh: {duplicateHallCodes.join(', ')}</span>
                                                 </div>
                                             )}
                                         </div>
                                     </div>
 
-                                    {/* Cột phải: Trạng thái & Khớp thông tin (Gọn gàng) */}
+                                    {/* Cột phải: Trạng thái & Khớp thông tin (Phân biệt rõ Sảnh -> Kệ, Kệ -> Kệ, Cảnh báo Kệ -> Sảnh) */}
                                     <div className="flex-1 w-full min-w-0">
-                                        {perfectMatch ? (
-                                            <div className="p-2.5 sm:p-3 bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200/80 dark:border-emerald-800/40 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                                                <div className="min-w-0 flex-1">
-                                                    <div className="flex items-center gap-2 mb-0.5 flex-wrap">
-                                                        <span className="text-[9px] font-black text-emerald-600 dark:text-emerald-400 uppercase tracking-wider flex items-center gap-1">
-                                                            <CheckCircle2 size={12} /> Khớp STT & Ngày SX
-                                                        </span>
-                                                        {(() => {
-                                                            const pmPositions = getLotPositions(perfectMatch)
-                                                            const pmPosCodes = pmPositions.map(p => p.code).filter(Boolean).join(', ')
-                                                            const targetPosCode = manualEdits[ass.id]?.position_code || ass.position?.code
-                                                            const isAtTarget = pmPosCodes && pmPosCodes === targetPosCode
+                                        {perfectMatch ? (() => {
+                                            const pmPositions = getLotPositions(perfectMatch)
+                                            const pmMovement = classifyAssignmentMovement({
+                                                currentPositions: pmPositions,
+                                                targetPosId: targetPos.id,
+                                                targetPosCode: targetPos.code,
+                                                hallByPosId,
+                                                hallByPosCode,
+                                            })
+                                            const pmPosCodes = pmPositions.map(p => p.code).filter(Boolean).join(', ')
 
-                                                            if (pmPosCodes) {
-                                                                return (
-                                                                    <span className={`px-1.5 py-0.5 text-[8px] font-black rounded border flex items-center gap-1 shrink-0 ${
-                                                                        isAtTarget 
-                                                                            ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-800 dark:text-blue-300 border-blue-300 dark:border-blue-700/60'
-                                                                            : 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700/60'
-                                                                    }`}>
-                                                                        <MapPin size={9} className={isAtTarget ? 'text-blue-600' : 'text-amber-600 dark:text-amber-400'} />
-                                                                        {isAtTarget ? `Đã ở: ${pmPosCodes}` : `Đã gán: ${pmPosCodes}`}
+                                            const boxStyle =
+                                                pmMovement.kind === 'rack_to_hall'
+                                                    ? 'bg-rose-50/90 dark:bg-rose-950/35 border-2 border-rose-400 dark:border-rose-700'
+                                                    : pmMovement.kind === 'rack_to_rack'
+                                                    ? 'bg-amber-50/75 dark:bg-amber-950/25 border border-amber-300 dark:border-amber-700/70'
+                                                    : pmMovement.kind === 'hall_to_rack'
+                                                    ? 'bg-sky-50/75 dark:bg-sky-950/25 border border-sky-200/90 dark:border-sky-800/60'
+                                                    : pmMovement.kind === 'hall_to_hall'
+                                                    ? 'bg-indigo-50/70 dark:bg-indigo-950/25 border border-indigo-200 dark:border-indigo-800/60'
+                                                    : 'bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200/80 dark:border-emerald-800/40'
+
+                                            const btnStyle =
+                                                pmMovement.kind === 'rack_to_hall'
+                                                    ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                                                    : pmMovement.kind === 'rack_to_rack'
+                                                    ? 'bg-amber-600 hover:bg-amber-700 text-white'
+                                                    : pmMovement.kind === 'hall_to_rack'
+                                                    ? 'bg-sky-600 hover:bg-sky-700 text-white'
+                                                    : pmMovement.kind === 'hall_to_hall'
+                                                    ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                                                    : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+
+                                            const btnLabel =
+                                                pmMovement.kind === 'rack_to_hall'
+                                                    ? '⚠️ Duyệt ra Sảnh'
+                                                    : pmMovement.kind === 'rack_to_rack'
+                                                    ? 'Duyệt chuyển Kệ'
+                                                    : pmMovement.kind === 'hall_to_rack'
+                                                    ? 'Duyệt Sảnh → Kệ'
+                                                    : pmMovement.kind === 'hall_to_hall'
+                                                    ? 'Duyệt đổi Sảnh'
+                                                    : 'Duyệt ngay'
+
+                                            return (
+                                            <div className={`p-2.5 sm:p-3 rounded-xl flex flex-col gap-2 ${boxStyle}`}>
+                                                {pmMovement.kind === 'rack_to_hall' && (
+                                                    <div className="px-2.5 py-1.5 rounded-lg bg-rose-100/90 dark:bg-rose-900/50 border border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200 text-[10px] font-bold flex items-center gap-2">
+                                                        <AlertTriangle size={14} className="text-rose-600 dark:text-rose-300 shrink-0" />
+                                                        <span>
+                                                            CẢNH BÁO: Lô hàng đang nằm <strong>TRÊN KỆ ({pmMovement.sourceRackCodes.join(', ')})</strong> nhưng yêu cầu này chuyển ra <strong>ZONE SẢNH ({targetPos.code}{pmMovement.targetHallName ? ` - ${pmMovement.targetHallName}` : ''})</strong>!
+                                                        </span>
+                                                    </div>
+                                                )}
+
+                                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                                                    <div className="min-w-0 flex-1">
+                                                        <div className="flex items-center gap-1.5 mb-1 flex-wrap">
+                                                            {renderMovementBadge(pmMovement)}
+
+                                                            {pmPosCodes ? (
+                                                                <span className={`px-1.5 py-0.5 text-[8px] font-black rounded border flex items-center gap-1 shrink-0 ${
+                                                                    pmMovement.kind === 'rack_to_hall'
+                                                                        ? 'bg-rose-100 dark:bg-rose-900/50 text-rose-800 dark:text-rose-200 border-rose-300 dark:border-rose-700'
+                                                                        : pmMovement.kind === 'hall_to_rack' || pmMovement.kind === 'hall_to_hall'
+                                                                        ? 'bg-white/90 dark:bg-zinc-900 text-sky-800 dark:text-sky-300 border-sky-200 dark:border-sky-800'
+                                                                        : 'bg-white/90 dark:bg-zinc-900 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700'
+                                                                }`}>
+                                                                    {pmMovement.sourceType === 'hall' ? (
+                                                                        <Flag size={9} className="text-sky-600" />
+                                                                    ) : (
+                                                                        <MapPin size={9} className="text-amber-600" />
+                                                                    )}
+                                                                    <span>
+                                                                        {pmMovement.kind === 'same_position'
+                                                                            ? `Tại: ${pmPosCodes}`
+                                                                            : `${pmMovement.sourceType === 'hall' ? 'Từ Sảnh' : 'Từ Kệ'}: ${pmPosCodes} → ${targetPos.code}`}
                                                                     </span>
-                                                                )
-                                                            }
-                                                            return (
-                                                                <span className="px-1.5 py-0.5 bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 text-[8px] font-black rounded border border-emerald-200 dark:border-emerald-700/60 shrink-0">
+                                                                </span>
+                                                            ) : (
+                                                                <span className="px-1.5 py-0.5 bg-emerald-100/80 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 text-[8px] font-black rounded border border-emerald-200 dark:border-emerald-700/60 shrink-0">
                                                                     Chưa có vị trí
                                                                 </span>
-                                                            )
-                                                        })()}
-                                                        {allMatchedLotsRaw.length > 1 && (
-                                                            <span className="px-1.5 py-0.5 bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-300 text-[8px] font-black rounded border border-red-300 dark:border-red-700/60 flex items-center gap-1 shrink-0">
-                                                                <AlertTriangle size={9} />
-                                                                Trùng thêm {allMatchedLotsRaw.length - 1} lô khác STT #{decodeSTT(targetStt)}
+                                                            )}
+
+                                                            <span className="text-[9px] font-black text-emerald-600 dark:text-emerald-400 uppercase tracking-wider flex items-center gap-1">
+                                                                <CheckCircle2 size={11} /> Khớp STT & Ngày SX
                                                             </span>
-                                                        )}
-                                                    </div>
-                                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                                        <span className="text-xs font-black text-zinc-900 dark:text-white truncate">{perfectMatch.code}</span>
-                                                        {perfectMatch.production_code && (
-                                                            <span className="px-1.5 py-0.5 bg-amber-50 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50 rounded text-[9px] font-bold" title="Mã phụ sản xuất">
-                                                                Mã phụ: {perfectMatch.production_code}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                    <div className="text-[9px] text-zinc-600 dark:text-zinc-400 font-medium truncate mt-0.5">{perfectMatch.product_names?.join(', ') || '---'}</div>
-                                                    {perfectMatch.tags && perfectMatch.tags.length > 0 && (
-                                                        <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                                                            <TagDisplay
-                                                                tags={perfectMatch.tags}
-                                                                variant="compact"
-                                                                placeholderMap={{ '@': perfectMatch.product_skus?.[0] || '' }}
-                                                            />
+
+                                                            {allMatchedLotsRaw.length > 1 && (
+                                                                <span className="px-1.5 py-0.5 bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-300 text-[8px] font-black rounded border border-red-300 dark:border-red-700/60 flex items-center gap-1 shrink-0">
+                                                                    <AlertTriangle size={9} />
+                                                                    Trùng thêm {allMatchedLotsRaw.length - 1} lô khác STT #{decodeSTT(targetStt)}
+                                                                </span>
+                                                            )}
                                                         </div>
-                                                    )}
-                                                </div>
-                                                <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
-                                                    <button 
-                                                        onClick={() => handleApprove(ass, perfectMatch.id)} 
-                                                        disabled={!!actionLoading} 
-                                                        className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[10px] font-black uppercase shadow-sm active:scale-95 transition-all"
-                                                    >
-                                                        Duyệt ngay
-                                                    </button>
-                                                    <button onClick={() => handleReject(ass)} title="Từ chối yêu cầu" className="p-2 text-zinc-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg transition-colors">
-                                                        <Trash2 size={15} />
-                                                    </button>
+                                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                                            <span className="text-xs font-black text-zinc-900 dark:text-white truncate">{perfectMatch.code}</span>
+                                                            {perfectMatch.production_code && (
+                                                                <span className="px-1.5 py-0.5 bg-amber-50 dark:bg-amber-900/30 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/50 rounded text-[9px] font-bold" title="Mã phụ sản xuất">
+                                                                    Mã phụ: {perfectMatch.production_code}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <div className="text-[9px] text-zinc-600 dark:text-zinc-400 font-medium truncate mt-0.5">{perfectMatch.product_names?.join(', ') || '---'}</div>
+                                                        {perfectMatch.tags && perfectMatch.tags.length > 0 && (
+                                                            <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                                                                <TagDisplay
+                                                                    tags={perfectMatch.tags}
+                                                                    variant="compact"
+                                                                    placeholderMap={{ '@': perfectMatch.product_skus?.[0] || '' }}
+                                                                />
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                    <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                                                        <button 
+                                                            onClick={() => handleApprove(ass, perfectMatch.id)} 
+                                                            disabled={!!actionLoading} 
+                                                            className={`px-3.5 py-2 rounded-xl text-[10px] font-black uppercase shadow-sm active:scale-95 transition-all cursor-pointer ${btnStyle}`}
+                                                        >
+                                                            {btnLabel}
+                                                        </button>
+                                                        <button onClick={() => handleReject(ass)} title="Từ chối yêu cầu" className="p-2 text-zinc-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg transition-colors">
+                                                            <Trash2 size={15} />
+                                                        </button>
+                                                    </div>
                                                 </div>
                                             </div>
-                                        ) : effectiveHasMatches ? (
+                                            )
+                                        })() : effectiveHasMatches ? (
                                             <div className="p-2.5 bg-blue-50/50 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900/30 rounded-xl space-y-1.5">
                                                 <div className="flex items-center justify-between px-1">
                                                     <span className="text-[9px] font-black text-blue-600 dark:text-blue-400 uppercase tracking-wider flex items-center gap-1">
-                                                        <Info size={11} /> {effectiveMatchedLots.length} Lô trùng STT:
+                                                        <Info size={11} /> {effectiveMatchedLots.length} Lô trùng STT (chọn lô để duyệt):
                                                     </span>
                                                     <div className="flex items-center gap-1">
                                                         <button onClick={() => startEdit(ass)} title="Sửa STT/Vị trí" className="p-1 text-zinc-400 hover:text-blue-500 transition-colors"><Edit2 size={12} /></button>
                                                         <button onClick={() => handleReject(ass)} title="Từ chối" className="p-1 text-zinc-400 hover:text-red-500 transition-colors"><Trash2 size={12} /></button>
                                                     </div>
                                                 </div>
-                                                <div className="grid grid-cols-1 gap-1.5 max-h-[160px] overflow-y-auto pr-1 scrollbar-thin">
+                                                <div className="grid grid-cols-1 gap-1.5 max-h-[180px] overflow-y-auto pr-1 scrollbar-thin">
                                                     {effectiveMatchedLots.map(l => {
                                                         const lotPositions = getLotPositions(l)
                                                         const posCodes = lotPositions.map(p => p.code).filter(Boolean).join(', ')
-                                                        const targetPosCode = manualEdits[ass.id]?.position_code || ass.position?.code
-                                                        const isAtTargetPos = posCodes && posCodes === targetPosCode
+                                                        const lotMv = classifyAssignmentMovement({
+                                                            currentPositions: lotPositions,
+                                                            targetPosId: targetPos.id,
+                                                            targetPosCode: targetPos.code,
+                                                            hallByPosId,
+                                                            hallByPosCode,
+                                                        })
+
+                                                        const rowBorder =
+                                                            lotMv.kind === 'rack_to_hall'
+                                                                ? 'border-rose-400 dark:border-rose-700 bg-rose-50/40 dark:bg-rose-950/20 hover:border-rose-600'
+                                                                : 'border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:border-blue-500'
+
+                                                        const rowBtnStyle =
+                                                            lotMv.kind === 'rack_to_hall'
+                                                                ? 'bg-rose-600 group-hover:bg-rose-700'
+                                                                : lotMv.kind === 'rack_to_rack'
+                                                                ? 'bg-amber-600 group-hover:bg-amber-700'
+                                                                : lotMv.kind === 'hall_to_rack'
+                                                                ? 'bg-sky-600 group-hover:bg-sky-700'
+                                                                : 'bg-blue-600 group-hover:bg-blue-700'
+
+                                                        const rowBtnText =
+                                                            lotMv.kind === 'rack_to_hall'
+                                                                ? '⚠️ Kệ → Sảnh'
+                                                                : lotMv.kind === 'rack_to_rack'
+                                                                ? 'Duyệt Kệ → Kệ'
+                                                                : lotMv.kind === 'hall_to_rack'
+                                                                ? 'Duyệt Sảnh → Kệ'
+                                                                : 'Duyệt'
 
                                                         return (
                                                             <button 
                                                                 key={l.id} 
                                                                 onClick={() => handleApprove(ass, l.id)} 
                                                                 disabled={!!actionLoading}
-                                                                className="w-full text-left p-2.5 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 hover:border-blue-500 rounded-lg transition-all flex items-center justify-between gap-3 group"
+                                                                className={`w-full text-left p-2.5 border rounded-lg transition-all flex items-center justify-between gap-3 group cursor-pointer ${rowBorder}`}
                                                             >
                                                                 <div className="min-w-0 flex-1">
-                                                                    <div className="flex items-center gap-2 flex-wrap">
+                                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                                        {renderMovementBadge(lotMv)}
                                                                         <span className="text-[8px] font-bold px-1.5 py-0.5 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded">
                                                                             SX: {safeFormatDate(l.inbound_date || l.created_at)}
                                                                         </span>
@@ -427,12 +848,12 @@ export function PendingAssignmentsList({
                                                                         )}
                                                                         {posCodes ? (
                                                                             <span className={`px-1.5 py-0.5 text-[8px] font-black rounded border flex items-center gap-1 shrink-0 ${
-                                                                                isAtTargetPos 
-                                                                                    ? 'bg-blue-100 dark:bg-blue-900/40 text-blue-800 dark:text-blue-300 border-blue-300 dark:border-blue-700/60'
+                                                                                lotMv.sourceType === 'hall'
+                                                                                    ? 'bg-sky-100 dark:bg-sky-900/40 text-sky-800 dark:text-sky-300 border-sky-300 dark:border-sky-700/60'
                                                                                     : 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700/60'
                                                                             }`}>
-                                                                                <MapPin size={9} className={isAtTargetPos ? 'text-blue-600' : 'text-amber-600 dark:text-amber-400'} />
-                                                                                {isAtTargetPos ? `Đã ở vị trí: ${posCodes}` : `Vị trí: ${posCodes}`}
+                                                                                {lotMv.sourceType === 'hall' ? <Flag size={9} /> : <MapPin size={9} />}
+                                                                                <span>{lotMv.sourceType === 'hall' ? `Ở Sảnh: ${posCodes}` : `Trên Kệ: ${posCodes}`}</span>
                                                                             </span>
                                                                         ) : (
                                                                             <span className="px-1.5 py-0.5 bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300 text-[8px] font-black rounded border border-emerald-300 dark:border-emerald-700/60 shrink-0">
@@ -453,12 +874,8 @@ export function PendingAssignmentsList({
                                                                         </div>
                                                                     )}
                                                                 </div>
-                                                                <span className={`px-2.5 py-1 text-white rounded-md text-[9px] font-black uppercase shrink-0 transition-colors shadow-sm ${
-                                                                    posCodes && !isAtTargetPos
-                                                                        ? 'bg-amber-600 group-hover:bg-amber-700'
-                                                                        : 'bg-blue-600 group-hover:bg-blue-700'
-                                                                }`}>
-                                                                    {posCodes && !isAtTargetPos ? 'Duyệt chuyển' : 'Duyệt'}
+                                                                <span className={`px-2.5 py-1 text-white rounded-md text-[9px] font-black uppercase shrink-0 transition-colors shadow-sm ${rowBtnStyle}`}>
+                                                                    {rowBtnText}
                                                                 </span>
                                                             </button>
                                                         )

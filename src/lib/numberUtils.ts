@@ -180,3 +180,18 @@ export function roundQuantity(val: number | string | null | undefined, decimals:
 export function isQuantityEqual(a: number | null | undefined, b: number | null | undefined, epsilon: number = 0.0001): boolean {
     return Math.abs((a || 0) - (b || 0)) < epsilon
 }
+
+/**
+ * Chuẩn hóa khóa STT để so sánh trùng lặp chính xác (ví dụ: "0105" và "105", "a020" và "A20" đều khớp nhau).
+ */
+export function normalizeSttKey(sttStr: string | number | null | undefined): string {
+    if (sttStr === null || sttStr === undefined) return ''
+    const trimmed = String(sttStr).trim().toUpperCase()
+    if (!trimmed) return ''
+
+    const encoded = encodeSTT(trimmed)
+    if (encoded !== null && !isNaN(encoded)) {
+        return `ENC:${encoded}`
+    }
+    return `RAW:${trimmed}`
+}

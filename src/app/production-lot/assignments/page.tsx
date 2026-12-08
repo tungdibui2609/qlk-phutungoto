@@ -7,7 +7,7 @@ import {
     CheckCircle2, MapPin, Hash, Calendar, Loader2, 
     Link as LinkIcon, AlertCircle, Trash2, Check, X, XCircle,
     ArrowRight, Package, Search, Filter, RefreshCcw,
-    AlertTriangle, Edit2, Save, ChevronDown, Clock, History, Info, Plus, Download
+    AlertTriangle, Edit2, Save, ChevronDown, Clock, History, Info, Plus, Download, Flag
 } from 'lucide-react'
 import { useToast } from '@/components/ui/ToastProvider'
 import { useSystem } from '@/contexts/SystemContext'
@@ -17,15 +17,19 @@ import { vi } from 'date-fns/locale'
 import { exportAssignmentHistoryToExcel } from '@/lib/assignmentExcelExport'
 import { extractWeightFromName } from '@/lib/unitConversion'
 import { logActivity } from '@/lib/audit'
+import { confirmNotedPositionsBeforeAssign } from '@/lib/positionNotesGuard'
 import { decodeSTT, encodeSTT } from '@/lib/numberUtils'
 import { TagDisplay } from '@/components/lots/TagDisplay'
 
 import {
     type PendingAssignment,
     type Lot,
+    type HallZoneInfo,
     extractLotTags,
     safeFormatDate,
     getLotDateStr,
+    resolvePositionHallInfo,
+    classifyAssignmentMovement,
 } from './_components/helpers'
 import { PendingAssignmentsList } from './_components/PendingAssignmentsList'
 import { AssignmentHistorySection } from './_components/AssignmentHistorySection'
@@ -75,6 +79,8 @@ export default function AssignmentApprovalPage() {
     
     // Global positions for manual join
     const [allPositions, setAllPositions] = useState<any[]>([])
+    const [hallByPosId, setHallByPosId] = useState<Record<string, HallZoneInfo>>({})
+    const [hallByPosCode, setHallByPosCode] = useState<Record<string, HallZoneInfo>>({})
     
     // Orphaned positions state
     const [orphanedPositions, setOrphanedPositions] = useState<any[]>([])
@@ -97,6 +103,13 @@ export default function AssignmentApprovalPage() {
         }
         const found = allPositions.filter(p => p.lot_id === lot.id)
         return found.map(p => ({ id: p.id, code: p.code }))
+    }
+
+    // Kiểm tra lô hàng đã có vị trí TRÊN KỆ chưa (lô ở Zone Sảnh chưa được tính là đã lên kệ)
+    const hasRackPlacement = (lot: Lot | undefined | null) => {
+        const positions = getLotPositions(lot)
+        if (positions.length === 0) return false
+        return positions.some(p => !resolvePositionHallInfo(p.id, p.code, hallByPosId, hallByPosCode))
     }
 
     // Danh sách các yêu cầu không tìm thấy lô hàng tương ứng (mục lỗi/rác)
@@ -236,13 +249,110 @@ export default function AssignmentApprovalPage() {
                 })
             }
 
-            // 3. Keep allPositions updated for dropdowns and edits
-            const { data: allPosData } = await (supabase.from('positions') as any)
-                .select('id, code, lot_id, lots!fk_positions_lot_id(id, code, daily_seq)')
-                .eq('system_type', currentSystem.code)
-                .limit(10000) // Support up to 10k positions to avoid limit 1000 issue
+            // 3. Keep allPositions updated for dropdowns and edits (phân trang 1.000 dòng cho kho > 7.000 vị trí)
+            const fetchPaged = async (buildQuery: (from: number, to: number) => any) => {
+                const rows: any[] = []
+                let from = 0
+                const pageSize = 1000
+                while (true) {
+                    const { data, error } = await buildQuery(from, from + pageSize - 1)
+                    if (error) throw error
+                    if (!data || data.length === 0) break
+                    rows.push(...data)
+                    if (data.length < pageSize) break
+                    from += pageSize
+                }
+                return rows
+            }
+
+            const [allPosData, rawZonesData] = await Promise.all([
+                fetchPaged((from, to) =>
+                    (supabase.from('positions') as any)
+                        .select('id, code, lot_id, lots!fk_positions_lot_id(id, code, daily_seq)')
+                        .eq('system_type', currentSystem.code)
+                        .order('id', { ascending: true })
+                        .range(from, to)
+                ),
+                fetchPaged((from, to) =>
+                    (supabase.from('zones') as any)
+                        .select('id, name, code, parent_id, is_hall')
+                        .eq('system_type', currentSystem.code)
+                        .order('id', { ascending: true })
+                        .range(from, to)
+                )
+            ])
             const safePosData = allPosData || []
             setAllPositions(safePosData)
+
+            // 3b. Xác định toàn bộ vị trí thuộc Zone gắn cờ Sảnh (is_hall === true tại /warehouses, bao gồm cả các zone con bên trong Sảnh)
+            const zonesList = rawZonesData || []
+            const hallRootZones = zonesList.filter((z: any) => Boolean(z.is_hall))
+            const zoneToHallInfo: Record<string, HallZoneInfo> = {}
+
+            hallRootZones.forEach((hall: any) => {
+                const info: HallZoneInfo = {
+                    hallId: hall.id,
+                    hallName: hall.name || hall.code || 'Sảnh'
+                }
+                const descendants = new Set<string>([hall.id])
+                let added = true
+                while (added) {
+                    added = false
+                    for (const z of zonesList) {
+                        if (z.parent_id && descendants.has(z.parent_id) && !descendants.has(z.id)) {
+                            descendants.add(z.id)
+                            added = true
+                        }
+                    }
+                }
+                descendants.forEach(zId => {
+                    if (!zoneToHallInfo[zId]) {
+                        zoneToHallInfo[zId] = info
+                    }
+                })
+            })
+
+            const allHallZoneIds = Object.keys(zoneToHallInfo)
+            const nextHallByPosId: Record<string, HallZoneInfo> = {}
+            const nextHallByPosCode: Record<string, HallZoneInfo> = {}
+
+            if (allHallZoneIds.length > 0) {
+                const hallZonePositions: any[] = []
+                for (let i = 0; i < allHallZoneIds.length; i += 80) {
+                    const zChunk = allHallZoneIds.slice(i, i + 80)
+                    const zpChunkRows = await fetchPaged((from, to) =>
+                        (supabase.from('zone_positions') as any)
+                            .select('zone_id, position_id')
+                            .in('zone_id', zChunk)
+                            .order('position_id', { ascending: true })
+                            .order('zone_id', { ascending: true })
+                            .range(from, to)
+                    )
+                    hallZonePositions.push(...zpChunkRows)
+                }
+
+                const codeByPosId = new Map<string, string>()
+                safePosData.forEach((p: any) => {
+                    if (p?.id && p?.code) codeByPosId.set(p.id, p.code)
+                })
+                Object.entries(posMap).forEach(([id, code]) => {
+                    if (id && code && !codeByPosId.has(id)) codeByPosId.set(id, code)
+                })
+
+                hallZonePositions.forEach((zp: any) => {
+                    const hInfo = zoneToHallInfo[zp.zone_id]
+                    if (zp?.position_id && hInfo) {
+                        nextHallByPosId[zp.position_id] = hInfo
+                        const pCode = codeByPosId.get(zp.position_id)
+                        if (pCode) {
+                            nextHallByPosCode[pCode.trim().toUpperCase()] = hInfo
+                        }
+                    }
+                })
+            }
+
+            setHallByPosId(nextHallByPosId)
+            setHallByPosCode(nextHallByPosCode)
 
             // 4. Manual Join Assignments with prioritized posMap
             const enrichedAssignments = assignments.map((ass: any) => ({
@@ -768,11 +878,70 @@ export default function AssignmentApprovalPage() {
             
             // If it's already somewhere else, we must unbind it first
             const otherPlacements = (currentPlacements || []).filter((p: any) => p.id !== targetPosId)
+            const movement = classifyAssignmentMovement({
+                currentPositions: otherPlacements,
+                targetPosId,
+                targetPosCode: targetPosInfo?.code || manual?.position_code || ass.position?.code || '',
+                hallByPosId,
+                hallByPosCode,
+            })
+            const matchedLotInfo = lotsInDay.find(l => l.id === lotId)
+            const lotDisplayLabel = matchedLotInfo
+                ? `${matchedLotInfo.code} (STT #${decodeSTT(targetStt)})`
+                : `STT #${decodeSTT(targetStt)}`
+
+            // 3.1. Cảnh báo nếu vị trí đích đang có ghi chú trên sơ đồ kho (kiểm tra trước khi gỡ vị trí cũ)
+            const confirmedNotedPos = await confirmNotedPositionsBeforeAssign({
+                systemCode: currentSystem?.code,
+                positionIds: [targetPosId],
+                positionCodeById: targetPosInfo?.code ? { [targetPosId]: targetPosInfo.code } : undefined,
+                showConfirm,
+                actionLabel: 'duyệt và gán LOT vào',
+            })
+            if (!confirmedNotedPos) {
+                setActionLoading(null)
+                return
+            }
+
             if (otherPlacements.length > 0) {
-                const confirmed = await showConfirm(`Lô hàng này đang được ghi nhận ở vị trí: ${otherPlacements.map((p: any) => p.code).join(', ')}. Bạn có muốn chuyển nó sang vị trí mới (${targetPosInfo?.code || '---'}) không?`)
-                if (!confirmed) {
-                    setActionLoading(null) // Reset loading state
-                    return // EXIT GRACEFULLY
+                // Nếu từ Zone Sảnh chuyển lên Kệ (hall_to_rack): đây là luồng vận hành bình thường -> duyệt mượt không chặn popup,
+                // chỉ bật thông báo xác nhận rõ ràng cho các luồng nhạy cảm (đặc biệt là Đang trên Kệ -> Lên/Ra Sảnh, hoặc Kệ -> Kệ, Sảnh -> Sảnh)
+                if (movement.kind === 'rack_to_hall') {
+                    const confirmed = await showConfirm(
+                        `⚠️ CẢNH BÁO: CHUYỂN LOT TỪ TRÊN KỆ LÊN SẢNH!\n\n` +
+                        `• Lô hàng: ${lotDisplayLabel}\n` +
+                        `• Đang ở TRÊN KỆ: ${movement.sourceRackCodes.join(', ')}\n` +
+                        `• Chuyển tới ZONE SẢNH${movement.targetHallName ? ` (${movement.targetHallName})` : ''}: ${targetPosInfo?.code || '---'}\n\n` +
+                        `Lô hàng này đang nằm trên kệ lưu trữ. Bạn có chắc chắn muốn gỡ khỏi kệ để đưa ra khu vực Sảnh không?`
+                    )
+                    if (!confirmed) {
+                        setActionLoading(null)
+                        return
+                    }
+                } else if (movement.kind === 'rack_to_rack') {
+                    const confirmed = await showConfirm(
+                        `🔄 XÁC NHẬN CHUYỂN VỊ TRÍ TRÊN KỆ (KỆ → KỆ):\n\n` +
+                        `• Lô hàng: ${lotDisplayLabel}\n` +
+                        `• Từ kệ hiện tại: ${movement.sourcePosCodes.join(', ')}\n` +
+                        `• Sang kệ mới: ${targetPosInfo?.code || '---'}\n\n` +
+                        `Bạn có chắc chắn muốn chuyển lô hàng sang kệ mới này không?`
+                    )
+                    if (!confirmed) {
+                        setActionLoading(null)
+                        return
+                    }
+                } else if (movement.kind === 'hall_to_hall') {
+                    const confirmed = await showConfirm(
+                        `🏳️ ĐỔI VỊ TRÍ TRONG SẢNH (SẢNH → SẢNH):\n\n` +
+                        `• Lô hàng: ${lotDisplayLabel}\n` +
+                        `• Từ vị trí Sảnh: ${movement.sourcePosCodes.join(', ')}\n` +
+                        `• Sang vị trí Sảnh: ${targetPosInfo?.code || '---'}${movement.targetHallName ? ` (${movement.targetHallName})` : ''}\n\n` +
+                        `Bạn có muốn cập nhật vị trí Sảnh mới cho lô hàng này không?`
+                    )
+                    if (!confirmed) {
+                        setActionLoading(null)
+                        return
+                    }
                 }
                 
                 // Unbind from all old positions
@@ -877,7 +1046,15 @@ export default function AssignmentApprovalPage() {
             }))
             setApprovedList(prev => [{ ...ass, status: finalStatus, position: { id: targetPosId, code: targetPosCode } }, ...prev])
 
-            showToast('Đã duyệt và ghi nhận vị trí thành công!', 'success')
+            if (movement.kind === 'hall_to_rack') {
+                showToast(`Đã duyệt đưa lô từ Sảnh (${movement.sourcePosCodes.join(', ')}) lên Kệ ${targetPosCode}!`, 'success')
+            } else if (movement.kind === 'rack_to_hall') {
+                showToast(`Đã chuyển lô từ Kệ (${movement.sourceRackCodes.join(', ')}) ra Sảnh ${targetPosCode}!`, 'warning')
+            } else if (movement.kind === 'rack_to_rack') {
+                showToast(`Đã chuyển lô từ Kệ ${movement.sourcePosCodes.join(', ')} sang Kệ ${targetPosCode}!`, 'success')
+            } else {
+                showToast('Đã duyệt và ghi nhận vị trí thành công!', 'success')
+            }
             fetchData(true) 
         } catch (e: any) {
             showToast(e.message || 'Có lỗi xảy ra', 'error')
@@ -1189,8 +1366,9 @@ export default function AssignmentApprovalPage() {
     const getApprovedCandidate = (ass: PendingAssignment, allowMove = false) => {
         const targetStt = manualEdits[ass.id]?.lot_stt || ass.lot_stt
         const allMatchedLotsRaw = lotsInDay.filter(l => l.daily_seq === targetStt)
-        const unassignedLots = allMatchedLotsRaw.filter(l => getLotPositions(l).length === 0)
-        const allMatchedLots = showOnlyUnassigned && unassignedLots.length > 0 ? unassignedLots : allMatchedLotsRaw
+        // Lô chưa lên kệ bao gồm cả lô chưa có vị trí VÀ lô đang nằm tạm ở Zone Sảnh
+        const notOnRackLots = allMatchedLotsRaw.filter(l => !hasRackPlacement(l))
+        const allMatchedLots = showOnlyUnassigned && notOnRackLots.length > 0 ? notOnRackLots : allMatchedLotsRaw
 
         // Khớp chính xác ngày sản xuất (inbound_date hoặc created_at) với ngày quét (production_date)
         const dateMatchedLots = allMatchedLots.filter(l => getLotDateStr(l) === ass.production_date)
@@ -1204,11 +1382,6 @@ export default function AssignmentApprovalPage() {
 
         if (!perfectMatch) {
             return null // Không có hoặc có nhiều hơn 1 lô cùng ngày -> cần người dùng duyệt thủ công
-        }
-
-        // Nếu không cho phép di chuyển vị trí (trong duyệt nhanh), lô phải chưa có vị trí
-        if (!allowMove && getLotPositions(perfectMatch).length > 0) {
-            return null
         }
 
         // Xác định vị trí đích
@@ -1225,6 +1398,27 @@ export default function AssignmentApprovalPage() {
             }
         }
 
+        const movement = classifyAssignmentMovement({
+            currentPositions: getLotPositions(perfectMatch),
+            targetPosId,
+            targetPosCode,
+            hallByPosId,
+            hallByPosCode,
+        })
+
+        // Trong chế độ Duyệt Nhanh tự động (allowMove = false):
+        // Cho phép gán mới (chưa có vị trí) VÀ cho phép chuyển từ Zone Sảnh lên Kệ (luồng bình thường).
+        // Chặn tự động với các luồng Kệ -> Sảnh, Kệ -> Kệ, hoặc Sảnh -> Sảnh để tránh nhảy nhầm kệ!
+        if (!allowMove) {
+            const isAllowedAutoFlow =
+                movement.kind === 'new_to_rack' ||
+                movement.kind === 'new_to_hall' ||
+                movement.kind === 'hall_to_rack'
+            if (!isAllowedAutoFlow) {
+                return null
+            }
+        }
+
         // Vị trí đích không được đang chứa một lô khác
         const targetPos = allPositions.find(p => p.id === targetPosId)
         if (targetPos?.lot_id && targetPos.lot_id !== perfectMatch.id) {
@@ -1236,11 +1430,12 @@ export default function AssignmentApprovalPage() {
             lot: perfectMatch,
             targetPosId,
             targetPosCode,
-            manual
+            manual,
+            movement,
         }
     }
 
-    // Số lượng yêu cầu hợp lệ có thể duyệt nhanh tự động (chính xác ngày, chưa có vị trí, vị trí trống)
+    // Số lượng yêu cầu hợp lệ có thể duyệt nhanh tự động (gán mới hoặc từ Sảnh lên Kệ, vị trí trống)
     const validBulkCount = useMemo(() => {
         let count = 0
         const seenLots = new Set<string>()
@@ -1255,7 +1450,7 @@ export default function AssignmentApprovalPage() {
             count++
         })
         return count
-    }, [pendingList, lotsInDay, manualEdits, showOnlyUnassigned, allPositions])
+    }, [pendingList, lotsInDay, manualEdits, showOnlyUnassigned, allPositions, hallByPosId, hallByPosCode])
 
     // Duyệt các yêu cầu đã chọn qua checkbox
     const handleBulkApprove = async () => {
@@ -1270,7 +1465,8 @@ export default function AssignmentApprovalPage() {
         }
 
         const selectedAsses = pendingList.filter(a => selectedIds.has(a.id))
-        const candidates: { ass: PendingAssignment, lot: Lot, targetPosId: string, targetPosCode: string, manual: any }[] = []
+        const candidates: ReturnType<typeof getApprovedCandidate>[] = []
+        const validCandidates: NonNullable<ReturnType<typeof getApprovedCandidate>>[] = []
         const seenLots = new Set<string>()
         const seenPositions = new Set<string>()
 
@@ -1280,12 +1476,13 @@ export default function AssignmentApprovalPage() {
                 seenLots.add(cand.lot.id)
                 seenPositions.add(cand.targetPosId)
                 candidates.push(cand)
+                validCandidates.push(cand)
             }
         }
 
-        const ambiguousCount = selectedAsses.length - candidates.length
+        const ambiguousCount = selectedAsses.length - validCandidates.length
 
-        if (candidates.length === 0) {
+        if (validCandidates.length === 0) {
             showToast(
                 `Không thể duyệt tự động: Các yêu cầu đã chọn (${selectedAsses.length}) bị trùng nhiều lô, sai ngày SX hoặc vị trí bị chiếm. Vui lòng bấm Duyệt trên từng thẻ!`,
                 'error'
@@ -1293,13 +1490,43 @@ export default function AssignmentApprovalPage() {
             return
         }
 
-        let confirmMsg = `Duyệt ${candidates.length} yêu cầu gán vị trí đã chọn?`
-        if (ambiguousCount > 0) {
-            confirmMsg = `Trong ${selectedAsses.length} yêu cầu đã chọn:\n• ${candidates.length} yêu cầu hợp lệ (đúng ngày SX, đúng STT, vị trí trống).\n• ${ambiguousCount} yêu cầu bị trùng STT/khác ngày/vị trí bận (cần duyệt thủ công).\n\nBạn có muốn duyệt ${candidates.length} yêu cầu hợp lệ này không?`
+        const rackToHallCands = validCandidates.filter(c => c.movement.kind === 'rack_to_hall')
+        const rackToRackCands = validCandidates.filter(c => c.movement.kind === 'rack_to_rack')
+        const hallToRackCands = validCandidates.filter(c => c.movement.kind === 'hall_to_rack')
+        const newAssignCands = validCandidates.filter(c => c.movement.kind === 'new_to_rack' || c.movement.kind === 'new_to_hall')
+
+        const summaryLines: string[] = []
+        if (newAssignCands.length > 0) summaryLines.push(`• ${newAssignCands.length} lô gán mới`)
+        if (hallToRackCands.length > 0) summaryLines.push(`• ${hallToRackCands.length} lô chuyển từ Sảnh lên Kệ (bình thường)`)
+        if (rackToRackCands.length > 0) summaryLines.push(`• 🔄 ${rackToRackCands.length} lô chuyển từ Kệ sang Kệ khác`)
+        if (rackToHallCands.length > 0) {
+            const warnPreview = rackToHallCands
+                .slice(0, 4)
+                .map(c => `  - STT #${decodeSTT(c.manual?.lot_stt || c.ass.lot_stt)}: Kệ ${c.movement.sourceRackCodes.join(', ')} → Sảnh ${c.targetPosCode}`)
+                .join('\n')
+            const moreWarn = rackToHallCands.length > 4 ? `\n  ...và ${rackToHallCands.length - 4} lô khác` : ''
+            summaryLines.push(`• ⚠️ CẢNH BÁO: ${rackToHallCands.length} lô ĐANG TRÊN KỆ chuyển LÊN SẢNH:\n${warnPreview}${moreWarn}`)
         }
+        if (ambiguousCount > 0) {
+            summaryLines.push(`• ${ambiguousCount} yêu cầu bị trùng nhiều lô / vị trí bận (bỏ qua, cần duyệt từng thẻ)`)
+        }
+
+        const headerTitle = rackToHallCands.length > 0
+            ? `⚠️ PHÁT HIỆN LÔ TRÊN KỆ CHUYỂN LÊN SẢNH!\nTrong ${selectedAsses.length} yêu cầu đã chọn:`
+            : `Xác nhận duyệt ${validCandidates.length} yêu cầu đã chọn:`
+        const confirmMsg = `${headerTitle}\n${summaryLines.join('\n')}\n\nBạn có chắc chắn muốn thực hiện duyệt không?`
 
         const confirmed = await showConfirm(confirmMsg)
         if (!confirmed) return
+
+        const confirmedNotedGroup = await confirmNotedPositionsBeforeAssign({
+            systemCode: currentSystem?.code,
+            positionIds: validCandidates.map(c => c.targetPosId),
+            positionCodeById: Object.fromEntries(validCandidates.map(c => [c.targetPosId, c.targetPosCode])),
+            showConfirm,
+            actionLabel: 'duyệt và gán LOT vào',
+        })
+        if (!confirmedNotedGroup) return
 
         setActionLoading('bulk-approve')
         try {
@@ -1310,8 +1537,8 @@ export default function AssignmentApprovalPage() {
 
             // Chạy song song từng đợt 4 yêu cầu để tăng tốc gấp 4-5 lần
             const chunkSize = 4
-            for (let i = 0; i < candidates.length; i += chunkSize) {
-                const chunk = candidates.slice(i, i + chunkSize)
+            for (let i = 0; i < validCandidates.length; i += chunkSize) {
+                const chunk = validCandidates.slice(i, i + chunkSize)
                 await Promise.all(chunk.map(async ({ ass, lot, targetPosId, targetPosCode, manual }) => {
                     try {
                         if (manual) {
@@ -1393,7 +1620,7 @@ export default function AssignmentApprovalPage() {
                 return l
             }))
 
-            showToast(`Đã duyệt thành công ${successCount}/${candidates.length} yêu cầu!`, successCount > 0 ? 'success' : 'error')
+            showToast(`Đã duyệt thành công ${successCount}/${validCandidates.length} yêu cầu!`, successCount > 0 ? 'success' : 'error')
             fetchData(true)
         } catch (e: any) {
             console.error('[BULK APPROVE] Error:', e)
@@ -1410,7 +1637,7 @@ export default function AssignmentApprovalPage() {
             return
         }
 
-        const candidates: { ass: PendingAssignment, lot: Lot, targetPosId: string, targetPosCode: string, manual: any }[] = []
+        const candidates: NonNullable<ReturnType<typeof getApprovedCandidate>>[] = []
         const seenLots = new Set<string>()
         const seenPositions = new Set<string>()
 
@@ -1428,8 +1655,25 @@ export default function AssignmentApprovalPage() {
             return
         }
 
-        const confirmed = await showConfirm(`Duyệt tự động ${candidates.length} yêu cầu hợp lệ này?`)
+        const hallToRackCount = candidates.filter(c => c.movement.kind === 'hall_to_rack').length
+        const newCount = candidates.length - hallToRackCount
+        const breakdownParts: string[] = []
+        if (newCount > 0) breakdownParts.push(`• ${newCount} lô gán mới`)
+        if (hallToRackCount > 0) breakdownParts.push(`• ${hallToRackCount} lô chuyển từ Sảnh lên Kệ`)
+
+        const confirmed = await showConfirm(
+            `Duyệt tự động ${candidates.length} yêu cầu hợp lệ này?\n${breakdownParts.join('\n')}`
+        )
         if (!confirmed) return
+
+        const confirmedNotedAuto = await confirmNotedPositionsBeforeAssign({
+            systemCode: currentSystem?.code,
+            positionIds: candidates.map(c => c.targetPosId),
+            positionCodeById: Object.fromEntries(candidates.map(c => [c.targetPosId, c.targetPosCode])),
+            showConfirm,
+            actionLabel: 'duyệt và gán LOT vào',
+        })
+        if (!confirmedNotedAuto) return
 
         setActionLoading('bulk')
         try {
@@ -1624,6 +1868,8 @@ export default function AssignmentApprovalPage() {
                         unmatchedPendingList={unmatchedPendingList}
                         lotsInDay={lotsInDay}
                         allPositions={allPositions}
+                        hallByPosId={hallByPosId}
+                        hallByPosCode={hallByPosCode}
                         pendingSearchTerm={pendingSearchTerm}
                         setPendingSearchTerm={setPendingSearchTerm}
                         showOnlyUnassigned={showOnlyUnassigned}
@@ -1654,6 +1900,8 @@ export default function AssignmentApprovalPage() {
                         historyList={historyList}
                         filteredHistory={filteredHistory}
                         historyLoading={historyLoading}
+                        hallByPosId={hallByPosId}
+                        hallByPosCode={hallByPosCode}
                         dateFilterType={dateFilterType}
                         setDateFilterType={setDateFilterType}
                         historyDateFrom={historyDateFrom}
@@ -1690,8 +1938,11 @@ export default function AssignmentApprovalPage() {
                                         l.production_code?.toLowerCase().includes(term) ||
                                         l.tags?.some(t => t.toLowerCase().includes(term))
                                 })
-                                .filter(l => showOnlyUnassigned ? !l.positions?.[0] : true)
-                                .map(lot => (
+                                .filter(l => showOnlyUnassigned ? !hasRackPlacement(l) : true)
+                                .map(lot => {
+                                const firstPos = lot.positions?.[0]
+                                const firstPosHall = firstPos ? resolvePositionHallInfo((firstPos as any).id, firstPos.code, hallByPosId, hallByPosCode) : null
+                                return (
                                 <div key={lot.id} className="p-4 bg-zinc-50/50 dark:bg-zinc-950 rounded-2xl border border-zinc-100 dark:border-zinc-800 hover:border-blue-200 dark:hover:border-blue-900 transition-all flex items-center justify-between group">
                                     <div className="flex items-center gap-4">
                                         <div className="w-10 h-10 bg-zinc-100 dark:bg-zinc-900 rounded-xl flex items-center justify-center font-black text-xs text-zinc-900 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-800 shadow-sm group-hover:bg-blue-600 group-hover:text-white group-hover:border-blue-600 transition-all">#{decodeSTT(lot.daily_seq)}</div>
@@ -1716,15 +1967,29 @@ export default function AssignmentApprovalPage() {
                                             )}
                                         </div>
                                     </div>
-                                    {lot.positions?.[0]?.code ? (
-                                        <div className="px-2.5 py-1 bg-emerald-100 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 text-[9px] font-black rounded-lg uppercase border border-emerald-200 dark:border-emerald-900/30">
-                                            {lot.positions[0].code}
-                                        </div>
+                                    {firstPos?.code ? (
+                                        firstPosHall ? (
+                                            <div
+                                                title={`Đang ở khu vực Sảnh: ${firstPosHall.hallName}`}
+                                                className="px-2.5 py-1 bg-indigo-100 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300 text-[9px] font-black rounded-lg uppercase border border-indigo-200 dark:border-indigo-800/50 flex items-center gap-1 shrink-0"
+                                            >
+                                                <Flag size={9} />
+                                                <span>Sảnh: {firstPos.code}</span>
+                                            </div>
+                                        ) : (
+                                            <div
+                                                title="Đang nằm trên kệ lưu trữ"
+                                                className="px-2.5 py-1 bg-emerald-100 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 text-[9px] font-black rounded-lg uppercase border border-emerald-200 dark:border-emerald-900/30 shrink-0"
+                                            >
+                                                Kệ: {firstPos.code}
+                                            </div>
+                                        )
                                     ) : (
-                                        <div className="w-2 h-2 rounded-full bg-zinc-200 dark:bg-zinc-800" />
+                                        <div className="w-2 h-2 rounded-full bg-zinc-200 dark:bg-zinc-800" title="Chưa có vị trí" />
                                     )}
                                 </div>
-                            ))}
+                                )
+                            })}
                         </div>
                     </div>
                 </div>
