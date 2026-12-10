@@ -108,6 +108,7 @@ export interface Database {
           system_type: string | null
           display_order: number | null
           is_hall: boolean | null
+          is_virtual: boolean | null
           company_id: string | null
         }
         Insert: {
@@ -120,6 +121,7 @@ export interface Database {
           system_type?: string | null
           display_order?: number | null
           is_hall?: boolean | null
+          is_virtual?: boolean | null
           company_id?: string | null
         }
         Update: {
@@ -132,6 +134,7 @@ export interface Database {
           system_type?: string | null
           display_order?: number | null
           is_hall?: boolean | null
+          is_virtual?: boolean | null
           company_id?: string | null
         }
       }

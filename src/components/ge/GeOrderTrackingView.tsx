@@ -280,7 +280,6 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
     const searchWrapRef = useRef<HTMLDivElement>(null)
     const [geStatusFilter, setGeStatusFilter] = useState<'all' | GeStatus>('all')
     const [orderTypeFilter, setOrderTypeFilter] = useState('all')
-    const [orderStatusFilter, setOrderStatusFilter] = useState('all')
     const [startDate, setStartDate] = useState(() => format(subDays(new Date(), 30), 'yyyy-MM-dd'))
     const [endDate, setEndDate] = useState(() => format(new Date(), 'yyyy-MM-dd'))
 
@@ -348,6 +347,7 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
             let query = (supabase.from(tableName) as any)
                 .select(`*, ${itemsSelect}, order_types(name)${partnerSelect}`)
                 .eq('system_code', systemType)
+                .eq('status', 'Completed')
                 .order('created_at', { ascending: false })
                 .limit(500)
 
@@ -793,7 +793,6 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
 
             if (geStatusFilter !== 'all' && ge.ge_status !== geStatusFilter) return false
             if (orderTypeFilter !== 'all' && order.order_type_id !== orderTypeFilter) return false
-            if (orderStatusFilter !== 'all' && order.status !== orderStatusFilter) return false
 
             if (tokens.length > 0) {
                 const partner = isInbound ? order.supplier?.name || '' : order.customer_name || ''
@@ -832,7 +831,7 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
 
             return true
         })
-    }, [orders, getEffectiveGe, geStatusFilter, orderTypeFilter, orderStatusFilter, searchQuery, isInbound, getOrderTypeName])
+    }, [orders, getEffectiveGe, geStatusFilter, orderTypeFilter, searchQuery, isInbound, getOrderTypeName])
 
     const stats = useMemo(() => {
         const counts = { total: orders.length, pending: 0, done: 0, issue: 0, not_required: 0 }
@@ -845,7 +844,7 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
 
     useEffect(() => {
         setCurrentPage(0)
-    }, [searchQuery, geStatusFilter, orderTypeFilter, orderStatusFilter, startDate, endDate])
+    }, [searchQuery, geStatusFilter, orderTypeFilter, startDate, endDate])
 
     const totalPages = Math.max(1, Math.ceil(filteredOrders.length / PAGE_SIZE))
     const pagedOrders = useMemo(() => {
@@ -1150,17 +1149,6 @@ export default function GeOrderTrackingView({ direction }: { direction: GeDirect
                                     {t.name}
                                 </option>
                             ))}
-                        </select>
-
-                        <select
-                            value={orderStatusFilter}
-                            onChange={(e) => setOrderStatusFilter(e.target.value)}
-                            className="h-9 px-2.5 text-xs rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 text-stone-700 dark:text-stone-200"
-                        >
-                            <option value="all">Mọi TT kho</option>
-                            <option value="Completed">Đã hoàn thành</option>
-                            <option value="Pending">Chờ xử lý</option>
-                            <option value="Cancelled">Đã hủy</option>
                         </select>
 
                         <div className="flex items-center gap-1">

@@ -7,6 +7,7 @@ export interface LocalZone extends DBZone {
     _status?: 'new' | 'modified' | 'deleted' | 'existing'
     display_order: number | null
     is_hall: boolean | null
+    is_virtual: boolean | null
     company_id: string | null
 }
 

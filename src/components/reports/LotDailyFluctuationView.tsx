@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { supabase } from '@/lib/supabaseClient'
 import { useSystem } from '@/contexts/SystemContext'
 import { useToast } from '@/components/ui/ToastProvider'
@@ -9,7 +9,7 @@ import {
     Activity, Calendar, Search, Filter, RefreshCw, Download,
     TrendingUp, TrendingDown, ArrowUpRight, Trash2, MapPin,
     PlusCircle, MinusCircle, ArrowRightLeft, User, Loader2,
-    ChevronDown, ChevronUp, Package, Boxes
+    ChevronDown, ChevronUp, Package, Boxes, Check, X
 } from 'lucide-react'
 import {
     fetchDailyFluctuation,
@@ -81,6 +81,26 @@ function formatQty(val: number): string {
     return Number(val.toFixed(3)).toLocaleString('vi-VN')
 }
 
+const CATEGORY_FILTER_OPTIONS: Array<{ value: FluctuationCategory; label: string }> = [
+    { value: 'create', label: 'Tạo LOT mới' },
+    { value: 'adjust_up', label: 'Bỏ thêm (+ số lượng)' },
+    { value: 'adjust_down', label: 'Bớt ra (- số lượng)' },
+    { value: 'adjust_mixed', label: 'Điều chỉnh hỗn hợp' },
+    { value: 'export', label: 'Đã xuất bán' },
+    { value: 'delete', label: 'Đã xóa LOT' },
+    { value: 'position_assign', label: 'Xếp vào vị trí' },
+    { value: 'position_unassign', label: 'Gỡ khỏi vị trí' },
+    { value: 'position_replace', label: 'Đổi LOT tại vị trí' },
+    { value: 'edit_info', label: 'Cập nhật thông tin' }
+]
+
+const CATEGORY_QUICK_PRESETS: Array<{ id: string; label: string; categories: FluctuationCategory[] }> = [
+    { id: 'all', label: 'Mọi biến động', categories: [] },
+    { id: 'increase', label: 'Tăng / Nhập', categories: ['create', 'adjust_up'] },
+    { id: 'decrease', label: 'Giảm / Xuất / Xóa', categories: ['adjust_down', 'export', 'delete'] },
+    { id: 'position', label: 'Thay đổi vị trí', categories: ['position_assign', 'position_unassign', 'position_replace'] }
+]
+
 export function LotDailyFluctuationView() {
     const { systemType, currentSystem } = useSystem()
     const { showToast } = useToast()
@@ -96,9 +116,79 @@ export function LotDailyFluctuationView() {
 
     // Filters
     const [searchTerm, setSearchTerm] = useState('')
-    const [categoryFilter, setCategoryFilter] = useState<string>('all')
+    const [selectedCategories, setSelectedCategories] = useState<FluctuationCategory[]>([])
+    const [isCategoryDropdownOpen, setIsCategoryDropdownOpen] = useState(false)
+    const categoryDropdownRef = useRef<HTMLDivElement>(null)
     const [performerFilter, setPerformerFilter] = useState<string>('all')
     const [showSummaryTable, setShowSummaryTable] = useState(true)
+
+    useEffect(() => {
+        if (!isCategoryDropdownOpen) return
+        const handleClickOutside = (event: MouseEvent) => {
+            if (categoryDropdownRef.current && !categoryDropdownRef.current.contains(event.target as Node)) {
+                setIsCategoryDropdownOpen(false)
+            }
+        }
+        const handleKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                setIsCategoryDropdownOpen(false)
+            }
+        }
+        document.addEventListener('mousedown', handleClickOutside)
+        document.addEventListener('keydown', handleKeyDown)
+        return () => {
+            document.removeEventListener('mousedown', handleClickOutside)
+            document.removeEventListener('keydown', handleKeyDown)
+        }
+    }, [isCategoryDropdownOpen])
+
+    const toggleCategory = useCallback((cat: FluctuationCategory) => {
+        setSelectedCategories(prev => {
+            const exists = prev.includes(cat)
+            const next = exists ? prev.filter(item => item !== cat) : [...prev, cat]
+            if (next.length >= CATEGORY_FILTER_OPTIONS.length) {
+                return []
+            }
+            return next
+        })
+    }, [])
+
+    const isPresetActive = useCallback((categories: FluctuationCategory[]) => {
+        if (categories.length === 0) return selectedCategories.length === 0
+        return (
+            selectedCategories.length === categories.length &&
+            categories.every(c => selectedCategories.includes(c))
+        )
+    }, [selectedCategories])
+
+    const categoryCounts = useMemo(() => {
+        const counts: Partial<Record<FluctuationCategory, number>> = {}
+        for (const ev of events) {
+            counts[ev.category] = (counts[ev.category] || 0) + 1
+        }
+        return counts
+    }, [events])
+
+    const categoryTriggerText = useMemo(() => {
+        if (selectedCategories.length === 0) return 'Mọi biến động'
+        if (selectedCategories.length === 1) {
+            return CATEGORY_FILTER_OPTIONS.find(o => o.value === selectedCategories[0])?.label || '1 biến động'
+        }
+        const matchedPreset = CATEGORY_QUICK_PRESETS.find(
+            p => p.categories.length > 0 && isPresetActive(p.categories)
+        )
+        if (matchedPreset) {
+            return `${matchedPreset.label} (${selectedCategories.length})`
+        }
+        return `Đã chọn ${selectedCategories.length} biến động`
+    }, [selectedCategories, isPresetActive])
+
+    const categoryTriggerTitle = useMemo(() => {
+        if (selectedCategories.length === 0) return 'Đang hiển thị mọi loại biến động'
+        return selectedCategories
+            .map(c => CATEGORY_FILTER_OPTIONS.find(o => o.value === c)?.label || c)
+            .join(', ')
+    }, [selectedCategories])
 
     const loadData = useCallback(async () => {
         if (!systemType) return
@@ -144,15 +234,10 @@ export function LotDailyFluctuationView() {
 
     const filteredEvents = useMemo(() => {
         const q = searchTerm.trim().toLowerCase()
+        const selectedCategorySet = selectedCategories.length > 0 ? new Set(selectedCategories) : null
         return events.filter(ev => {
-            if (categoryFilter === 'increase') {
-                if (!['create', 'adjust_up'].includes(ev.category)) return false
-            } else if (categoryFilter === 'decrease') {
-                if (!['adjust_down', 'export', 'delete'].includes(ev.category)) return false
-            } else if (categoryFilter === 'position') {
-                if (!['position_assign', 'position_unassign', 'position_replace'].includes(ev.category)) return false
-            } else if (categoryFilter !== 'all') {
-                if (ev.category !== categoryFilter) return false
+            if (selectedCategorySet && !selectedCategorySet.has(ev.category)) {
+                return false
             }
 
             if (performerFilter !== 'all') {
@@ -174,7 +259,7 @@ export function LotDailyFluctuationView() {
             )
             return matchLot || matchPos || matchDesc || matchProd
         })
-    }, [events, categoryFilter, performerFilter, searchTerm])
+    }, [events, selectedCategories, performerFilter, searchTerm])
 
     const filteredSummaries = useMemo(() => {
         return buildProductSummaries(filteredEvents)
@@ -343,24 +428,155 @@ export function LotDailyFluctuationView() {
                         />
                     </div>
 
-                    <div className="relative">
-                        <Filter className="absolute left-3.5 top-1/2 -translate-y-1/2 text-stone-400" size={16} />
-                        <select
-                            value={categoryFilter}
-                            onChange={e => setCategoryFilter(e.target.value)}
-                            className="w-full pl-10 pr-8 py-2 rounded-xl bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-sm focus:outline-none focus:border-orange-500 appearance-none cursor-pointer"
+                    <div className="relative" ref={categoryDropdownRef}>
+                        <button
+                            type="button"
+                            onClick={() => setIsCategoryDropdownOpen(prev => !prev)}
+                            title={categoryTriggerTitle}
+                            className={`w-full pl-10 pr-8 py-2 rounded-xl border text-sm text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                selectedCategories.length > 0
+                                    ? 'bg-orange-50/70 dark:bg-orange-950/30 border-orange-400 dark:border-orange-500/70 text-orange-800 dark:text-orange-200 font-semibold'
+                                    : 'bg-stone-50 dark:bg-slate-800 border-stone-200 dark:border-slate-700 text-stone-700 dark:text-stone-200'
+                            } ${isCategoryDropdownOpen ? 'ring-2 ring-orange-500/20 border-orange-500' : ''}`}
                         >
-                            <option value="all">Mọi biến động</option>
-                            <option value="increase">Chỉ xem Tăng / Nhập thêm</option>
-                            <option value="decrease">Chỉ xem Giảm / Xuất / Xóa</option>
-                            <option value="create">Tạo LOT mới</option>
-                            <option value="adjust_up">Bỏ thêm (+ số lượng)</option>
-                            <option value="adjust_down">Bớt ra (- số lượng)</option>
-                            <option value="export">Đã xuất bán</option>
-                            <option value="delete">Đã xóa LOT</option>
-                            <option value="position">Thay đổi vị trí</option>
-                        </select>
-                        <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 pointer-events-none" size={15} />
+                            <Filter
+                                className={`absolute left-3.5 top-1/2 -translate-y-1/2 ${
+                                    selectedCategories.length > 0 ? 'text-orange-500' : 'text-stone-400'
+                                }`}
+                                size={16}
+                            />
+                            <span className="truncate">{categoryTriggerText}</span>
+                            {selectedCategories.length > 0 && (
+                                <span
+                                    role="button"
+                                    tabIndex={0}
+                                    title="Xóa bộ lọc biến động"
+                                    onClick={e => {
+                                        e.stopPropagation()
+                                        setSelectedCategories([])
+                                    }}
+                                    onKeyDown={e => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                            e.preventDefault()
+                                            e.stopPropagation()
+                                            setSelectedCategories([])
+                                        }
+                                    }}
+                                    className="p-0.5 rounded-full hover:bg-orange-200/70 dark:hover:bg-orange-900/50 text-orange-600 dark:text-orange-300 transition-colors shrink-0"
+                                >
+                                    <X size={13} />
+                                </span>
+                            )}
+                        </button>
+                        <ChevronDown
+                            className={`absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 pointer-events-none transition-transform ${
+                                isCategoryDropdownOpen ? 'rotate-180 text-orange-500' : ''
+                            }`}
+                            size={15}
+                        />
+
+                        {isCategoryDropdownOpen && (
+                            <div className="absolute left-0 right-0 md:right-auto md:w-[320px] z-40 mt-1.5 bg-white dark:bg-slate-900 rounded-xl border border-stone-200 dark:border-slate-700 shadow-xl overflow-hidden">
+                                {/* Chọn nhanh */}
+                                <div className="p-2.5 bg-stone-50/90 dark:bg-slate-800/70 border-b border-stone-200 dark:border-slate-700">
+                                    <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400 dark:text-stone-500 mb-1.5">
+                                        Chọn nhanh
+                                    </div>
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {CATEGORY_QUICK_PRESETS.map(presetItem => {
+                                            const active = isPresetActive(presetItem.categories)
+                                            return (
+                                                <button
+                                                    key={presetItem.id}
+                                                    type="button"
+                                                    onClick={() => setSelectedCategories(presetItem.categories)}
+                                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                                                        active
+                                                            ? 'bg-orange-500 text-white shadow-sm'
+                                                            : 'bg-white dark:bg-slate-900 text-stone-600 dark:text-stone-300 border border-stone-200 dark:border-slate-700 hover:border-orange-300 dark:hover:border-orange-600'
+                                                    }`}
+                                                >
+                                                    {presetItem.label}
+                                                </button>
+                                            )
+                                        })}
+                                    </div>
+                                </div>
+
+                                {/* Danh sách checkbox từng biến động */}
+                                <div className="max-h-72 overflow-y-auto p-1.5 space-y-0.5">
+                                    {CATEGORY_FILTER_OPTIONS.map(opt => {
+                                        const isChecked = selectedCategories.includes(opt.value)
+                                        const meta = CATEGORY_META[opt.value]
+                                        const count = categoryCounts[opt.value] || 0
+                                        return (
+                                            <button
+                                                key={opt.value}
+                                                type="button"
+                                                onClick={() => toggleCategory(opt.value)}
+                                                className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
+                                                    isChecked
+                                                        ? 'bg-orange-50 dark:bg-orange-950/30 text-orange-900 dark:text-orange-100 font-semibold'
+                                                        : 'text-stone-700 dark:text-stone-300 hover:bg-stone-100 dark:hover:bg-slate-800'
+                                                }`}
+                                            >
+                                                <div className="flex items-center gap-2.5 min-w-0">
+                                                    <span
+                                                        className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors ${
+                                                            isChecked
+                                                                ? 'bg-orange-500 border-orange-500 text-white'
+                                                                : 'bg-white dark:bg-slate-900 border-stone-300 dark:border-slate-600'
+                                                        }`}
+                                                    >
+                                                        {isChecked && <Check size={11} strokeWidth={3} />}
+                                                    </span>
+                                                    <span className={`inline-flex items-center justify-center p-1 rounded border shrink-0 ${meta.badgeClass}`}>
+                                                        {meta.icon}
+                                                    </span>
+                                                    <span className="truncate">{opt.label}</span>
+                                                </div>
+                                                <span
+                                                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold shrink-0 ${
+                                                        count > 0
+                                                            ? 'bg-stone-100 dark:bg-slate-800 text-stone-600 dark:text-stone-300'
+                                                            : 'text-stone-400 dark:text-stone-600'
+                                                    }`}
+                                                >
+                                                    {count}
+                                                </span>
+                                            </button>
+                                        )
+                                    })}
+                                </div>
+
+                                {/* Chân dropdown */}
+                                <div className="px-3 py-2 bg-stone-50/90 dark:bg-slate-800/70 border-t border-stone-200 dark:border-slate-700 flex items-center justify-between text-[11px]">
+                                    <span className="text-stone-500 dark:text-stone-400 font-medium">
+                                        {selectedCategories.length === 0
+                                            ? 'Đang xem mọi biến động'
+                                            : `Đang chọn ${selectedCategories.length}/${CATEGORY_FILTER_OPTIONS.length} loại`}
+                                    </span>
+                                    <div className="flex items-center gap-2">
+                                        {selectedCategories.length > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setSelectedCategories([])}
+                                                className="font-bold text-stone-500 hover:text-stone-800 dark:hover:text-stone-200 cursor-pointer"
+                                            >
+                                                Bỏ lọc
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsCategoryDropdownOpen(false)}
+                                            className="px-2.5 py-1 rounded-lg bg-orange-500 hover:bg-orange-600 text-white font-bold cursor-pointer"
+                                        >
+                                            Xong
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
                     </div>
 
                     <div className="relative">
@@ -379,6 +595,43 @@ export function LotDailyFluctuationView() {
                         <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 pointer-events-none" size={15} />
                     </div>
                 </div>
+
+                {/* Hiển thị nhanh các biến động đang tích chọn */}
+                {selectedCategories.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <span className="text-[11px] font-bold text-stone-400 dark:text-stone-500 mr-1">
+                            Đang lọc:
+                        </span>
+                        {selectedCategories.map(cat => {
+                            const meta = CATEGORY_META[cat]
+                            const opt = CATEGORY_FILTER_OPTIONS.find(o => o.value === cat)
+                            return (
+                                <span
+                                    key={cat}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${meta.badgeClass}`}
+                                >
+                                    {meta.icon}
+                                    <span>{opt?.label || meta.label}</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleCategory(cat)}
+                                        title={`Bỏ chọn ${opt?.label || meta.label}`}
+                                        className="ml-0.5 hover:opacity-70 cursor-pointer"
+                                    >
+                                        <X size={11} />
+                                    </button>
+                                </span>
+                            )
+                        })}
+                        <button
+                            type="button"
+                            onClick={() => setSelectedCategories([])}
+                            className="text-[11px] font-bold text-stone-500 hover:text-orange-600 dark:hover:text-orange-400 underline underline-offset-2 ml-1 cursor-pointer"
+                        >
+                            Xóa tất cả
+                        </button>
+                    </div>
+                )}
             </div>
 
             {/* 4 Thẻ KPI Tổng quan */}

@@ -183,6 +183,7 @@ export function useProductForm({ initialData, isEditMode, readOnly }: UseProduct
             const { data } = await supabase
                 .from('products')
                 .select('sku')
+                .eq('system_type', systemType)
                 .ilike('sku', searchPattern)
                 .order('created_at', { ascending: false })
                 .limit(1)
@@ -363,7 +364,16 @@ export function useProductForm({ initialData, isEditMode, readOnly }: UseProduct
             router.push('/products')
             router.refresh()
         } catch (error: any) {
-            alert('Error: ' + error.message)
+            if (error?.code === '23505') {
+                const msg = String(error.message || '')
+                if (msg.includes('internal_code')) {
+                    alert('Mã nội bộ sản phẩm đã tồn tại trong phân hệ kho này.')
+                } else {
+                    alert('Mã SKU sản phẩm đã tồn tại trong phân hệ kho này.')
+                }
+            } else {
+                alert('Error: ' + error.message)
+            }
         } finally {
             setLoading(false)
         }

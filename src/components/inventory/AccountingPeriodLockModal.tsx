@@ -170,6 +170,15 @@ export default function AccountingPeriodLockModal({
     const [unlockReason, setUnlockReason] = useState<string>('')
     const [unlocking, setUnlocking] = useState(false)
 
+    // Form khóa lại kỳ đã mở khóa
+    const [relockTarget, setRelockTarget] = useState<AccountingPeriod | null>(null)
+    const [relocking, setRelocking] = useState(false)
+    const [relockPendingWarning, setRelockPendingWarning] = useState<{
+        pendingInbound: number
+        pendingOutbound: number
+        message: string
+    } | null>(null)
+
     // Modal xem/sửa dữ liệu snapshot của 1 kỳ trong lịch sử
     const [inspectPeriodId, setInspectPeriodId] = useState<string | null>(null)
 
@@ -200,6 +209,8 @@ export default function AccountingPeriodLockModal({
             setPendingWarning(null)
             setUnlockTarget(null)
             setUnlockReason('')
+            setRelockTarget(null)
+            setRelockPendingWarning(null)
             setSuccessMsg(null)
         }
     }, [isOpen, systemType])
@@ -587,6 +598,46 @@ export default function AccountingPeriodLockModal({
             setErrorMsg(err?.message || 'Lỗi hệ thống khi mở khóa sổ')
         } finally {
             setUnlocking(false)
+        }
+    }
+
+    const handleRelockPeriod = async (forceConfirm = false) => {
+        if (!relockTarget) return
+        setRelocking(true)
+        setErrorMsg(null)
+        setSuccessMsg(null)
+        try {
+            const res = await fetch('/api/inventory/periods', {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    action: 'relock',
+                    periodId: relockTarget.id,
+                    forceConfirm,
+                }),
+            })
+            const data = await res.json()
+            if (res.status === 409 && data.requireConfirm) {
+                setRelockPendingWarning({
+                    pendingInbound: data.pendingInbound || 0,
+                    pendingOutbound: data.pendingOutbound || 0,
+                    message: data.error,
+                })
+                return
+            }
+            if (!data.ok) {
+                setErrorMsg(data.error || 'Không thể khóa lại kỳ sổ này')
+                return
+            }
+            setSuccessMsg(`Đã chốt khóa lại kỳ "${relockTarget.name}" (≤ ${formatDateVN(relockTarget.closing_date)}) với ${relockTarget.snapshot_count} dòng tồn đầu kỳ.`)
+            setRelockTarget(null)
+            setRelockPendingWarning(null)
+            await fetchPeriods()
+            onChanged?.()
+        } catch (err: any) {
+            setErrorMsg(err?.message || 'Lỗi hệ thống khi khóa lại sổ')
+        } finally {
+            setRelocking(false)
         }
     }
 
@@ -993,6 +1044,61 @@ export default function AccountingPeriodLockModal({
                         </div>
                     )}
 
+                    {/* Xác nhận khóa lại kỳ đã mở khóa */}
+                    {relockTarget && (
+                        <div className="p-4 rounded-xl border-2 border-amber-300 dark:border-amber-700 bg-amber-50/70 dark:bg-amber-950/20 space-y-3">
+                            <div className="flex items-center gap-2 text-sm font-bold text-amber-800 dark:text-amber-300">
+                                <Lock className="w-4 h-4" />
+                                <span>Chốt khóa lại kỳ: {relockTarget.name} (≤ {formatDateVN(relockTarget.closing_date)})</span>
+                            </div>
+                            <p className="text-xs text-stone-600 dark:text-stone-400">
+                                Hệ thống sẽ kích hoạt khóa lại chính kỳ này và giữ nguyên <strong>{relockTarget.snapshot_count} dòng tồn đầu kỳ</strong> đã lưu (không tạo kỳ trùng mới). Mọi phiếu có ngày ≤ <strong>{formatDateVN(relockTarget.closing_date)}</strong> sẽ bị khóa cứng trở lại.
+                            </p>
+                            {relockPendingWarning && (
+                                <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300 flex items-start gap-2">
+                                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                                    <div>
+                                        <div className="font-bold">Cảnh báo còn phiếu chưa duyệt (Pending)</div>
+                                        <p className="mt-0.5">{relockPendingWarning.message}</p>
+                                    </div>
+                                </div>
+                            )}
+                            <div className="flex justify-end gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setRelockTarget(null)
+                                        setRelockPendingWarning(null)
+                                    }}
+                                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
+                                >
+                                    Hủy
+                                </button>
+                                {relockPendingWarning ? (
+                                    <button
+                                        type="button"
+                                        disabled={relocking}
+                                        onClick={() => handleRelockPeriod(true)}
+                                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-amber-600 hover:bg-amber-700 text-white disabled:opacity-50 cursor-pointer"
+                                    >
+                                        {relocking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Lock className="w-3.5 h-3.5" />}
+                                        <span>Vẫn khóa lại (bỏ qua phiếu Pending)</span>
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        disabled={relocking}
+                                        onClick={() => handleRelockPeriod(false)}
+                                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-orange-600 hover:bg-orange-700 text-white disabled:opacity-50 cursor-pointer"
+                                    >
+                                        {relocking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Lock className="w-3.5 h-3.5" />}
+                                        <span>Xác nhận chốt khóa lại</span>
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
                     {/* Lịch sử khóa sổ */}
                     <div className="space-y-2.5">
                         <h4 className="text-sm font-bold text-stone-800 dark:text-stone-100 flex items-center gap-2">
@@ -1062,12 +1168,31 @@ export default function AccountingPeriodLockModal({
                                                         onClick={() => {
                                                             setUnlockTarget(p)
                                                             setUnlockReason('')
+                                                            setRelockTarget(null)
+                                                            setRelockPendingWarning(null)
                                                             setErrorMsg(null)
                                                         }}
                                                         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
                                                     >
                                                         <Unlock className="w-3.5 h-3.5" />
                                                         <span>Mở khóa sổ</span>
+                                                    </button>
+                                                )}
+
+                                                {canManage && p.status === 'unlocked' && (!activePeriod || p.closing_date > activePeriod.closing_date) && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setRelockTarget(p)
+                                                            setRelockPendingWarning(null)
+                                                            setUnlockTarget(null)
+                                                            setUnlockReason('')
+                                                            setErrorMsg(null)
+                                                        }}
+                                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-orange-600 hover:bg-orange-700 text-white shadow-2xs transition-colors cursor-pointer"
+                                                    >
+                                                        <Lock className="w-3.5 h-3.5" />
+                                                        <span>Khóa lại</span>
                                                     </button>
                                                 )}
                                             </div>

@@ -205,7 +205,10 @@ function parseTableWorksheet(worksheet: ExcelJS.Worksheet, fileName: string): Pa
         const productName = pick(row, 'productName')
         const sku = pick(row, 'sku')
         const lotCode = pick(row, 'lotCode')
-        const isEmptyPosition = !lotCode || foldText(lotCode) === '(trong)'
+        const hasLotColumn = columns.lotCode !== undefined
+        const isEmptyPosition = hasLotColumn
+            ? (!lotCode || foldText(lotCode) === '(trong)')
+            : (!productName && !sku && quantity === 0)
 
         rows.push({
             warehouse: pick(row, 'warehouse'),
@@ -289,6 +292,10 @@ function sumGridGrandTotal(worksheet: ExcelJS.Worksheet): number | null {
     let counted = 0
     const quantityCol = columns?.quantity ?? 5
     for (let r = (header?.rowNumber ?? 1) + 1; r <= worksheet.rowCount; r++) {
+        const firstCellText = foldText(cellText(worksheet.getRow(r).getCell(1)))
+        if (firstCellText === 'tong cong') {
+            break
+        }
         const qty = cellNumber(worksheet.getRow(r).getCell(quantityCol))
         if (qty === null) continue
         total += qty

@@ -47,6 +47,10 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
     const [masterTags, setMasterTags] = useState<MasterTagOption[]>([])
     const [simplePlanId, setSimplePlanId] = useState<string>('')
     const [simplePlans, setSimplePlans] = useState<Array<{ id: string; code: string; name: string; production_lot_code?: string | null; status?: string }>>([])
+    const [memberName, setMemberName] = useState<string>('')
+    const [memberOptions, setMemberOptions] = useState<Array<{ value: string; label: string; type?: string; id?: string }>>([])
+    const [productionId, setProductionId] = useState<string>('')
+    const [productions, setProductions] = useState<Array<{ id: string; code: string; name: string; status?: string; leader_name?: string | null }>>([])
     const [loadingData, setLoadingData] = useState(false)
     const [submitting, setSubmitting] = useState(false)
     const [syncingWithLot, setSyncingWithLot] = useState(false)
@@ -105,13 +109,15 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
         setImages([])
         setTargetUnit('')
         setSimplePlanId('')
+        setMemberName('')
+        setProductionId('')
         setCreatedAt(new Date().toISOString())
     }
 
     async function fetchData() {
         setLoadingData(true)
         try {
-            const [prodRes, suppRes, branchRes, unitRes, typeRes, catRes, plansRes, tagsRes] = await Promise.all([
+            const [prodRes, suppRes, branchRes, unitRes, typeRes, catRes, plansRes, tagsRes, membersRes, teamsRes, productionsRes] = await Promise.all([
                 supabase.from('products').select('*, product_units(unit_id, conversion_rate)').eq('system_type', systemCode).order('name'),
                 supabase.from('suppliers').select('*').eq('system_code', systemCode).order('name'),
                 supabase.from('branches').select('*').order('is_default', { ascending: false }).order('name'),
@@ -129,7 +135,27 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
                     .select('name, append_to_product_name')
                     .eq('system_code', systemCode === 'FROZEN' ? 'KHO_DONG_LANH' : systemCode === 'DRY' ? 'KHO_VAT_TU_BAO_BI' : systemCode)
                     .order('append_to_product_name', { ascending: false })
-                    .order('name', { ascending: true })
+                    .order('name', { ascending: true }),
+                hasModule('inbound_member')
+                    ? (supabase.from('construction_members') as any)
+                        .select('id, full_name')
+                        .eq('system_code', systemCode)
+                        .eq('is_active', true)
+                        .order('full_name', { ascending: true })
+                    : Promise.resolve({ data: [] }),
+                hasModule('inbound_member')
+                    ? (supabase.from('construction_teams') as any)
+                        .select('id, name')
+                        .eq('system_code', systemCode)
+                        .order('name', { ascending: true })
+                    : Promise.resolve({ data: [] }),
+                hasModule('inbound_production') && profile?.company_id
+                    ? (supabase.from('productions') as any)
+                        .select('id, code, name, status, leader_name')
+                        .eq('company_id', profile.company_id)
+                        .order('created_at', { ascending: false })
+                        .limit(200)
+                    : Promise.resolve({ data: [] })
             ])
 
             if (prodRes.data) setProducts(prodRes.data)
@@ -139,6 +165,13 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
             if (catRes && catRes.data) setCategories(catRes.data)
             if (plansRes && Array.isArray(plansRes.data)) setSimplePlans(plansRes.data)
             if (tagsRes && Array.isArray(tagsRes.data)) setMasterTags(tagsRes.data)
+            if (hasModule('inbound_member')) {
+                const opts: Array<{ value: string; label: string; type?: string; id?: string }> = []
+                ;(membersRes?.data || []).forEach((m: any) => opts.push({ value: m.full_name, label: `[Thành viên] ${m.full_name}`, type: 'member', id: m.id }))
+                ;(teamsRes?.data || []).forEach((t: any) => opts.push({ value: t.name, label: `[Đội] ${t.name}`, type: 'team', id: t.id }))
+                setMemberOptions(opts)
+            }
+            if (productionsRes && Array.isArray(productionsRes.data)) setProductions(productionsRes.data)
             const branchesData = branchRes.data as any[] || []
             setBranches(branchesData)
 
@@ -175,6 +208,8 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
                     }
                     setOrderTypeId(order.order_type_id || '')
                     setDescription(order.description || '')
+                    setMemberName(order.member_name || '')
+                    setProductionId(order.production_id || '')
                     if (Array.isArray(order.images)) setImages(order.images); else if (order.image_url) setImages([order.image_url])
                     const meta = order.metadata || {}
                     setVehicleNumber(meta.vehicleNumber || '')
@@ -230,6 +265,8 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
                     }
                     setOrderTypeId(srcOrder.order_type_id || '')
                     setDescription(srcOrder.description || '')
+                    setMemberName(srcOrder.member_name || '')
+                    setProductionId(srcOrder.production_id || '')
                     if (Array.isArray(srcOrder.images)) setImages(srcOrder.images)
                     const meta = srcOrder.metadata || {}
                     setVehicleNumber(meta.vehicleNumber || '')
@@ -397,6 +434,7 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
         setSubmitting(true)
         try {
             let orderId = editOrderId
+            const pickedProduction = productionId ? productions.find(p => p.id === productionId) : null
             const payload = {
                 supplier_id: supplierId || null,
                 supplier_address: supplierAddress,
@@ -404,6 +442,9 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
                 warehouse_name: warehouseName,
                 description,
                 order_type_id: orderTypeId || null,
+                member_name: memberName.trim() || null,
+                production_id: productionId || null,
+                production_code: pickedProduction?.code || null,
                 images,
                 updated_at: new Date().toISOString(),
                 metadata: (() => {
@@ -629,6 +670,8 @@ export function useInboundOrder({ isOpen, editOrderId, duplicateOrderId, initial
         images, setImages,
         targetUnit, setTargetUnit,
         simplePlanId, setSimplePlanId, simplePlans,
+        memberName, setMemberName, memberOptions,
+        productionId, setProductionId, productions,
         createdAt, setCreatedAt,
         products, suppliers, branches, units, orderTypes, categories, masterTags,
         loadingData, submitting, handleSubmit,

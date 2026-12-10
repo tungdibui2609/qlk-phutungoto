@@ -129,14 +129,16 @@ export default function OrderTypesPage() {
     async function handleSubmit(e: React.FormEvent) {
         e.preventDefault()
         try {
-            if (!formData.name || !formData.code) {
+            const trimmedName = formData.name.trim()
+            const trimmedCode = formData.code.trim().toUpperCase()
+            if (!trimmedName || !trimmedCode) {
                 showToast('Vui lòng điền đủ thông tin', 'error')
                 return
             }
 
             const payload: any = {
-                name: formData.name,
-                code: formData.code,
+                name: trimmedName,
+                code: trimmedCode,
                 scope: formData.scope,
                 description: formData.description,
                 company_id: profile?.company_id || null
@@ -164,7 +166,11 @@ export default function OrderTypesPage() {
             setIsModalOpen(false)
             fetchTypes()
         } catch (error: any) {
-            showToast(error.message, 'error')
+            if (error?.code === '23505') {
+                showToast(`Mã loại phiếu "${formData.code.trim().toUpperCase()}" đã tồn tại trong phân hệ này`, 'error')
+            } else {
+                showToast(error.message, 'error')
+            }
         }
     }
 

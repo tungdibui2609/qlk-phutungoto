@@ -688,7 +688,27 @@ export default function InboundOrderDetailModal({ order, onClose, onUpdate }: In
                                 {showPrintMenu && (
                                     <>
                                         <div className="fixed inset-0 z-10" onClick={() => setShowPrintMenu(false)} />
-                                        <div className="absolute bottom-full left-0 mb-2 w-56 bg-white dark:bg-zinc-800 rounded-lg shadow-xl border border-stone-200 dark:border-zinc-700 overflow-hidden z-20">
+                                        <div className="absolute bottom-full left-0 mb-2 w-60 bg-white dark:bg-zinc-800 rounded-lg shadow-xl border border-stone-200 dark:border-zinc-700 overflow-hidden z-20">
+                                            {hasModule('print_packaging_order') && (
+                                                <button
+                                                    onClick={() => {
+                                                        window.open(
+                                                            hasModule('print_a5_batch')
+                                                                ? `/print/packaging-order?id=${orderDetails.id}&kind=inbound&size=A5&autoPrint=1`
+                                                                : `/print/packaging-order?id=${orderDetails.id}&kind=inbound`,
+                                                            '_blank'
+                                                        )
+                                                        setShowPrintMenu(false)
+                                                    }}
+                                                    className="w-full px-4 py-3 text-left hover:bg-teal-50 dark:hover:bg-teal-950/30 flex items-center gap-3 text-stone-700 dark:text-gray-200 border-b border-stone-100 dark:border-zinc-700"
+                                                >
+                                                    <Package size={16} className="text-teal-600" />
+                                                    <div>
+                                                        <div className="font-semibold text-teal-700 dark:text-teal-300">Phiếu Bao bì / Vật tư</div>
+                                                        <div className="text-xs text-stone-500">Có LSX, Lô, OEM & Xuất Excel</div>
+                                                    </div>
+                                                </button>
+                                            )}
                                             <button
                                                 onClick={() => {
                                                     window.open(`/print/inbound?id=${orderDetails.id}&type=internal`, '_blank')

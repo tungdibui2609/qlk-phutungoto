@@ -4,8 +4,10 @@ import React, { useState } from 'react'
 import { X, Check, RefreshCw, Package } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { useToast } from '@/components/ui/ToastProvider'
-import { productionLoanService } from '@/services/production-inventory/productionLoanService'
+import { productionLoanService, isAccountingLoan } from '@/services/production-inventory/productionLoanService'
 import { lotService } from '@/services/warehouse/lotService'
+import { useSystem } from '@/contexts/SystemContext'
+import { useUser } from '@/contexts/UserContext'
 
 interface LoanReturnModalProps {
     loans: any[] // Array of loans (batch or single)
@@ -15,6 +17,8 @@ interface LoanReturnModalProps {
 
 export const LoanReturnModal: React.FC<LoanReturnModalProps> = ({ loans, onClose, onSuccess }) => {
     const { showToast } = useToast()
+    const { systemType } = useSystem()
+    const { profile } = useUser()
     const [notes, setNotes] = useState('')
     const [submitting, setSubmitting] = useState(false)
     
@@ -46,21 +50,45 @@ export const LoanReturnModal: React.FC<LoanReturnModalProps> = ({ loans, onClose
 
         setSubmitting(true)
         try {
+            const returnDate = new Date().toISOString()
+            const accountingReturns: Array<{ loan: any; returnQty: number }> = []
+            const lotReturns: Array<{ loan: any; returnQty: number }> = []
+
             for (const loan of loans) {
                 const returnQty = returnQuantities[loan.id] || 0
-                if (returnQty <= 0) continue // Skip if nothing to return
+                if (returnQty <= 0) continue
+                if (isAccountingLoan(loan)) {
+                    accountingReturns.push({ loan, returnQty })
+                } else {
+                    lotReturns.push({ loan, returnQty })
+                }
+            }
 
+            let accountingCodes: string[] = []
+            if (accountingReturns.length > 0) {
+                const res = await productionLoanService.returnLoansAccounting({
+                    supabase,
+                    returns: accountingReturns,
+                    returnDate,
+                    notes,
+                    systemCode: (systemType || accountingReturns[0].loan.system_code) as string,
+                    companyId: profile?.company_id || null
+                })
+                accountingCodes = res.orderCodes || []
+            }
+
+            for (const { loan, returnQty } of lotReturns) {
                 // 1. Update loan record
                 await productionLoanService.returnLoan({
                     supabase,
                     loanId: loan.id,
-                    returnDate: new Date().toISOString(),
+                    returnDate,
                     notes: notes ? (loan.notes ? `${loan.notes}\n[Trả]: ${notes}` : notes) : loan.notes,
                     status: 'returned',
                     returnedQuantity: returnQty
                 })
 
-                // 2. Return stock
+                // 2. Return stock to LOT
                 const { data: item } = await (supabase
                     .from('lot_items') as any)
                     .select('quantity')
@@ -83,8 +111,9 @@ export const LoanReturnModal: React.FC<LoanReturnModalProps> = ({ loans, onClose
                 }
             }
 
-            const returnedCount = loans.filter(l => (returnQuantities[l.id] || 0) > 0).length
-            showToast(`Đã thu hồi ${returnedCount} sản phẩm thành công`, 'success')
+            const returnedCount = accountingReturns.length + lotReturns.length
+            const suffix = accountingReturns.length > 0 ? ' (sẽ tự cấn trừ khi bấm Tạo phiếu Kế toán)' : ''
+            showToast(`Đã thu hồi ${returnedCount} sản phẩm thành công${suffix}`, 'success')
             onSuccess()
             onClose()
         } catch (e: any) {

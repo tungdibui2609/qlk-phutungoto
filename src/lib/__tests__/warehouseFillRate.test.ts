@@ -3,6 +3,7 @@ import {
     ancestorLabels,
     buildFillStats,
     buildHallDetector,
+    buildVirtualZoneDetector,
     buildZoneLookup,
     childStatsOf,
     classifyFill,
@@ -309,5 +310,41 @@ describe('ancestorLabels — ngữ cảnh khu cha cho khu trùng tên', () => {
             [pos('p1', 'a', true)]
         )
         expect(ancestorLabels(stats, 'a')).toEqual(['B'])
+    })
+})
+
+describe('is_virtual — loại trừ Kho ảo / Kho tạm khỏi thống kê vị trí', () => {
+    it('nhận diện zone ảo và kế thừa xuống tất cả zone con bên trong', () => {
+        const testZones = [
+            { id: 'k1', code: 'K1', name: 'Kho 1', parent_id: null, level: 0, is_virtual: false },
+            { id: 'vt', code: 'TAM', name: 'Kho tạm', parent_id: null, level: 0, is_virtual: true },
+            { id: 'vt-day', code: 'TAM-D1', name: 'Dãy tạm 1', parent_id: 'vt', level: 1, is_virtual: false },
+        ]
+        const isVirtual = buildVirtualZoneDetector(testZones)
+        expect(isVirtual('k1')).toBe(false)
+        expect(isVirtual('vt')).toBe(true)
+        expect(isVirtual('vt-day')).toBe(true)
+        expect(isVirtual(null)).toBe(false)
+    })
+
+    it('loại bỏ hoàn toàn kho ảo và các vị trí bên trong khỏi thống kê lấp đầy', () => {
+        const testZones = [
+            { id: 'k1', code: 'K1', name: 'Kho 1', parent_id: null, level: 0, is_virtual: false },
+            { id: 'vt', code: 'TAM', name: 'Kho tạm', parent_id: null, level: 0, is_virtual: true },
+            { id: 'vt-day', code: 'TAM-D1', name: 'Dãy tạm 1', parent_id: 'vt', level: 1, is_virtual: false },
+        ]
+        const testPositions = [
+            pos('p1', 'k1', true),
+            pos('p2', 'k1', false),
+            pos('p3', 'vt', true),
+            pos('p4', 'vt-day', true),
+            pos('p5', 'vt-day', false),
+        ]
+        const stats = buildFillStats(testZones, testPositions)
+        expect(stats.roots.map(z => z.zoneId)).toEqual(['k1'])
+        expect(stats.byZone.has('vt')).toBe(false)
+        expect(stats.byZone.has('vt-day')).toBe(false)
+        expect(stats.totals.rack).toEqual({ positions: 2, occupied: 1, free: 1, pct: 50 })
+        expect(stats.totals.all).toEqual({ positions: 2, occupied: 1, free: 1, pct: 50 })
     })
 })

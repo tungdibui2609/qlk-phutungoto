@@ -190,6 +190,7 @@ export function useZoneManager() {
                 system_type: systemType,
                 company_id: null,
                 is_hall: false,
+                is_virtual: false,
                 display_order: 0
             })
         }
@@ -223,6 +224,7 @@ export function useZoneManager() {
                 system_type: systemType,
                 company_id: null,
                 is_hall: false,
+                is_virtual: false,
                 display_order: 0
             })
 
@@ -244,6 +246,7 @@ export function useZoneManager() {
             system_type: systemType,
             company_id: null,
             is_hall: false,
+            is_virtual: false,
             display_order: 0
         })
 
@@ -288,6 +291,16 @@ export function useZoneManager() {
         }))
     }
 
+    function handleToggleVirtual(zoneId: string, isVirtual: boolean) {
+        setZones(prev => prev.map(z => {
+            if (z.id === zoneId) {
+                const newStatus = z._status === 'new' ? 'new' : 'modified'
+                return { ...z, is_virtual: isVirtual, _status: newStatus }
+            }
+            return z
+        }))
+    }
+
     function handleDuplicate(zone: LocalZone) {
         const newZones: LocalZone[] = []
         function duplicateRecursive(originalZone: LocalZone, newParentId: string | null) {
@@ -302,7 +315,8 @@ export function useZoneManager() {
                 name: isRoot ? originalZone.name + ' (copy)' : originalZone.name,
                 created_at: new Date().toISOString(),
                 _status: 'new',
-                is_hall: originalZone.is_hall
+                is_hall: originalZone.is_hall,
+                is_virtual: originalZone.is_virtual ?? false
             })
 
             const children = zones.filter(z => z.parent_id === originalZone.id && z._status !== 'deleted')
@@ -713,7 +727,7 @@ export function useZoneManager() {
 
             // Update Zones
             for (const z of zones.filter(z => z._status === 'modified')) {
-                const { error } = await (supabase.from('zones') as any).update({ code: z.code, name: z.name, is_hall: z.is_hall, display_order: z.display_order ?? 0 }).eq('id', z.id)
+                const { error } = await (supabase.from('zones') as any).update({ code: z.code, name: z.name, is_hall: z.is_hall, is_virtual: z.is_virtual ?? false, display_order: z.display_order ?? 0 }).eq('id', z.id)
                 if (error) throw error
             }
 
@@ -722,7 +736,7 @@ export function useZoneManager() {
             if (newZones.length > 0) {
                 newZones.sort((a, b) => (a.level ?? 0) - (b.level ?? 0))
                 const cleanZones = newZones.map(z => ({
-                    id: z.id, code: z.code, name: z.name, parent_id: z.parent_id, level: z.level, system_type: systemType, is_hall: z.is_hall, display_order: z.display_order ?? 0
+                    id: z.id, code: z.code, name: z.name, parent_id: z.parent_id, level: z.level, system_type: systemType, is_hall: z.is_hall, is_virtual: z.is_virtual ?? false, display_order: z.display_order ?? 0
                 }))
                 // Chunk zone inserts just in case there are > 1000 zones
                 for (let i = 0; i < cleanZones.length; i += 500) {
@@ -901,6 +915,7 @@ export function useZoneManager() {
         handleQuickAdd,
         handleRename,
         handleToggleHall,
+        handleToggleVirtual,
         handleDuplicate,
         handleBulkClone,
         handleDelete,

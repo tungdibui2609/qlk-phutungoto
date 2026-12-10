@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { ChevronDown, ChevronRight, Layers, Check, X, Edit2, Plus, Save, Copy, CopyPlus, Package, Trash2, Flag, ClipboardCopy, ClipboardPaste } from 'lucide-react'
+import { ChevronDown, ChevronRight, Layers, Check, X, Edit2, Plus, Save, Copy, CopyPlus, Package, Trash2, Flag, Cloud, ClipboardCopy, ClipboardPaste } from 'lucide-react'
 import Protected from '@/components/auth/Protected'
 import { LocalZone, LocalPosition } from './types'
 import { QuickAddForm } from './QuickAddForm'
@@ -136,6 +136,7 @@ export function ZoneNode({ zone, depth = 0, positions, childrenZones, expandedNo
                                 <span className="text-xs text-emerald-600 font-medium">• {totalTreePositions} vị trí</span>
                             ) : null}
                             {zone.is_hall && <span className="text-[10px] bg-indigo-100 text-indigo-700 px-1 rounded flex items-center gap-0.5"><Flag size={10} /> Sảnh</span>}
+                            {zone.is_virtual && <span className="text-[10px] bg-purple-100 text-purple-700 px-1.5 py-0.5 rounded flex items-center gap-0.5" title="Kho ảo / Kho tạm: loại khỏi thống kê vị trí và mặc định ẩn khi In / Xuất sơ đồ"><Cloud size={10} /> Kho ảo</span>}
                             {isNew && <span className="text-[10px] bg-green-100 text-green-700 px-1 rounded">Mới</span>}
                             {isModified && <span className="text-[10px] bg-yellow-100 text-yellow-700 px-1 rounded">Sửa</span>}
                         </div>
@@ -162,6 +163,13 @@ export function ZoneNode({ zone, depth = 0, positions, childrenZones, expandedNo
                                     title={zone.is_hall ? "Hủy đánh dấu Sảnh" : "Đánh dấu là Sảnh"}
                                 >
                                     <Flag size={14} />
+                                </button>
+                                <button
+                                    onClick={() => handlers.handleToggleVirtual(zone.id, !zone.is_virtual)}
+                                    className={`p-1.5 rounded transition-colors ${zone.is_virtual ? 'text-purple-600 bg-purple-50 hover:bg-purple-100' : 'text-gray-400 hover:text-purple-600 hover:bg-purple-50'}`}
+                                    title={zone.is_virtual ? "Hủy đánh dấu Kho ảo (Kho tạm)" : "Đánh dấu là Kho ảo / Kho tạm (loại khỏi thống kê vị trí & mặc định ẩn khi In/Xuất sơ đồ)"}
+                                >
+                                    <Cloud size={14} />
                                 </button>
                                 {hasChildren && (
                                     <button

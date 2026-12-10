@@ -117,7 +117,7 @@ export default function WarehouseFillRateChart() {
                 fetchAllPaged<FillZoneLike>((from, to) =>
                     supabase
                         .from('zones')
-                        .select('id, code, name, parent_id, level, is_hall, display_order')
+                        .select('id, code, name, parent_id, level, is_hall, is_virtual, display_order')
                         .eq('system_type', systemType)
                         .order('level')
                         .order('code')

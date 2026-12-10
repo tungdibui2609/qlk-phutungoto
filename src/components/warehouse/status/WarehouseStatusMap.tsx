@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react'
-import { Package, ChevronRight, ChevronDown, Check, Columns, MousePointer2, Copy, Trash2, ArrowRight, Settings, BarChart3, Grid3X3, Layout, Warehouse, Eye, Info } from 'lucide-react'
+import React, { useMemo, useState, useEffect } from 'react'
+import { Package, ChevronRight, ChevronDown, Check, Columns, MousePointer2, Copy, Trash2, ArrowRight, Settings, BarChart3, Grid3X3, Layout, Warehouse, Eye, Info, Maximize2, X } from 'lucide-react'
 import { Database } from '@/lib/database.types'
 import { InView } from 'react-intersection-observer'
 import { GroupedZoneDetailModal } from './GroupedZoneDetailModal'
@@ -54,7 +54,25 @@ interface StatusCellProps {
     cellWidth: number
     isOccupied: boolean
     lotDetail: any
+    displayInternalInfo?: boolean
     onViewDetails?: (lotId: string) => void
+}
+
+function getLotProductName(lotDetail: any, displayInternalInfo = true): string {
+    const items = lotDetail?.items
+    if (!Array.isArray(items) || items.length === 0) return ''
+    const names = Array.from(
+        new Set(
+            items
+                .map((it: any) =>
+                    displayInternalInfo
+                        ? (it?.internal_name || it?.product_name)
+                        : (it?.product_name || it?.internal_name)
+                )
+                .filter(Boolean)
+        )
+    )
+    return names.join(', ')
 }
 
 const MemoizedStatusCell = React.memo(function StatusCell({
@@ -63,6 +81,7 @@ const MemoizedStatusCell = React.memo(function StatusCell({
     cellWidth,
     isOccupied,
     lotDetail,
+    displayInternalInfo = true,
     onViewDetails
 }: StatusCellProps) {
     // Heatmap style colors
@@ -122,7 +141,11 @@ const MemoizedStatusCell = React.memo(function StatusCell({
                             onViewDetails(pos.lot_id!)
                         }
                     }}
-                    title={`${pos.code}${isOccupied && lotDetail ? ` • ${lotDetail.items?.[0]?.internal_code || lotDetail.items?.[0]?.sku || lotDetail.code}${lotDetail.items?.[0]?.internal_name ? `\n${lotDetail.items?.[0]?.internal_name}` : ''}` : ''}`}
+                    title={(() => {
+                        if (!isOccupied || !lotDetail) return pos.code
+                        const prodName = getLotProductName(lotDetail, displayInternalInfo)
+                        return prodName ? `${pos.code} • ${prodName}` : pos.code
+                    })()}
                 >
                     {inView && (
                         <>
@@ -148,6 +171,7 @@ const MemoizedStatusCell = React.memo(function StatusCell({
         prev.pos.lot_id === next.pos.lot_id &&
         prev.isOccupied === next.isOccupied &&
         prev.cellHeight === next.cellHeight &&
+        prev.displayInternalInfo === next.displayInternalInfo &&
         prev.cellWidth === next.cellWidth &&
         prev.lotDetail === next.lotDetail
 })
@@ -170,11 +194,25 @@ export default function WarehouseStatusMap({
     onMoveLot
 }: WarehouseStatusMapProps) {
     const [viewingZone, setViewingZone] = React.useState<{ zone: Zone, allPositions: PositionWithZone[] } | null>(null)
+    const [fullscreenCompactWarehouse, setFullscreenCompactWarehouse] = useState<string | null>(null)
+    const [fullscreenZoneId, setFullscreenZoneId] = useState<string | null>(null)
     const [collapsedWarehouses, setCollapsedWarehouses] = useState<Set<string>>(() => {
         const rootNames = new Set<string>()
         zones.filter(z => !z.parent_id).forEach(z => rootNames.add(z.name))
         return rootNames
     })
+
+    useEffect(() => {
+        if (!fullscreenCompactWarehouse && !fullscreenZoneId) return
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && !viewingZone) {
+                setFullscreenCompactWarehouse(null)
+                setFullscreenZoneId(null)
+            }
+        }
+        window.addEventListener('keydown', handleKeyDown)
+        return () => window.removeEventListener('keydown', handleKeyDown)
+    }, [fullscreenCompactWarehouse, fullscreenZoneId, viewingZone])
 
     const suggestionsByLevel = useMemo(() => {
         const map = new Map<string, FloorSuggestion>()
@@ -397,6 +435,22 @@ export default function WarehouseStatusMap({
                             </div>
                         </div>
                         <div className="flex items-center gap-2">
+                            {/* Nút xem Toàn cảnh kho */}
+                            {depth === 0 && (
+                                <button
+                                    type="button"
+                                    onClick={(e) => {
+                                        e.stopPropagation()
+                                        setFullscreenZoneId(zone.id)
+                                    }}
+                                    className="flex items-center gap-1 px-2.5 py-1 text-[10px] sm:text-xs font-bold rounded-md bg-indigo-600 text-white hover:bg-indigo-700 transition-colors shadow-xs"
+                                    title="Mở cửa sổ toàn cảnh kho này"
+                                >
+                                    <Maximize2 size={12} />
+                                    <span>Toàn cảnh</span>
+                                </button>
+                            )}
+
                             {/* Nút bấm Gập/Mở cục bộ */}
                             {depth === 0 && onUpdateCollapsedWarehouses && (
                                 <div className="flex items-center gap-1 mr-2 bg-indigo-50/50 dark:bg-indigo-900/20 p-0.5 rounded-md border border-indigo-100 dark:border-indigo-800/50">
@@ -662,6 +716,7 @@ export default function WarehouseStatusMap({
                 cellWidth={layout?.cell_width ?? 0}
                 isOccupied={isOccupied}
                 lotDetail={lotDetail}
+                displayInternalInfo={displayInternalInfo}
                 onViewDetails={onViewDetails}
             />
         )
@@ -756,34 +811,206 @@ export default function WarehouseStatusMap({
             setCollapsedWarehouses(next)
         }
 
+        const computeWarehouseStats = (groups: CompactGroup[]) => {
+            let whTotalPos = 0
+            let whOccupied = 0
+            let whOfficialTotal = 0
+            let whOfficialOccupied = 0
+            let whHallTotal = 0
+            let whHallOccupied = 0
+
+            groups.forEach(group => {
+                const gTotal = group.leafChildren.reduce((sum, c) => sum + c.positions.length, 0)
+                const gOcc = group.leafChildren.reduce((sum, c) => sum + c.positions.filter(p => occupiedIds.has(p.id)).length, 0)
+                const isGroupHall = isHallZone(group.parent) || isZoneOrAncestorHall(group.parent.id, group.breadcrumb)
+
+                whTotalPos += gTotal
+                whOccupied += gOcc
+                if (isGroupHall) {
+                    whHallTotal += gTotal
+                    whHallOccupied += gOcc
+                } else {
+                    whOfficialTotal += gTotal
+                    whOfficialOccupied += gOcc
+                }
+            })
+
+            return { whTotalPos, whOccupied, whOfficialTotal, whOfficialOccupied, whHallTotal, whHallOccupied }
+        }
+
+        const renderCompactGroups = (groups: CompactGroup[], containerClassName = 'space-y-3 pl-2 border-l-2 border-slate-100 dark:border-slate-800 ml-5') => (
+            <div className={containerClassName}>
+                {groups.map(group => {
+                    const groupTotalPos = group.leafChildren.reduce((sum, c) => sum + c.positions.length, 0)
+                    const groupOccupied = group.leafChildren.reduce((sum, c) => sum + c.positions.filter(p => occupiedIds.has(p.id)).length, 0)
+                    const groupPercent = groupTotalPos > 0 ? (groupOccupied / groupTotalPos) * 100 : 0
+
+                    const isHall = isHallZone(group.parent) || isZoneOrAncestorHall(group.parent.id, group.breadcrumb)
+
+                    const relativePath = group.breadcrumb.length > 1
+                        ? group.breadcrumb.slice(1).join(' / ')
+                        : ''
+
+                    const displayTitle = relativePath
+                        ? `${relativePath} / ${group.parent.name}`
+                        : group.parent.name
+
+                    return (
+                        <div key={group.parent.id} className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-sm overflow-hidden rounded-md">
+                            {/* Group Header (Dãy/Sảnh) */}
+                            <div className="flex items-center justify-between px-3 py-1.5 bg-slate-50 dark:bg-slate-800/30 border-b border-slate-100 dark:border-slate-800">
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <div className={`w-1 h-3 rounded-full shrink-0 ${isHall ? 'bg-amber-400' : 'bg-indigo-500'}`}></div>
+                                    <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-tight truncate">
+                                        {displayTitle}
+                                    </span>
+                                    {isHall ? (
+                                        <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300/50 shrink-0">
+                                            SẢNH
+                                        </span>
+                                    ) : (
+                                        <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border border-slate-200 dark:border-slate-700 shrink-0">
+                                            LÔ KỆ
+                                        </span>
+                                    )}
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <span className="text-[9px] font-mono font-bold text-slate-400 bg-white dark:bg-slate-900 px-1.5 py-0.5 border border-slate-100 dark:border-slate-700 rounded-sm">
+                                        {groupOccupied}/{groupTotalPos}
+                                    </span>
+                                    <span className="text-[9px] font-bold" style={{ color: groupPercent > 80 ? '#ef4444' : groupPercent > 50 ? '#f59e0b' : '#22c55e' }}>
+                                        {groupPercent.toFixed(0)}%
+                                    </span>
+                                </div>
+                            </div>
+
+                            {/* Children as columns - each Ô is a column, layout depends on is_hall */}
+                            <div className="flex items-start w-full overflow-hidden">
+                                {group.leafChildren.map(({ zone: childZone, positions: childPositions }) => {
+                                    const childTotal = childPositions.length
+
+                                    return (
+                                        <div
+                                            key={childZone.id}
+                                            className="flex-1 min-w-0 border-r last:border-r-0 border-slate-100 dark:border-slate-800 hover:bg-slate-50/50 dark:hover:bg-slate-800/20 transition-colors cursor-pointer"
+                                            onClick={() => {
+                                                if (childTotal > 0) setViewingZone({ zone: childZone, allPositions: childPositions })
+                                            }}
+                                        >
+                                            {/* Column Header - zone name */}
+                                            <div className="text-center px-0.5 py-1 border-b border-slate-100 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40">
+                                                <span className="text-[7px] font-bold text-slate-500 dark:text-slate-400 uppercase leading-none block truncate" title={childZone.name}>
+                                                    {childZone.id.startsWith('v-bin-')
+                                                        ? (childZone.code || childZone.name)
+                                                        : (childZone.code || childZone.name).replace(/^Ô\s+/i, '')}
+                                                </span>
+                                            </div>
+
+                                            {/* Positions: levels as rows, units as dots */}
+                                            {isHall ? (
+                                                /* Sảnh: horizontal bar filling full width */
+                                                <div className="flex h-[12px] gap-[2px] mx-1 my-1.5 justify-center">
+                                                    {childPositions.map(pos => {
+                                                        const isOccupied = occupiedIds.has(pos.id)
+                                                        const lotDetail = pos.lot_id ? lotInfo[pos.lot_id] : null
+                                                        let dotColor = {}
+
+                                                        if (isOccupied) {
+                                                            const pColor = lotDetail?.items?.find((item: any) => item.product_color)?.product_color
+                                                            dotColor = getProductColorStyle(pColor)
+                                                        }
+
+                                                        return (
+                                                            <div
+                                                                key={pos.id}
+                                                                className={`flex-1 max-w-[12px] h-full rounded-[1px] ${isOccupied ? '' : 'bg-slate-200 dark:bg-slate-700'}`}
+                                                                style={dotColor}
+                                                                title={(() => {
+                                                                    if (!isOccupied || !lotDetail) return pos.code
+                                                                    const prodName = getLotProductName(lotDetail, displayInternalInfo)
+                                                                    return prodName ? `${pos.code} • ${prodName}` : pos.code
+                                                                })()}
+                                                            />
+                                                        )
+                                                    })}
+                                                </div>
+                                            ) : (
+                                                /* Dãy (Reality mode): Each level is a row */
+                                                <div className="flex flex-col-reverse gap-[2px] py-1 px-[2px]">
+                                                    {(() => {
+                                                        const posByLevel = new Map<string, typeof childPositions>()
+                                                        childPositions.forEach(p => {
+                                                            const zid = p.zone_id || 'unknown'
+                                                            if (!posByLevel.has(zid)) posByLevel.set(zid, [])
+                                                            posByLevel.get(zid)!.push(p)
+                                                        })
+
+                                                        const levelIds = Array.from(posByLevel.keys()).sort((a, b) => {
+                                                            const za = zones.find(z => z.id === a)
+                                                            const zb = zones.find(z => z.id === b)
+                                                            if (!za || !zb) return 0
+                                                            return (za.display_order ?? 0) - (zb.display_order ?? 0)
+                                                        })
+
+                                                        return levelIds.map(lvlId => (
+                                                            <div key={lvlId} className="flex gap-[2px] w-full px-[1px]">
+                                                                {posByLevel.get(lvlId)!.sort((a, b) => (a.code || '').localeCompare(b.code || '', undefined, { numeric: true })).map(pos => {
+                                                                    const isOccupied = occupiedIds.has(pos.id)
+                                                                    const lotDetail = pos.lot_id ? lotInfo[pos.lot_id] : null
+                                                                    const lvlSuggestion = suggestionsByLevel.get(lvlId)
+                                                                    const canSuggestThisEmptyPos = !isOccupied && lvlSuggestion && lvlSuggestion.candidateLots.length > 0
+                                                                    let dotColor = {}
+
+                                                                    if (isOccupied) {
+                                                                        const pColor = lotDetail?.items?.find((item: any) => item.product_color)?.product_color
+                                                                        dotColor = getProductColorStyle(pColor)
+                                                                    }
+
+                                                                    const prodName = isOccupied && lotDetail ? getLotProductName(lotDetail, displayInternalInfo) : ''
+                                                                    const slotTitle = isOccupied && lotDetail
+                                                                        ? (prodName ? `${pos.code} • ${prodName}` : pos.code)
+                                                                        : canSuggestThisEmptyPos
+                                                                            ? `${pos.code} (Trống) • 💡 Gợi ý đưa vào: ${lvlSuggestion.dominantProduct.internalName || lvlSuggestion.dominantProduct.productName} (${lvlSuggestion.candidateLots.length} lô cùng loại)`
+                                                                            : pos.code
+
+                                                                    return (
+                                                                        <div
+                                                                            key={pos.id}
+                                                                            className={`flex-1 min-w-[6px] max-w-[12px] h-[12px] rounded-[1px] transition-all ${
+                                                                                isOccupied
+                                                                                    ? ''
+                                                                                    : canSuggestThisEmptyPos
+                                                                                        ? 'border border-amber-400 dark:border-amber-500 bg-amber-50 dark:bg-amber-950/50 animate-pulse'
+                                                                                        : 'bg-slate-200 dark:bg-slate-700'
+                                                                            }`}
+                                                                            style={dotColor}
+                                                                            title={slotTitle}
+                                                                        />
+                                                                    )
+                                                                })}
+                                                            </div>
+                                                        ))
+                                                    })()}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )
+                                })}
+                            </div>
+                        </div>
+                    )
+                })}
+            </div>
+        )
+
+        const fullscreenGroups = fullscreenCompactWarehouse ? groupsByWarehouse.get(fullscreenCompactWarehouse) || null : null
+        const fullscreenStats = fullscreenGroups ? computeWarehouseStats(fullscreenGroups) : null
+
         return (
-            <div className="animate-in fade-in duration-500 space-y-6 pb-10">
+            <div className="animate-in fade-in duration-500 space-y-4 pb-10">
                 {Array.from(groupsByWarehouse.entries()).map(([whName, groups]) => {
                     const isCollapsed = collapsedWarehouses.has(whName)
-
-                    // Tính toán thống kê Lô kệ và Sảnh cho kho này
-                    let whTotalPos = 0
-                    let whOccupied = 0
-                    let whOfficialTotal = 0
-                    let whOfficialOccupied = 0
-                    let whHallTotal = 0
-                    let whHallOccupied = 0
-
-                    groups.forEach(group => {
-                        const gTotal = group.leafChildren.reduce((sum, c) => sum + c.positions.length, 0)
-                        const gOcc = group.leafChildren.reduce((sum, c) => sum + c.positions.filter(p => occupiedIds.has(p.id)).length, 0)
-                        const isGroupHall = isHallZone(group.parent) || isZoneOrAncestorHall(group.parent.id, group.breadcrumb)
-
-                        whTotalPos += gTotal
-                        whOccupied += gOcc
-                        if (isGroupHall) {
-                            whHallTotal += gTotal
-                            whHallOccupied += gOcc
-                        } else {
-                            whOfficialTotal += gTotal
-                            whOfficialOccupied += gOcc
-                        }
-                    })
+                    const { whTotalPos, whOccupied, whOfficialTotal, whOfficialOccupied, whHallTotal, whHallOccupied } = computeWarehouseStats(groups)
 
                     return (
                         <div key={whName} className="space-y-3">
@@ -828,7 +1055,19 @@ export default function WarehouseStatusMap({
                                     </div>
                                 </div>
 
-                                <div className="flex items-center gap-3 self-end sm:self-auto">
+                                <div className="flex items-center gap-2.5 self-end sm:self-auto">
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation()
+                                            setFullscreenCompactWarehouse(whName)
+                                        }}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold shadow-xs transition-colors"
+                                        title={`Mở cửa sổ toàn cảnh ${whName}`}
+                                    >
+                                        <Maximize2 size={12} />
+                                        <span>Toàn cảnh</span>
+                                    </button>
                                     <span className="text-[10px] font-bold text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-300 transition-colors">
                                         {groups.length} khu vực
                                     </span>
@@ -836,172 +1075,63 @@ export default function WarehouseStatusMap({
                                 </div>
                             </div>
 
-                            {!isCollapsed && (
-                                <div className="space-y-3 pl-2 border-l-2 border-slate-100 dark:border-slate-800 ml-5">
-                                    {groups.map(group => {
-                                        const groupTotalPos = group.leafChildren.reduce((sum, c) => sum + c.positions.length, 0)
-                                        const groupOccupied = group.leafChildren.reduce((sum, c) => sum + c.positions.filter(p => occupiedIds.has(p.id)).length, 0)
-                                        const groupPercent = groupTotalPos > 0 ? (groupOccupied / groupTotalPos) * 100 : 0
-
-                                        const isHall = isHallZone(group.parent) || isZoneOrAncestorHall(group.parent.id, group.breadcrumb)
-
-                                        // Path minus the warehouse name
-                                        const relativePath = group.breadcrumb.length > 1
-                                            ? group.breadcrumb.slice(1).join(' / ')
-                                            : ''
-
-                                        const displayTitle = relativePath
-                                            ? `${relativePath} / ${group.parent.name}`
-                                            : group.parent.name
-
-                                        return (
-                                            <div key={group.parent.id} className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-sm overflow-hidden rounded-md">
-                                                {/* Group Header (Dãy/Sảnh) */}
-                                                <div className="flex items-center justify-between px-3 py-1.5 bg-slate-50 dark:bg-slate-800/30 border-b border-slate-100 dark:border-slate-800">
-                                                    <div className="flex items-center gap-2 min-w-0">
-                                                        <div className={`w-1 h-3 rounded-full shrink-0 ${isHall ? 'bg-amber-400' : 'bg-indigo-500'}`}></div>
-                                                        <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-tight truncate">
-                                                            {displayTitle}
-                                                        </span>
-                                                        {isHall ? (
-                                                            <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300/50 shrink-0">
-                                                                SẢNH
-                                                            </span>
-                                                        ) : (
-                                                            <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border border-slate-200 dark:border-slate-700 shrink-0">
-                                                                LÔ KỆ
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                    <div className="flex items-center gap-2">
-                                                        <span className="text-[9px] font-mono font-bold text-slate-400 bg-white dark:bg-slate-900 px-1.5 py-0.5 border border-slate-100 dark:border-slate-700 rounded-sm">
-                                                            {groupOccupied}/{groupTotalPos}
-                                                        </span>
-                                                        <span className="text-[9px] font-bold" style={{ color: groupPercent > 80 ? '#ef4444' : groupPercent > 50 ? '#f59e0b' : '#22c55e' }}>
-                                                            {groupPercent.toFixed(0)}%
-                                                        </span>
-                                                    </div>
-                                                </div>
-
-                                                {/* Children as columns - each Ô is a column, layout depends on is_hall */}
-                                                <div className="flex items-start w-full overflow-hidden">
-                                                    {group.leafChildren.map(({ zone: childZone, positions: childPositions }) => {
-                                                        const childOccupied = childPositions.filter(p => occupiedIds.has(p.id)).length
-                                                        const childTotal = childPositions.length
-
-                                                        return (
-                                                            <div
-                                                                key={childZone.id}
-                                                                className="flex-1 min-w-0 border-r last:border-r-0 border-slate-100 dark:border-slate-800 hover:bg-slate-50/50 dark:hover:bg-slate-800/20 transition-colors cursor-pointer"
-                                                                onClick={() => {
-                                                                    if (childTotal > 0) setViewingZone({ zone: childZone, allPositions: childPositions })
-                                                                }}
-                                                            >
-                                                                {/* Column Header - zone name */}
-                                                                <div className="text-center px-0.5 py-1 border-b border-slate-100 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40">
-                                                                    <span className="text-[7px] font-bold text-slate-500 dark:text-slate-400 uppercase leading-none block truncate" title={childZone.name}>
-                                                                        {childZone.id.startsWith('v-bin-') 
-                                                                            ? (childZone.code || childZone.name) 
-                                                                            : (childZone.code || childZone.name).replace(/^Ô\s+/i, '')}
-                                                                    </span>
-                                                                </div>
-
-                                                                {/* Positions: levels as rows, units as dots */}
-                                                                {isHall ? (
-                                                                    /* Sảnh: horizontal bar filling full width */
-                                                                    <div className="flex h-[12px] gap-[2px] mx-1 my-1.5 justify-center">
-                                                                        {childPositions.map(pos => {
-                                                                            const isOccupied = occupiedIds.has(pos.id)
-                                                                            const lotDetail = pos.lot_id ? lotInfo[pos.lot_id] : null
-                                                                            let dotColor = {}
-
-                                                                            if (isOccupied) {
-                                                                                const pColor = lotDetail?.items?.find((item: any) => item.product_color)?.product_color
-                                                                                dotColor = getProductColorStyle(pColor)
-                                                                            }
-
-                                                                            return (
-                                                                                <div
-                                                                                    key={pos.id}
-                                                                                    className={`flex-1 max-w-[12px] h-full rounded-[1px] ${isOccupied ? '' : 'bg-slate-200 dark:bg-slate-700'}`}
-                                                                                    style={dotColor}
-                                                                                    title={`${pos.code}${isOccupied && lotDetail ? ` • ${lotDetail.items?.[0]?.internal_code || lotDetail.items?.[0]?.sku || lotDetail.code}${lotDetail.items?.[0]?.internal_name ? `\n${lotDetail.items?.[0]?.internal_name}` : ''}` : ''}`}
-                                                                                />
-                                                                            )
-                                                                        })}
-                                                                    </div>
-                                                                ) : (
-                                                                    /* Dãy (Reality mode): Each level is a row */
-                                                                    <div className="flex flex-col-reverse gap-[2px] py-1 px-[2px]">
-                                                                        {(() => {
-                                                                            // Group positions by their zone_id (level)
-                                                                            const posByLevel = new Map<string, typeof childPositions>()
-                                                                            childPositions.forEach(p => {
-                                                                                const zid = p.zone_id || 'unknown'
-                                                                                if (!posByLevel.has(zid)) posByLevel.set(zid, [])
-                                                                                posByLevel.get(zid)!.push(p)
-                                                                            })
-
-                                                                            // Sort levels based on the order in zones array or code
-                                                                            const levelIds = Array.from(posByLevel.keys()).sort((a, b) => {
-                                                                                const za = zones.find(z => z.id === a)
-                                                                                const zb = zones.find(z => z.id === b)
-                                                                                if (!za || !zb) return 0
-                                                                                return (za.display_order ?? 0) - (zb.display_order ?? 0)
-                                                                            })
-
-                                                                            return levelIds.map(lvlId => (
-                                                                                <div key={lvlId} className="flex gap-[2px] w-full px-[1px]">
-                                                                                    {posByLevel.get(lvlId)!.sort((a, b) => (a.code || '').localeCompare(b.code || '', undefined, { numeric: true })).map(pos => {
-                                                                                        const isOccupied = occupiedIds.has(pos.id)
-                                                                                        const lotDetail = pos.lot_id ? lotInfo[pos.lot_id] : null
-                                                                                        const lvlSuggestion = suggestionsByLevel.get(lvlId)
-                                                                                        const canSuggestThisEmptyPos = !isOccupied && lvlSuggestion && lvlSuggestion.candidateLots.length > 0
-                                                                                        let dotColor = {}
-
-                                                                                        if (isOccupied) {
-                                                                                            const pColor = lotDetail?.items?.find((item: any) => item.product_color)?.product_color
-                                                                                            dotColor = getProductColorStyle(pColor)
-                                                                                        }
-
-                                                                                        const slotTitle = isOccupied && lotDetail
-                                                                                            ? `${pos.code} • ${lotDetail.items?.[0]?.internal_code || lotDetail.items?.[0]?.sku || lotDetail.code}${lotDetail.items?.[0]?.internal_name ? `\n${lotDetail.items?.[0]?.internal_name}` : ''}`
-                                                                                            : canSuggestThisEmptyPos
-                                                                                                ? `${pos.code} (Trống) • 💡 Gợi ý đưa vào: ${lvlSuggestion.dominantProduct.internalName || lvlSuggestion.dominantProduct.productName} (${lvlSuggestion.candidateLots.length} lô cùng loại)`
-                                                                                                : pos.code
-
-                                                                                        return (
-                                                                                            <div
-                                                                                                key={pos.id}
-                                                                                                className={`flex-1 min-w-[6px] max-w-[12px] h-[12px] rounded-[1px] transition-all ${
-                                                                                                    isOccupied
-                                                                                                        ? ''
-                                                                                                        : canSuggestThisEmptyPos
-                                                                                                            ? 'border border-amber-400 dark:border-amber-500 bg-amber-50 dark:bg-amber-950/50 animate-pulse'
-                                                                                                            : 'bg-slate-200 dark:bg-slate-700'
-                                                                                                }`}
-                                                                                                style={dotColor}
-                                                                                                title={slotTitle}
-                                                                                            />
-                                                                                        )
-                                                                                    })}
-                                                                                </div>
-                                                                            ))
-                                                                        })()}
-                                                                    </div>
-                                                                )}
-                                                            </div>
-                                                        )
-                                                    })}
-                                                </div>
-                                            </div>
-                                        )
-                                    })}
-                                </div>
-                            )}
+                            {!isCollapsed && renderCompactGroups(groups)}
                         </div>
                     )
                 })}
+
+                {/* Modal Toàn Cảnh Kho (Compact Mode) */}
+                {fullscreenCompactWarehouse && fullscreenGroups && fullscreenStats && (
+                    <div className="fixed inset-0 z-[80] flex items-center justify-center p-2 sm:p-3 animate-in fade-in duration-150">
+                        <div
+                            className="absolute inset-0 bg-slate-900/70 backdrop-blur-xs"
+                            onClick={() => setFullscreenCompactWarehouse(null)}
+                        />
+                        <div className="relative bg-white dark:bg-slate-900 rounded-xl shadow-2xl w-full h-full max-w-[98vw] max-h-[96vh] flex flex-col overflow-hidden border border-slate-200 dark:border-slate-700">
+                            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                                    <div className="flex items-center gap-2">
+                                        <div className="p-1.5 bg-indigo-600 rounded-lg text-white">
+                                            <Warehouse className="w-4 h-4" />
+                                        </div>
+                                        <h2 className="text-sm sm:text-base font-black text-slate-800 dark:text-white uppercase tracking-wide">
+                                            {fullscreenCompactWarehouse}
+                                        </h2>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                                        <span>
+                                            <strong className="text-slate-700 dark:text-slate-200 font-semibold">Tổng:</strong> {fullscreenStats.whTotalPos} ô / <span className="font-bold text-emerald-600 dark:text-emerald-400">{fullscreenStats.whOccupied} có hàng</span> ({fullscreenStats.whTotalPos > 0 ? ((fullscreenStats.whOccupied / fullscreenStats.whTotalPos) * 100).toFixed(1) : '0.0'}%)
+                                        </span>
+                                        {fullscreenStats.whHallTotal > 0 && (
+                                            <>
+                                                <span className="text-slate-300 dark:text-slate-600 hidden sm:inline">•</span>
+                                                <span>
+                                                    Lô kệ: <strong className="text-slate-700 dark:text-slate-200">{fullscreenStats.whOfficialTotal}</strong> / <span className="font-bold text-emerald-600 dark:text-emerald-400">{fullscreenStats.whOfficialOccupied}</span>
+                                                </span>
+                                                <span className="text-slate-300 dark:text-slate-600 hidden sm:inline">•</span>
+                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-300/40 font-medium">
+                                                    Sảnh: <strong>{fullscreenStats.whHallTotal}</strong> / <span className="font-bold">{fullscreenStats.whHallOccupied}</span>
+                                                </span>
+                                            </>
+                                        )}
+                                    </div>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setFullscreenCompactWarehouse(null)}
+                                    className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-slate-200/80 hover:bg-slate-300/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors"
+                                    title="Đóng toàn cảnh (Esc)"
+                                >
+                                    <X size={14} />
+                                    <span>Đóng</span>
+                                </button>
+                            </div>
+                            <div className="flex-1 overflow-auto p-3 bg-slate-50/50 dark:bg-slate-950/40 custom-scrollbar">
+                                {renderCompactGroups(fullscreenGroups, 'space-y-2.5')}
+                            </div>
+                        </div>
+                    </div>
+                )}
 
                 {viewingZone && (
                     <GroupedZoneDetailModal
@@ -1020,9 +1150,154 @@ export default function WarehouseStatusMap({
         )
     }
 
+    const fullscreenZone = fullscreenZoneId ? zoneTree.find(z => z.id === fullscreenZoneId) || null : null
+    const countOccupiedPositions = (z: Zone & { children: Zone[], positions: PositionWithZone[] }): number => {
+        let count = z.positions.filter(p => occupiedIds.has(p.id)).length
+        z.children.forEach(c => count += countOccupiedPositions(c as any))
+        return count
+    }
+
     return (
-        <div className="space-y-6 animate-in fade-in duration-500">
+        <div className="space-y-4 animate-in fade-in duration-500">
             {zoneTree.map(zone => renderZone(zone))}
+
+            {/* Modal Toàn Cảnh Kho (Detailed Mode) */}
+            {fullscreenZone && (() => {
+                const fsTotal = countAllPositions(fullscreenZone)
+                const fsOccupied = countOccupiedPositions(fullscreenZone)
+                const fsLayout = layouts[fullscreenZone.id]
+                const fsPositionColumns = fsLayout?.position_columns ?? 4
+                const fsCellWidth = fsLayout?.cell_width ?? 0
+                const fsCellHeight = fsLayout?.cell_height ?? 0
+                const fsChildLayout = fsLayout?.child_layout || 'vertical'
+                const fsChildColumns = fsLayout?.child_columns ?? 0
+                const fsChildWidth = fsLayout?.child_width ?? 0
+
+                return (
+                    <div className="fixed inset-0 z-[80] flex items-center justify-center p-2 sm:p-3 animate-in fade-in duration-150">
+                        <div
+                            className="absolute inset-0 bg-slate-900/70 backdrop-blur-xs"
+                            onClick={() => setFullscreenZoneId(null)}
+                        />
+                        <div className="relative bg-white dark:bg-slate-900 rounded-xl shadow-2xl w-full h-full max-w-[98vw] max-h-[96vh] flex flex-col overflow-hidden border border-slate-200 dark:border-slate-700">
+                            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                                <div className="flex flex-wrap items-center gap-3">
+                                    <div className="flex items-center gap-2">
+                                        <div className="p-1.5 bg-indigo-600 rounded-lg text-white">
+                                            <Warehouse className="w-4 h-4" />
+                                        </div>
+                                        <h2 className="text-sm sm:text-base font-black text-slate-800 dark:text-white uppercase tracking-wide">
+                                            {fullscreenZone.name}
+                                        </h2>
+                                    </div>
+                                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                                        <strong className="text-slate-700 dark:text-slate-200">{fsTotal}</strong> vị trí •{' '}
+                                        <span className="font-bold text-emerald-600 dark:text-emerald-400">{fsOccupied} đã đầy</span> •{' '}
+                                        <span>{fsTotal - fsOccupied} trống</span> ({fsTotal > 0 ? ((fsOccupied / fsTotal) * 100).toFixed(1) : '0.0'}%)
+                                    </span>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    {onUpdateCollapsedWarehouses && (
+                                        <div className="flex items-center gap-1 bg-indigo-50/70 dark:bg-indigo-900/20 p-0.5 rounded-md border border-indigo-100 dark:border-indigo-800/50">
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const descendantIds = getAllDescendantIds(fullscreenZone as any)
+                                                    onUpdateCollapsedWarehouses(prev => {
+                                                        const next = new Set(prev)
+                                                        next.delete(fullscreenZone.id)
+                                                        descendantIds.forEach(id => next.add(id))
+                                                        return next
+                                                    })
+                                                }}
+                                                className="px-2 py-1 text-[11px] font-semibold rounded bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100"
+                                            >
+                                                Mở Dãy
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const descendantIds = getAllDescendantIds(fullscreenZone as any)
+                                                    onUpdateCollapsedWarehouses(prev => {
+                                                        const next = new Set(prev)
+                                                        next.delete(fullscreenZone.id)
+                                                        descendantIds.forEach(id => next.delete(id))
+                                                        return next
+                                                    })
+                                                }}
+                                                className="px-2 py-1 text-[11px] font-semibold rounded bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100"
+                                            >
+                                                Mở Hết
+                                            </button>
+                                        </div>
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={() => setFullscreenZoneId(null)}
+                                        className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-slate-200/80 hover:bg-slate-300/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors"
+                                        title="Đóng toàn cảnh (Esc)"
+                                    >
+                                        <X size={14} />
+                                        <span>Đóng</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div className="flex-1 overflow-auto p-3 bg-slate-50/40 dark:bg-slate-950/40 custom-scrollbar">
+                                {fullscreenZone.positions.length > 0 && (
+                                    <div
+                                        className="grid mb-4"
+                                        style={{
+                                            gridTemplateColumns: fsCellWidth > 0
+                                                ? `repeat(${fsPositionColumns}, ${fsCellWidth}px)`
+                                                : `repeat(${fsPositionColumns}, minmax(0, 1fr))`,
+                                            gap: `${fsLayout?.layout_gap ?? 4}px`
+                                        }}
+                                    >
+                                        {fullscreenZone.positions.map((pos: PositionWithZone) => renderStatusCell(pos, fsCellHeight, fsLayout))}
+                                    </div>
+                                )}
+                                {fullscreenZone.children.length > 0 && (
+                                    <div
+                                        className={
+                                            fsChildLayout === 'horizontal'
+                                                ? 'flex flex-wrap custom-scrollbar'
+                                                : fsChildLayout === 'grid'
+                                                    ? 'grid'
+                                                    : 'flex flex-col'
+                                        }
+                                        style={{
+                                            gap: `${fsLayout?.layout_gap ?? 16}px`,
+                                            ...(fsChildLayout === 'grid' && fsChildColumns > 0
+                                                ? { gridTemplateColumns: `repeat(${fsChildColumns}, minmax(0, 1fr))` }
+                                                : fsChildLayout === 'grid'
+                                                    ? { gridTemplateColumns: `repeat(auto-fill, minmax(280px, 1fr))` }
+                                                    : {})
+                                        }}
+                                    >
+                                        {fullscreenZone.children.map((child: Zone) => (
+                                            <div
+                                                key={child.id}
+                                                className={fsChildLayout === 'horizontal' ? 'flex-shrink-0' : ''}
+                                                style={
+                                                    fsChildLayout === 'horizontal'
+                                                        ? {
+                                                            width: fsChildWidth > 0 ? `${fsChildWidth}px` : 'auto',
+                                                            flexBasis: fsChildWidth > 0 ? `${fsChildWidth}px` : 'auto',
+                                                            flexGrow: fsChildWidth > 0 ? 0 : 1,
+                                                        }
+                                                        : undefined
+                                                }
+                                            >
+                                                {renderZone(child as any, 1, [fullscreenZone.name])}
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                )
+            })()}
 
             {viewingZone && (
                 <GroupedZoneDetailModal

@@ -20,8 +20,14 @@ export default function InboundPage() {
     const { showToast } = useToast()
     const { systemType, currentSystem, hasModule } = useSystem()
     const useA5BatchPrint = hasModule('print_a5_batch')
+    const usePackagingPrint = hasModule('print_packaging_order')
     const useProductionQuickPrint = useA5BatchPrint && hasModule('print_internal_production')
     const getQuickPrintUrl = (id: string) => {
+        if (usePackagingPrint) {
+            return useA5BatchPrint
+                ? `/print/packaging-order?id=${id}&kind=inbound&size=A5&autoPrint=1`
+                : `/print/packaging-order?id=${id}&kind=inbound`
+        }
         if (useProductionQuickPrint) {
             return `/print/production-order?id=${id}&kind=inbound&size=A5&autoPrint=1`
         }
@@ -723,6 +729,8 @@ export default function InboundPage() {
                                         const idsToPrint = orderedIds.length > 0 ? orderedIds : Array.from(selectedOrderIds)
                                         if (idsToPrint.length === 1) {
                                             window.open(getQuickPrintUrl(idsToPrint[0]), '_blank')
+                                        } else if (usePackagingPrint) {
+                                            window.open(`/print/packaging-order?ids=${idsToPrint.join(',')}&kind=inbound&size=A5&autoPrint=1`, '_blank')
                                         } else if (useProductionQuickPrint) {
                                             window.open(`/print/production-order?ids=${idsToPrint.join(',')}&kind=inbound&size=A5&autoPrint=1`, '_blank')
                                         } else {

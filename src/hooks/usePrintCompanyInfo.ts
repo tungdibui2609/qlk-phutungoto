@@ -47,36 +47,48 @@ export function usePrintCompanyInfo(options: UsePrintCompanyInfoOptions = {}) {
 
     const cacheKey = orderCompanyId || 'default'
     const cachedInfo = companyInfoCache.get(cacheKey) || initialCompanyInfo || null
-    const cachedLogo = companyLogoCache.get(cacheKey) || null
+    const cachedLogo = companyLogoCache.get(cacheKey) || initialCompanyInfo?.logo_url || null
 
     const [companyInfo, setCompanyInfo] = useState<CompanyInfo | null>(cachedInfo)
     const [logoSrc, setLogoSrc] = useState<string | null>(cachedLogo)
     const [loading, setLoading] = useState(!cachedInfo)
+    const [loadedKey, setLoadedKey] = useState<string | null>(cachedInfo ? cacheKey : null)
 
     useEffect(() => {
-        if (cachedInfo) {
-            setCompanyInfo(cachedInfo)
-            setLogoSrc(cachedLogo)
+        let cancelled = false
+
+        const existingCached = companyInfoCache.get(cacheKey) || initialCompanyInfo || null
+        const existingLogo = companyLogoCache.get(cacheKey) || initialCompanyInfo?.logo_url || null
+
+        if (existingCached) {
+            setCompanyInfo(existingCached)
+            setLogoSrc(existingLogo)
+            setLoadedKey(cacheKey)
             setLoading(false)
             return
         }
 
-        fetchCompanyInfo()
+        const runFetch = async () => {
+            await fetchCompanyInfo(() => cancelled)
+        }
+
+        runFetch()
 
         // Subscribe to auth changes to retry fetching if session is restored late
-        const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-            if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') {
-                fetchCompanyInfo()
+        const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+            if (!cancelled && (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION')) {
+                fetchCompanyInfo(() => cancelled)
             }
         })
 
         return () => {
+            cancelled = true
             subscription.unsubscribe()
         }
-    }, [orderCompanyId])
+    }, [cacheKey, initialCompanyInfo])
 
-    async function fetchCompanyInfo() {
-        setLoading(true)
+    async function fetchCompanyInfo(isCancelled: () => boolean = () => false) {
+        if (!isCancelled()) setLoading(true)
         try {
             let companyData: any = null
 
@@ -86,7 +98,7 @@ export function usePrintCompanyInfo(options: UsePrintCompanyInfoOptions = {}) {
                     .from('company_settings')
                     .select('*')
                     .eq('id', orderCompanyId)
-                    .single()
+                    .maybeSingle()
                 companyData = data
             }
 
@@ -120,13 +132,13 @@ export function usePrintCompanyInfo(options: UsePrintCompanyInfoOptions = {}) {
                             .from('company_settings')
                             .select('*')
                             .eq('id', (profileData as any).company_id)
-                            .single()
+                            .maybeSingle()
                         companyData = data
                     }
                 }
             }
 
-
+            if (isCancelled()) return
 
             if (companyData) {
                 companyInfoCache.set(cacheKey, companyData as CompanyInfo)
@@ -140,6 +152,7 @@ export function usePrintCompanyInfo(options: UsePrintCompanyInfoOptions = {}) {
                             const res = await fetch(url, {
                                 headers: { Authorization: `Bearer ${token}` }
                             })
+                            if (isCancelled()) return
                             if (res.ok) {
                                 const blob = await res.blob()
                                 const objUrl = URL.createObjectURL(blob)
@@ -150,6 +163,7 @@ export function usePrintCompanyInfo(options: UsePrintCompanyInfoOptions = {}) {
                                 setLogoSrc(url)
                             }
                         } catch (e) {
+                            if (isCancelled()) return
                             companyLogoCache.set(cacheKey, url)
                             setLogoSrc(url)
                         }
@@ -166,14 +180,19 @@ export function usePrintCompanyInfo(options: UsePrintCompanyInfoOptions = {}) {
             console.error('Error fetching company info:', error)
             // Keep existing companyInfo if valid (don't overwrite with null on error if not necessary)
         } finally {
-            setLoading(false)
+            if (!isCancelled()) {
+                setLoadedKey(cacheKey)
+                setLoading(false)
+            }
         }
     }
 
+    const isPendingForKey = Boolean(orderCompanyId) && loadedKey !== cacheKey && !cachedInfo
+
     return {
-        companyInfo,
-        logoSrc,
-        loading,
-        refetch: fetchCompanyInfo
+        companyInfo: companyInfo || cachedInfo,
+        logoSrc: logoSrc || cachedLogo,
+        loading: loading || isPendingForKey,
+        refetch: () => fetchCompanyInfo()
     }
 }

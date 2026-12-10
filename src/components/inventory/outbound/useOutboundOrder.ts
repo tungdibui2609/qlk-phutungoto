@@ -38,6 +38,10 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
     const [targetUnit, setTargetUnit] = useState<string>('')
     const [simplePlanId, setSimplePlanId] = useState<string>('')
     const [simplePlans, setSimplePlans] = useState<Array<{ id: string; code: string; name: string; production_lot_code?: string | null; status?: string }>>([])
+    const [memberName, setMemberName] = useState<string>('')
+    const [memberOptions, setMemberOptions] = useState<Array<{ value: string; label: string; type?: string; id?: string }>>([])
+    const [productionId, setProductionId] = useState<string>('')
+    const [productions, setProductions] = useState<Array<{ id: string; code: string; name: string; status?: string; leader_name?: string | null }>>([])
     const [createdAt, setCreatedAt] = useState<string>(new Date().toISOString())
 
     // Data State
@@ -145,6 +149,8 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
             setDescription(order.description || '')
             setImages((order.images as string[]) || [])
             setOrderTypeId(order.order_type_id || '')
+            setMemberName(order.member_name || '')
+            setProductionId(order.production_id || '')
 
             if (order.metadata) {
                 const meta = order.metadata as any
@@ -222,6 +228,8 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
         setImages([])
         setTargetUnit('')
         setSimplePlanId('')
+        setMemberName('')
+        setProductionId('')
         setCreatedAt(new Date().toISOString())
     }
 
@@ -241,7 +249,7 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
                 }
             }
 
-            const [prodRes, branchRes, custRes, invRes, unitRes, typeRes, catRes, plansRes, tagsRes] = await Promise.all([
+            const [prodRes, branchRes, custRes, invRes, unitRes, typeRes, catRes, plansRes, tagsRes, membersRes, teamsRes, productionsRes] = await Promise.all([
                 supabase.from('products').select('*, product_units(unit_id, conversion_rate)').eq('system_type', systemCode).order('name'),
                 supabase.from('branches').select('*').order('is_default', { ascending: false }).order('name'),
                 supabase.from('customers').select('*').eq('system_code', systemCode).order('name'),
@@ -260,10 +268,37 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
                     .select('name, append_to_product_name')
                     .eq('system_code', systemCode === 'FROZEN' ? 'KHO_DONG_LANH' : systemCode === 'DRY' ? 'KHO_VAT_TU_BAO_BI' : systemCode)
                     .order('append_to_product_name', { ascending: false })
-                    .order('name', { ascending: true })
+                    .order('name', { ascending: true }),
+                hasModule('outbound_member')
+                    ? (supabase.from('construction_members') as any)
+                        .select('id, full_name')
+                        .eq('system_code', systemCode)
+                        .eq('is_active', true)
+                        .order('full_name', { ascending: true })
+                    : Promise.resolve({ data: [] }),
+                hasModule('outbound_member')
+                    ? (supabase.from('construction_teams') as any)
+                        .select('id, name')
+                        .eq('system_code', systemCode)
+                        .order('name', { ascending: true })
+                    : Promise.resolve({ data: [] }),
+                hasModule('outbound_production') && profile?.company_id
+                    ? (supabase.from('productions') as any)
+                        .select('id, code, name, status, leader_name')
+                        .eq('company_id', profile.company_id)
+                        .order('created_at', { ascending: false })
+                        .limit(200)
+                    : Promise.resolve({ data: [] })
             ])
             if (plansRes && Array.isArray(plansRes.data)) setSimplePlans(plansRes.data)
             if (tagsRes && Array.isArray(tagsRes.data)) setMasterTags(tagsRes.data)
+            if (hasModule('outbound_member')) {
+                const opts: Array<{ value: string; label: string; type?: string; id?: string }> = []
+                ;(membersRes?.data || []).forEach((m: any) => opts.push({ value: m.full_name, label: `[Thành viên] ${m.full_name}`, type: 'member', id: m.id }))
+                ;(teamsRes?.data || []).forEach((t: any) => opts.push({ value: t.name, label: `[Đội] ${t.name}`, type: 'team', id: t.id }))
+                setMemberOptions(opts)
+            }
+            if (productionsRes && Array.isArray(productionsRes.data)) setProductions(productionsRes.data)
 
             if (prodRes.data) {
                 let productsWithStock: Product[] = prodRes.data as Product[]
@@ -604,6 +639,7 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
             }
 
             let orderId = editOrderId
+            const pickedProduction = productionId ? productions.find(p => p.id === productionId) : null
             const payload = {
                 customer_name: customerName,
                 customer_address: customerAddress,
@@ -611,6 +647,9 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
                 warehouse_name: warehouseName,
                 description,
                 order_type_id: orderTypeId || null,
+                member_name: memberName.trim() || null,
+                production_id: productionId || null,
+                production_code: pickedProduction?.code || null,
                 images,
                 updated_at: new Date().toISOString(),
                 metadata: (() => {
@@ -855,6 +894,8 @@ export function useOutboundOrder({ isOpen, initialData, systemCode, onSuccess, o
         images, setImages,
         targetUnit, setTargetUnit,
         simplePlanId, setSimplePlanId, simplePlans,
+        memberName, setMemberName, memberOptions,
+        productionId, setProductionId, productions,
         createdAt, setCreatedAt,
         products, customers, branches, units, orderTypes, categories, masterTags,
         loadingData, submitting, handleSubmit,

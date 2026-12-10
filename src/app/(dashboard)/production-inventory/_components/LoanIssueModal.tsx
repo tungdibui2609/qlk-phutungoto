@@ -1,16 +1,17 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
-import { X, Check, Search, Factory, Package, RefreshCw, ArrowLeft } from 'lucide-react'
+import { X, Check, Search, Factory, Package, RefreshCw, ArrowLeft, Database, Boxes, Plus } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { useToast } from '@/components/ui/ToastProvider'
-import { productionLoanService } from '@/services/production-inventory/productionLoanService'
+import { productionLoanService, ProductionStockSource, AvailableInventoryItem } from '@/services/production-inventory/productionLoanService'
 import { QuantityInput } from '@/components/ui/QuantityInput'
 import { useSystem } from '@/contexts/SystemContext'
 import { useUser } from '@/contexts/UserContext'
 import { Combobox, ComboboxOption } from '@/components/ui/Combobox'
-import { lotService } from '@/services/warehouse/lotService'
 import { formatQuantityFull } from '@/lib/numberUtils'
+import { matchSearch } from '@/lib/searchUtils'
+import { QuickProductionModal } from './QuickProductionModal'
 
 interface LoanIssueModalProps {
     isOpen: boolean
@@ -19,15 +20,17 @@ interface LoanIssueModalProps {
     existingBatchId?: string
     defaultWorkerName?: string
     defaultProductionId?: string
+    stockSource?: ProductionStockSource
 }
 
-export const LoanIssueModal: React.FC<LoanIssueModalProps> = ({ isOpen, onClose, onSuccess, existingBatchId, defaultWorkerName, defaultProductionId }) => {
-    const { systemType } = useSystem()
+export const LoanIssueModal: React.FC<LoanIssueModalProps> = ({ isOpen, onClose, onSuccess, existingBatchId, defaultWorkerName, defaultProductionId, stockSource = 'lot' }) => {
+    const { systemType, hasModule } = useSystem()
     const { showToast } = useToast()
     const [selectedItems, setSelectedItems] = useState<any[]>([])
-    const [inventory, setInventory] = useState<any[]>([])
+    const [inventory, setInventory] = useState<AvailableInventoryItem[]>([])
     const [loading, setLoading] = useState(false)
     const [searchTerm, setSearchTerm] = useState('')
+    const [showSuggestions, setShowSuggestions] = useState(false)
 
     // Common Form Data
     const [workerName, setWorkerName] = useState('')
@@ -41,6 +44,7 @@ export const LoanIssueModal: React.FC<LoanIssueModalProps> = ({ isOpen, onClose,
     const { profile } = useUser()
     const [productions, setProductions] = useState<any[]>([])
     const [fetchingProductions, setFetchingProductions] = useState(false)
+    const [isQuickProdOpen, setIsQuickProdOpen] = useState(false)
 
     useEffect(() => {
         if (isOpen) {
@@ -48,11 +52,13 @@ export const LoanIssueModal: React.FC<LoanIssueModalProps> = ({ isOpen, onClose,
             fetchBorrowers()
             fetchProductions()
             setSelectedItems([])
+            setSearchTerm('')
+            setShowSuggestions(false)
             setWorkerName(defaultWorkerName || '')
             setSelectedProductionId(defaultProductionId || '')
             setNotes('')
         }
-    }, [isOpen, systemType, profile?.company_id])
+    }, [isOpen, systemType, profile?.company_id, stockSource])
 
     async function fetchBorrowers() {
         if (!systemType) return
@@ -92,54 +98,22 @@ export const LoanIssueModal: React.FC<LoanIssueModalProps> = ({ isOpen, onClose,
     }
 
     async function fetchInventory() {
+        if (!systemType) return
         setLoading(true)
         try {
-            const { data, error } = await supabase
-                .from('lot_items')
-                .select(`
-                    quantity, unit,
-                    products!inner (id, name, sku),
-                    lots!inner (system_code),
-                    lot_tags (tag)
-                `)
-                .eq('lots.system_code', systemType)
-                .gt('quantity', 0)
-
-            if (error) {
-                console.error('Fetch Inventory Error:', error)
-            } else {
-                const grouped: Record<string, any> = {}
-                data?.forEach((item: any) => {
-                    const p = item.products as any
-                    const tag = item.lot_tags && item.lot_tags.length > 0 ? item.lot_tags[0].tag : null
-                    const key = `${p.id}-${item.unit}-${tag || 'no-tag'}`
-                    
-                    if (!grouped[key]) {
-                        grouped[key] = {
-                            id: key, 
-                            productId: p.id,
-                            name: p.name,
-                            sku: p.sku,
-                            unit: item.unit,
-                            tag: tag,
-                            quantity: 0
-                        }
-                    }
-                    grouped[key].quantity += Number(item.quantity)
-                })
-                setInventory(Object.values(grouped))
-            }
-        } catch (err) {
+            const items = await productionLoanService.getAvailableInventory(supabase, systemType, stockSource)
+            setInventory(items)
+        } catch (err: any) {
             console.error('Error fetching inventory:', err)
+            showToast(err?.message || 'Không thể tải danh sách tồn kho', 'error')
+            setInventory([])
         } finally {
             setLoading(false)
         }
     }
 
-    const filteredInventory = inventory.filter(item =>
-        item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        item.sku.toLowerCase().includes(searchTerm.toLowerCase())
-    )
+    const filteredInventory = inventory.filter(item => matchSearch(item, searchTerm))
+    const searchSuggestions = searchTerm.trim() ? filteredInventory.slice(0, 8) : []
 
     const getDateColor = (dateKey: string) => {
         const colors = [
@@ -157,12 +131,19 @@ export const LoanIssueModal: React.FC<LoanIssueModalProps> = ({ isOpen, onClose,
         return colors[Math.abs(hash) % colors.length]
     }
 
-    const addItem = (item: any) => {
+    const addItem = (item: AvailableInventoryItem) => {
+        if ((item.quantity || 0) <= 0) {
+            showToast(`"${item.name}" hiện không có tồn kho khả dụng để cấp phát`, 'warning')
+            return
+        }
         const now = new Date()
         const cartId = `${item.id}-${now.getTime()}`
         const dateKey = now.toISOString().split('T')[0] // YYYY-MM-DD
         setSelectedItems([...selectedItems, { 
-            ...item, 
+            ...item,
+            stockUnit: item.unit,
+            selectedUnit: item.unit,
+            selectedUnitRate: item.stockUnitRate || 1,
             cartId, 
             issueQuantity: 1,
             addedAt: now.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }),
@@ -178,21 +159,40 @@ export const LoanIssueModal: React.FC<LoanIssueModalProps> = ({ isOpen, onClose,
         setSelectedItems(selectedItems.map(i => i.cartId === cartId ? { ...i, issueQuantity: qty } : i))
     }
 
+    const updateItemUnit = (cartId: string, newUnitName: string) => {
+        setSelectedItems(selectedItems.map(i => {
+            if (i.cartId !== cartId) return i
+            const unitOpt = (i.availableUnits || []).find((u: any) => u.name === newUnitName)
+            return {
+                ...i,
+                selectedUnit: newUnitName,
+                unit: newUnitName,
+                selectedUnitRate: unitOpt?.rate || 1
+            }
+        }))
+    }
+
     const handleSubmit = async () => {
         if (!workerName) return showToast('Vui lòng nhập tên người nhận', 'warning')
         if (selectedItems.length === 0) return showToast('Vui lòng chọn ít nhất một mặt hàng', 'warning')
         
-        // Validation quantities per item and total per product unit
-        const totals: Record<string, number> = {}
+        // Quy đổi toàn bộ số lượng chờ cấp về đơn vị tồn kho gốc của từng dòng tồn để kiểm tra giới hạn chính xác
+        const totalsInStockUnit: Record<string, number> = {}
         for (const item of selectedItems) {
             if (item.issueQuantity <= 0) return showToast(`Số lượng ${item.name} không hợp lệ`, 'warning')
-            totals[item.id] = (totals[item.id] || 0) + item.issueQuantity
+            const stockRate = item.stockUnitRate || 1
+            const selectedRate = item.selectedUnitRate || stockRate
+            const qtyInStockUnit = item.issueQuantity * (selectedRate / stockRate)
+            totalsInStockUnit[item.id] = (totalsInStockUnit[item.id] || 0) + qtyInStockUnit
         }
 
-        for (const itemId in totals) {
+        for (const itemId in totalsInStockUnit) {
             const invItem = inventory.find(i => i.id === itemId)
-            if (totals[itemId] > (invItem?.quantity || 0)) {
-                return showToast(`Tổng số lượng ${invItem?.name} (${totals[itemId]}) vượt quá tồn kho (${invItem?.quantity})`, 'warning')
+            if (totalsInStockUnit[itemId] > (invItem?.quantity || 0) + 0.000001) {
+                return showToast(
+                    `Tổng số lượng ${invItem?.name} quy đổi (${formatQuantityFull(totalsInStockUnit[itemId])} ${invItem?.unit}) vượt quá tồn kho (${formatQuantityFull(invItem?.quantity || 0)} ${invItem?.unit})`,
+                    'warning'
+                )
             }
         }
 
@@ -201,23 +201,51 @@ export const LoanIssueModal: React.FC<LoanIssueModalProps> = ({ isOpen, onClose,
             // Use existing batch ID if appending, or generate a new one
             const batchId = existingBatchId || crypto.randomUUID()
 
-            // Process batch issuance
-            for (const item of selectedItems) {
-                await productionLoanService.issueLoanFIFO({
+            // Process batch issuance based on configured stock source
+            if (stockSource === 'accounting') {
+                const selectedProd = productions.find(p => p.id === selectedProductionId)
+                const res = await productionLoanService.issueLoanBatchAccounting({
                     supabase,
-                    productId: item.productId,
+                    items: selectedItems.map(item => ({
+                        productId: item.productId,
+                        name: item.name,
+                        unit: item.selectedUnit || item.unit,
+                        issueQuantity: item.issueQuantity,
+                        stockUnit: item.stockUnit || item.unit,
+                        stockUnitRate: item.stockUnitRate || 1,
+                        selectedUnitRate: item.selectedUnitRate || item.stockUnitRate || 1,
+                        warehouse: item.warehouse || null,
+                        tag: item.tag || null
+                    })),
                     workerName,
-                    totalQuantity: item.issueQuantity,
-                    unit: item.unit,
                     systemCode: systemType as string,
+                    companyId: profile?.company_id || null,
                     productionId: selectedProductionId || undefined,
+                    productionCode: selectedProd?.code || undefined,
                     notes,
-                    tag: item.tag || undefined,
-                    batchId
+                    batchId,
+                    autoUnbundle: hasModule('auto_unbundle_order'),
+                    autoBundle: hasModule('auto_bundle_order')
                 })
+                showToast(`Đã ghi sổ cấp phát ${selectedItems.length} lượt (bấm "Tạo phiếu Kế toán" cuối ngày để lập PXK)`, 'success')
+            } else {
+                for (const item of selectedItems) {
+                    await productionLoanService.issueLoanFIFO({
+                        supabase,
+                        productId: item.productId,
+                        workerName,
+                        totalQuantity: item.issueQuantity,
+                        unit: item.unit,
+                        systemCode: systemType as string,
+                        productionId: selectedProductionId || undefined,
+                        notes,
+                        tag: item.tag || undefined,
+                        batchId
+                    })
+                }
+                showToast(`Đã cấp phát thành công ${selectedItems.length} lượt cấp phát`, 'success')
             }
 
-            showToast(`Đã cấp phát thành công ${selectedItems.length} lượt cấp phát`, 'success')
             onSuccess()
             onClose()
         } catch (e: any) {
@@ -239,10 +267,22 @@ export const LoanIssueModal: React.FC<LoanIssueModalProps> = ({ isOpen, onClose,
                             <Factory size={18} />
                         </div>
                         <div>
-                            <h3 className="text-base font-black text-stone-900 dark:text-white uppercase tracking-tight">
-                                Phiếu Cấp Phát Vật Tư
-                            </h3>
-                            <p className="text-[10px] text-stone-400 font-bold">Batch Issuance</p>
+                            <div className="flex items-center gap-2">
+                                <h3 className="text-base font-black text-stone-900 dark:text-white uppercase tracking-tight">
+                                    Phiếu Cấp Phát Vật Tư
+                                </h3>
+                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                                    stockSource === 'accounting'
+                                        ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300'
+                                        : 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+                                }`}>
+                                    {stockSource === 'accounting' ? <Database size={11} /> : <Boxes size={11} />}
+                                    {stockSource === 'accounting' ? 'Nguồn: Kế toán' : 'Nguồn: LOT'}
+                                </span>
+                            </div>
+                            <p className="text-[10px] text-stone-400 font-bold">
+                                Batch Issuance • Sản phẩm từ Quản lý sản phẩm
+                            </p>
                         </div>
                     </div>
                     <button 
@@ -261,14 +301,58 @@ export const LoanIssueModal: React.FC<LoanIssueModalProps> = ({ isOpen, onClose,
                                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" size={18} />
                                 <input
                                     className="w-full pl-10 p-3.5 rounded-2xl bg-stone-50 dark:bg-zinc-800 border-2 border-transparent focus:border-blue-500 outline-none font-bold text-sm transition-all"
-                                    placeholder="Tìm tên vật tư, mã SKU..."
+                                    placeholder="Tìm tên viết tắt, tên vật tư, mã SKU..."
                                     value={searchTerm}
-                                    onChange={e => setSearchTerm(e.target.value)}
+                                    onChange={e => {
+                                        setSearchTerm(e.target.value)
+                                        setShowSuggestions(true)
+                                    }}
+                                    onFocus={() => setShowSuggestions(true)}
+                                    onBlur={() => setTimeout(() => setShowSuggestions(false), 180)}
                                     autoFocus
                                 />
+                                {showSuggestions && searchSuggestions.length > 0 && (
+                                    <div className="absolute z-30 left-0 right-0 mt-1 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-700 rounded-2xl shadow-xl max-h-64 overflow-y-auto divide-y divide-stone-100 dark:divide-zinc-800">
+                                        {searchSuggestions.map(s => (
+                                            <button
+                                                key={`sug-${s.id}`}
+                                                type="button"
+                                                onMouseDown={e => {
+                                                    e.preventDefault()
+                                                    setShowSuggestions(false)
+                                                    if (s.quantity > 0) {
+                                                        addItem(s)
+                                                    } else {
+                                                        setSearchTerm(s.name)
+                                                    }
+                                                }}
+                                                className="w-full px-3.5 py-2.5 text-left hover:bg-blue-50 dark:hover:bg-blue-900/20 flex items-center justify-between gap-2 transition-colors"
+                                            >
+                                                <div className="min-w-0">
+                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                        {s.aliases && (
+                                                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-[10px] font-black">
+                                                                {s.aliases}
+                                                            </span>
+                                                        )}
+                                                        <span className="text-xs font-bold text-stone-800 dark:text-gray-100 truncate">
+                                                            {s.name}
+                                                        </span>
+                                                    </div>
+                                                    <div className="text-[10px] text-stone-400 font-mono">{s.sku}</div>
+                                                </div>
+                                                <div className={`text-xs font-black shrink-0 ${s.quantity > 0 ? 'text-blue-600' : 'text-stone-400'}`}>
+                                                    {formatQuantityFull(s.quantity)} {s.unit}
+                                                </div>
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
                             </div>
-                            <div className="text-[10px] font-black uppercase text-stone-400 tracking-widest pl-1">
-                                Danh sách tồn kho ({filteredInventory.length})
+                            <div className="flex items-center justify-between text-[10px] font-black uppercase text-stone-400 tracking-widest pl-1">
+                                <span>
+                                    Danh sách vật tư ({filteredInventory.length}) • Có tồn: {filteredInventory.filter(i => i.quantity > 0).length}
+                                </span>
                             </div>
                         </div>
 
@@ -282,45 +366,60 @@ export const LoanIssueModal: React.FC<LoanIssueModalProps> = ({ isOpen, onClose,
                                 <div className="text-center py-20 text-stone-400 font-bold">Không tìm thấy vật tư nào</div>
                             ) : (
                                 filteredInventory.map(item => {
-                                    const isSelected = selectedItems.find(i => i.id === item.id)
+                                    const hasStock = (item.quantity || 0) > 0
+                                    const isSelected = selectedItems.some(i => i.id === item.id)
                                     return (
                                         <div
                                             key={item.id}
                                             onClick={() => addItem(item)}
-                                            className={`p-4 rounded-2xl border-2 cursor-pointer transition-all flex items-center justify-between group
-                                                ${selectedItems.some(i => i.id === item.id)
-                                                    ? 'border-blue-500 bg-blue-50 dark:bg-blue-900/20 shadow-md shadow-blue-500/5' 
-                                                    : 'border-stone-50 dark:border-zinc-800 hover:border-stone-200 dark:hover:border-zinc-700 bg-stone-50/30 dark:bg-zinc-800/30'
+                                            className={`p-4 rounded-2xl border-2 transition-all flex items-center justify-between group
+                                                ${!hasStock
+                                                    ? 'opacity-55 cursor-not-allowed border-stone-100 dark:border-zinc-800 bg-stone-50/50 dark:bg-zinc-900/40'
+                                                    : isSelected
+                                                        ? 'cursor-pointer border-blue-500 bg-blue-50 dark:bg-blue-900/20 shadow-md shadow-blue-500/5' 
+                                                        : 'cursor-pointer border-stone-50 dark:border-zinc-800 hover:border-stone-200 dark:hover:border-zinc-700 bg-stone-50/30 dark:bg-zinc-800/30'
                                                 }`}
                                         >
-                                            <div className="flex items-center gap-3">
-                                                <div className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors
-                                                    ${selectedItems.some(i => i.id === item.id) ? 'bg-blue-500 text-white' : 'bg-stone-200 dark:bg-zinc-700 text-stone-500'}
+                                            <div className="flex items-center gap-3 min-w-0">
+                                                <div className={`w-10 h-10 shrink-0 rounded-xl flex items-center justify-center transition-colors
+                                                    ${isSelected ? 'bg-blue-500 text-white' : 'bg-stone-200 dark:bg-zinc-700 text-stone-500'}
                                                 `}>
-                                                    {selectedItems.some(i => i.id === item.id) ? (
+                                                    {isSelected ? (
                                                         <div className="flex flex-col items-center leading-none">
                                                             <Check size={16} />
                                                             <span className="text-[9px] font-black mt-0.5">{selectedItems.filter(i => i.id === item.id).length}</span>
                                                         </div>
                                                     ) : <Package size={20} />}
                                                 </div>
-                                                <div>
-                                                    <div className="font-black text-stone-800 dark:text-gray-100 text-sm leading-tight flex items-center gap-2">
-                                                        {item.name}
+                                                <div className="min-w-0">
+                                                    <div className="font-black text-stone-800 dark:text-gray-100 text-sm leading-tight flex items-center gap-1.5 flex-wrap">
+                                                        {item.aliases && (
+                                                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-[10px] font-black">
+                                                                {item.aliases}
+                                                            </span>
+                                                        )}
+                                                        <span className="truncate">{item.name}</span>
                                                         {item.tag && (
                                                             <span className="px-1.5 py-0.5 rounded bg-orange-100 dark:bg-orange-900/40 text-orange-700 dark:text-orange-400 text-[9px] font-black font-mono">
                                                                 {item.tag.replace('@', item.sku)}
                                                             </span>
                                                         )}
                                                     </div>
-                                                    <div className="text-[10px] text-stone-400 font-bold uppercase tracking-tighter mt-0.5">{item.sku}</div>
+                                                    <div className="text-[10px] text-stone-400 font-bold uppercase tracking-tighter mt-0.5 flex items-center gap-2 flex-wrap">
+                                                        <span>{item.sku}</span>
+                                                        {item.warehouse && stockSource === 'accounting' && (
+                                                            <span className="text-indigo-500 dark:text-indigo-400 normal-case">• {item.warehouse}</span>
+                                                        )}
+                                                    </div>
                                                 </div>
                                             </div>
-                                            <div className="text-right">
-                                                <div className="font-black text-sm text-stone-700 dark:text-stone-300">
+                                            <div className="text-right shrink-0 ml-2">
+                                                <div className={`font-black text-sm ${hasStock ? 'text-stone-700 dark:text-stone-300' : 'text-rose-500'}`}>
                                                     {formatQuantityFull(item.quantity)}
                                                 </div>
-                                                <div className="text-[9px] font-black text-stone-400 uppercase">{item.unit}</div>
+                                                <div className="text-[9px] font-black text-stone-400 uppercase">
+                                                    {hasStock ? item.unit : `Hết tồn (${item.unit})`}
+                                                </div>
                                             </div>
                                         </div>
                                     )
@@ -379,11 +478,45 @@ export const LoanIssueModal: React.FC<LoanIssueModalProps> = ({ isOpen, onClose,
                                                 <div className="flex items-center justify-between gap-4">
                                                     <div className="flex items-center gap-2">
                                                         <QuantityInput value={item.issueQuantity} onChange={(val) => updateItemQuantity(item.cartId, val)} className="w-24 bg-stone-50 dark:bg-zinc-900 p-1.5 rounded-xl border-none font-black text-base focus:ring-1 focus:ring-blue-500" />
-                                                        <span className="font-black text-stone-400 uppercase text-[10px]">{item.unit}</span>
+                                                        {item.availableUnits && item.availableUnits.length > 1 ? (
+                                                            <select
+                                                                value={item.selectedUnit || item.unit}
+                                                                onChange={(e) => updateItemUnit(item.cartId, e.target.value)}
+                                                                className="h-9 px-2.5 rounded-xl bg-stone-100 dark:bg-zinc-700 text-stone-700 dark:text-stone-100 font-black uppercase text-[11px] border border-stone-200 dark:border-zinc-600 outline-none focus:border-blue-500 cursor-pointer"
+                                                            >
+                                                                {item.availableUnits.map((u: any) => (
+                                                                    <option key={u.name} value={u.name}>
+                                                                        {u.name}
+                                                                    </option>
+                                                                ))}
+                                                            </select>
+                                                        ) : (
+                                                            <span className="font-black text-stone-400 uppercase text-[10px]">{item.selectedUnit || item.unit}</span>
+                                                        )}
                                                     </div>
                                                     <div className="text-right">
-                                                        <span className="text-[9px] font-black text-stone-400 uppercase mr-1">Tồn:</span>
-                                                        <span className="text-xs font-black text-blue-600">{formatQuantityFull(item.quantity)}</span>
+                                                        {(() => {
+                                                            const stockRate = item.stockUnitRate || 1
+                                                            const selRate = item.selectedUnitRate || stockRate
+                                                            const convertedStock = item.quantity * (stockRate / selRate)
+                                                            const activeUnit = item.selectedUnit || item.unit
+                                                            const isConverted = activeUnit !== (item.stockUnit || item.unit)
+                                                            return (
+                                                                <>
+                                                                    <div>
+                                                                        <span className="text-[9px] font-black text-stone-400 uppercase mr-1">Tồn:</span>
+                                                                        <span className="text-xs font-black text-blue-600">
+                                                                            {formatQuantityFull(convertedStock)} {activeUnit}
+                                                                        </span>
+                                                                    </div>
+                                                                    {isConverted && (
+                                                                        <div className="text-[9px] font-bold text-stone-400">
+                                                                            ({formatQuantityFull(item.quantity)} {item.stockUnit})
+                                                                        </div>
+                                                                    )}
+                                                                </>
+                                                            )
+                                                        })()}
                                                     </div>
                                                 </div>
                                             </div>
@@ -399,8 +532,29 @@ export const LoanIssueModal: React.FC<LoanIssueModalProps> = ({ isOpen, onClose,
                                             <Combobox options={borrowerOptions} value={workerName} onChange={(val) => setWorkerName(val || '')} placeholder="Tìm hoặc nhập..." isLoading={fetchingBorrowers} allowCustom={true} className="w-full h-10" />
                                         </div>
                                         <div className="space-y-1.5">
-                                            <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest pl-1">Lệnh Sản Xuất</label>
-                                            <select value={selectedProductionId} onChange={e => setSelectedProductionId(e.target.value)} className="w-full h-10 px-3 rounded-xl border-2 border-stone-100 dark:border-zinc-700 bg-white dark:bg-zinc-800 outline-none focus:border-blue-500 font-bold text-xs transition-all cursor-pointer">
+                                            <div className="flex items-center justify-between px-1">
+                                                <label className="text-[10px] font-black text-stone-400 uppercase tracking-widest">Lệnh Sản Xuất</label>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setIsQuickProdOpen(true)}
+                                                    className="inline-flex items-center gap-0.5 text-[10px] font-black text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
+                                                >
+                                                    <Plus size={11} />
+                                                    Tạo nhanh
+                                                </button>
+                                            </div>
+                                            <select
+                                                value={selectedProductionId}
+                                                onChange={e => {
+                                                    const nextId = e.target.value
+                                                    setSelectedProductionId(nextId)
+                                                    if (!workerName.trim()) {
+                                                        const found = productions.find(p => p.id === nextId)
+                                                        if (found?.leader_name) setWorkerName(found.leader_name)
+                                                    }
+                                                }}
+                                                className="w-full h-10 px-3 rounded-xl border-2 border-stone-100 dark:border-zinc-700 bg-white dark:bg-zinc-800 outline-none focus:border-blue-500 font-bold text-xs transition-all cursor-pointer"
+                                            >
                                                 <option value="">-- Tự do --</option>
                                                 {productions.map(p => <option key={p.id} value={p.id}>[{p.code}] {p.name}</option>)}
                                             </select>
@@ -440,6 +594,18 @@ export const LoanIssueModal: React.FC<LoanIssueModalProps> = ({ isOpen, onClose,
                     </button>
                 </div>
             </div>
+
+            <QuickProductionModal
+                isOpen={isQuickProdOpen}
+                onClose={() => setIsQuickProdOpen(false)}
+                onCreated={(created) => {
+                    setProductions(prev => [created, ...prev.filter(p => p.id !== created.id)])
+                    setSelectedProductionId(created.id)
+                    if (!workerName.trim() && created.leader_name) {
+                        setWorkerName(created.leader_name)
+                    }
+                }}
+            />
         </div>
     )
 }

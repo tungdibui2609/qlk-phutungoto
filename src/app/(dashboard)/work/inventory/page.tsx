@@ -148,7 +148,7 @@ export default function InternalInventoryPage() {
 
     const [loading, setLoading] = useState(true)
     const [sessions, setSessions] = useState<Session[]>([])
-    const [sessionStatusFilter, setSessionStatusFilter] = useState<'all' | 'active' | 'completed'>('all')
+    const [sessionStatusFilter, setSessionStatusFilter] = useState<'all' | 'active' | 'completed'>('active')
     const [selectedSession, setSelectedSession] = useState<Session | null>(null)
 
     // Ghi chú vị trí trống (đồng bộ trực tiếp với Sơ đồ kho qua systems.modules.position_notes)

@@ -75,12 +75,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="vi">
+    <html lang="vi" suppressHydrationWarning>
       <head>
         <link rel="apple-touch-icon" href="/icon-512.png" />
         <meta name="theme-color" content="#059669" />
       </head>
-      <body className="antialiased font-sans">
+      <body className="antialiased font-sans" suppressHydrationWarning>
         <UserProvider>
           <SystemProvider>
             <ToastProvider>

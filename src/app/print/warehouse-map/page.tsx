@@ -3,7 +3,7 @@
 import React, { useEffect, useState, useMemo } from 'react'
 import { useSearchParams, useRouter, usePathname } from 'next/navigation'
 import { supabase } from '@/lib/supabaseClient'
-import { Loader2, Printer, Download, Search, Check, ChevronDown, ChevronRight, MapPin, X, Settings as SettingsIcon, Layout, Monitor, Layers, Maximize2, Plus, Trash2, RefreshCw, Filter, LayoutGrid, Bookmark } from 'lucide-react'
+import { Loader2, Printer, Download, Search, Check, ChevronDown, ChevronRight, MapPin, X, Settings as SettingsIcon, Layout, Monitor, Layers, Maximize2, Plus, Trash2, RefreshCw, Filter, LayoutGrid, Bookmark, Cloud } from 'lucide-react'
 import { toJpeg } from 'html-to-image'
 import { useCaptureReceipt } from '@/hooks/useCaptureReceipt'
 import { usePrintCompanyInfo, CompanyInfo } from '@/hooks/usePrintCompanyInfo'
@@ -18,6 +18,7 @@ import { FileSpreadsheet } from 'lucide-react'
 import { useUnitConversion } from '@/hooks/useUnitConversion'
 import { extractProductCategories } from '@/lib/productCategory'
 import { canonicalizeUnit } from '@/lib/unitConversion'
+import { buildVirtualZoneDetector } from '@/lib/warehouseFillRate'
 
 type Position = Database['public']['Tables']['positions']['Row']
 type Zone = Database['public']['Tables']['zones']['Row']
@@ -54,6 +55,7 @@ export default function WarehouseMapPrintPage() {
     const [isSettingsOpen, setIsSettingsOpen] = useState(false)
     const [isExcelMenuOpen, setIsExcelMenuOpen] = useState(false)
     const [isZonePickerOpen, setIsZonePickerOpen] = useState(false)
+    const [includeVirtualZones, setIncludeVirtualZones] = useState(false)
     const [zoneSearchTerm, setZoneSearchTerm] = useState('')
     const [expandedZoneIds, setExpandedZoneIds] = useState<Set<string>>(new Set())
     const [isGrouped, setIsGrouped] = useState(true)
@@ -219,10 +221,25 @@ export default function WarehouseMapPrintPage() {
     })
 
     // --- Memo: Structural Data ---
+    const isVirtualZoneId = useMemo(() => buildVirtualZoneDetector(zones), [zones])
+    const hasVirtualZones = useMemo(() => zones.some(z => Boolean(z.is_virtual)), [zones])
+
+    const effectiveZones = useMemo(() => {
+        if (includeVirtualZones || !hasVirtualZones) return zones
+        if (selectedZoneId && isVirtualZoneId(selectedZoneId)) return zones
+        return zones.filter(z => !isVirtualZoneId(z.id))
+    }, [zones, includeVirtualZones, hasVirtualZones, selectedZoneId, isVirtualZoneId])
+
+    const effectivePositions = useMemo(() => {
+        if (includeVirtualZones || !hasVirtualZones) return positions
+        if (selectedZoneId && isVirtualZoneId(selectedZoneId)) return positions
+        return positions.filter(p => !isVirtualZoneId(p.zone_id))
+    }, [positions, includeVirtualZones, hasVirtualZones, selectedZoneId, isVirtualZoneId])
+
     const groupedData = useMemo(() => {
-        if (!isGrouped) return { zones, positions }
-        return groupWarehouseData(zones, positions)
-    }, [isGrouped, zones, positions])
+        if (!isGrouped) return { zones: effectiveZones, positions: effectivePositions }
+        return groupWarehouseData(effectiveZones, effectivePositions)
+    }, [isGrouped, effectiveZones, effectivePositions])
 
     const displayZones = groupedData.zones
     const displayPositions = groupedData.positions
@@ -1223,6 +1240,21 @@ export default function WarehouseMapPrintPage() {
                             )}
                         </div>
 
+                        {hasVirtualZones && (
+                            <button
+                                onClick={() => setIncludeVirtualZones(prev => !prev)}
+                                className={`h-9 px-3 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer border ${
+                                    includeVirtualZones
+                                        ? 'bg-purple-600 text-white border-purple-600 shadow-sm hover:bg-purple-700'
+                                        : 'bg-purple-50/80 text-purple-800 border-purple-200 hover:bg-purple-100'
+                                }`}
+                                title={includeVirtualZones ? "Đang bao gồm Kho ảo trong bản in & Excel (bấm để ẩn lại)" : "Đang ẩn Kho ảo khỏi bản in & Excel (bấm để hiện thêm)"}
+                            >
+                                <Cloud size={14} />
+                                <span>{includeVirtualZones ? 'Đang hiện kho ảo' : 'Đã ẩn kho ảo'}</span>
+                            </button>
+                        )}
+
                         {markedPositionIds.size > 0 && (
                             <button
                                 onClick={() => {
@@ -1330,7 +1362,22 @@ export default function WarehouseMapPrintPage() {
                                         </div>
                                     </button>
 
-                                    {markedPositionIds.size > 0 && (
+                                    {hasVirtualZones && (
+                            <button
+                                onClick={() => setIncludeVirtualZones(prev => !prev)}
+                                className={`h-9 px-3 rounded-lg text-xs sm:text-sm font-semibold flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer border ${
+                                    includeVirtualZones
+                                        ? 'bg-purple-600 text-white border-purple-600 shadow-sm hover:bg-purple-700'
+                                        : 'bg-purple-50/80 text-purple-800 border-purple-200 hover:bg-purple-100'
+                                }`}
+                                title={includeVirtualZones ? "Đang bao gồm Kho ảo trong bản in & Excel (bấm để ẩn lại)" : "Đang ẩn Kho ảo khỏi bản in & Excel (bấm để hiện thêm)"}
+                            >
+                                <Cloud size={14} />
+                                <span>{includeVirtualZones ? 'Đang hiện kho ảo' : 'Đã ẩn kho ảo'}</span>
+                            </button>
+                        )}
+
+                        {markedPositionIds.size > 0 && (
                                         <>
                                             <div className="my-1 border-t border-slate-100" />
                                             <button

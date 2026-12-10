@@ -6,7 +6,7 @@ import { supabase } from '@/lib/supabaseClient'
 import { Printer, Loader2, Download, FileSpreadsheet, Hash, ClipboardList } from 'lucide-react'
 import { toJpeg } from 'html-to-image'
 import { formatQuantityFull } from '@/lib/numberUtils'
-import { usePrintCompanyInfo } from '@/hooks/usePrintCompanyInfo'
+import { usePrintCompanyInfo, CompanyInfo } from '@/hooks/usePrintCompanyInfo'
 import { EditableText } from '@/components/print/PrintHelpers'
 import { useUnitConversion } from '@/hooks/useUnitConversion'
 import { calculateItemSpecification, isKg } from '@/lib/unitConversion'
@@ -80,7 +80,7 @@ function getProductionPrintCss(printSize: 'A4' | 'A5'): string {
                     max-width: 210mm !important;
                     min-width: 210mm !important;
                     margin: 0 !important;
-                    padding: 4mm 12mm 4mm 8mm !important;
+                    padding: 9mm 18mm 5mm 8mm !important;
                     box-sizing: border-box !important;
                     box-shadow: none !important;
                     border: none !important;
@@ -103,9 +103,10 @@ function getProductionPrintCss(printSize: 'A4' | 'A5'): string {
         @media print {
             @page {
                 size: A4 portrait !important;
-                margin: 8mm 10mm 8mm 10mm !important;
+                margin: 10mm 20mm 10mm 12mm !important;
             }
             html, body {
+                width: 100% !important;
                 margin: 0 !important;
                 padding: 0 !important;
                 background: white !important;
@@ -114,7 +115,8 @@ function getProductionPrintCss(printSize: 'A4' | 'A5'): string {
                 width: 100% !important;
                 max-width: none !important;
                 margin: 0 !important;
-                padding: 0 !important;
+                padding: 0 2mm 0 0 !important;
+                box-sizing: border-box !important;
                 box-shadow: none !important;
                 border: none !important;
             }
@@ -281,6 +283,7 @@ function ProductionOrderPrintContent({
 
     const [loading, setLoading] = useState(true)
     const [order, setOrder] = useState<ProductionOrderData | null>(null)
+    const [orderCompanyInfo, setOrderCompanyInfo] = useState<CompanyInfo | null>(null)
     const [items, setItems] = useState<ProductionOrderItem[]>([])
     const [unitsMap, setUnitsMap] = useState<Record<string, string>>({})
     const [localPrintSize, setLocalPrintSize] = useState<'A4' | 'A5'>(sizeParam)
@@ -350,7 +353,12 @@ function ProductionOrderPrintContent({
 
     const printRef = useRef<HTMLDivElement>(null)
     const hasAutoPrintedRef = useRef(false)
-    const { companyInfo, logoSrc, loading: companyLoading } = usePrintCompanyInfo({ orderCompanyId: order?.company_id })
+    const { companyInfo: hookCompanyInfo, logoSrc: hookLogoSrc, loading: companyLoading } = usePrintCompanyInfo({
+        orderCompanyId: order?.company_id,
+        initialCompanyInfo: orderCompanyInfo,
+    })
+    const companyInfo = orderCompanyInfo || hookCompanyInfo
+    const logoSrc = hookLogoSrc || orderCompanyInfo?.logo_url || null
     const { convertUnit, loading: conversionLoading } = useUnitConversion()
 
     useEffect(() => {
@@ -384,15 +392,23 @@ function ProductionOrderPrintContent({
                         .single()
                     if (ordErr) throw ordErr
 
-                    const { data: its } = await (supabase.from('inbound_order_items') as any)
-                        .select('*, products(id, sku, internal_code, internal_name, unit, product_units(unit_id, conversion_rate))')
-                        .eq('order_id', orderId)
-                        .order('id', { ascending: true })
+                    const [{ data: its }, compRes] = await Promise.all([
+                        (supabase.from('inbound_order_items') as any)
+                            .select('*, products(id, sku, internal_code, internal_name, unit, product_units(unit_id, conversion_rate))')
+                            .eq('order_id', orderId)
+                            .order('id', { ascending: true }),
+                        ord?.company_id
+                            ? supabase.from('company_settings').select('*').eq('id', ord.company_id).maybeSingle()
+                            : Promise.resolve({ data: null }),
+                    ])
 
                     if (!active) return
                     const mapped: ProductionOrderData = {
                         ...ord,
                         supplier_name: ord?.supplier?.name || null,
+                    }
+                    if (compRes?.data) {
+                        setOrderCompanyInfo(compRes.data as CompanyInfo)
                     }
                     setOrder(mapped)
                     setItems((its || []) as ProductionOrderItem[])
@@ -404,12 +420,20 @@ function ProductionOrderPrintContent({
                         .single()
                     if (ordErr) throw ordErr
 
-                    const { data: its } = await (supabase.from('outbound_order_items') as any)
-                        .select('*, products(id, sku, internal_code, internal_name, unit, product_units(unit_id, conversion_rate))')
-                        .eq('order_id', orderId)
-                        .order('id', { ascending: true })
+                    const [{ data: its }, compRes] = await Promise.all([
+                        (supabase.from('outbound_order_items') as any)
+                            .select('*, products(id, sku, internal_code, internal_name, unit, product_units(unit_id, conversion_rate))')
+                            .eq('order_id', orderId)
+                            .order('id', { ascending: true }),
+                        ord?.company_id
+                            ? supabase.from('company_settings').select('*').eq('id', ord.company_id).maybeSingle()
+                            : Promise.resolve({ data: null }),
+                    ])
 
                     if (!active) return
+                    if (compRes?.data) {
+                        setOrderCompanyInfo(compRes.data as CompanyInfo)
+                    }
                     setOrder(ord as ProductionOrderData)
                     setItems((its || []) as ProductionOrderItem[])
                     await hydrateEditableState(ord as ProductionOrderData, 'outbound')

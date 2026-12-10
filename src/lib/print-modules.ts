@@ -1,4 +1,4 @@
-import { FileText, ArrowDownToLine, ArrowUpFromLine, Hash, Printer, LayoutGrid } from 'lucide-react'
+import { FileText, ArrowDownToLine, ArrowUpFromLine, Hash, Printer, LayoutGrid, Package } from 'lucide-react'
 
 export interface PrintModule {
     id: string
@@ -56,5 +56,11 @@ export const PRINT_MODULES: PrintModule[] = [
         description: 'Mẫu in phiếu nhập/xuất nội bộ phiên bản sản xuất có thông tin Kế hoạch Sản xuất, cột Số Lô từng dòng và hỗ trợ xuất Excel.',
         icon: Printer,
         is_basic: true
+    },
+    {
+        id: 'print_packaging_order',
+        name: 'Phiếu nhập/xuất Bao bì & Vật tư',
+        description: 'Mẫu in chuyên dụng cho kho bao bì, vật tư (hiển thị Lệnh sản xuất, Người nhận/Thành viên, Số Lô, Thương hiệu/OEM, Tag, khổ A4/A5 & xuất Excel).',
+        icon: Package
     }
 ]

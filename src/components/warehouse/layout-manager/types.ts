@@ -78,6 +78,7 @@ export interface WarehouseLayout {
     company_id?: string;
     name: string;
     code?: string;
+    display_order?: number;
     width: number;
     height: number;
     grid_data: GridCell[] | LayoutShape[];

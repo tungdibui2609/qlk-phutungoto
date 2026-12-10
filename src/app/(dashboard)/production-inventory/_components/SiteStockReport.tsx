@@ -3,11 +3,16 @@
 import React, { useState, useEffect } from 'react'
 import { Package, Hash, Warehouse, Factory, FileText, Search, RefreshCw, Layers } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
-import { productionLoanService } from '@/services/production-inventory/productionLoanService'
+import { productionLoanService, ProductionStockSource } from '@/services/production-inventory/productionLoanService'
 import { useSystem } from '@/contexts/SystemContext'
 import { formatQuantityFull } from '@/lib/numberUtils'
+import { matchSearch } from '@/lib/searchUtils'
 
-export const SiteStockReport = () => {
+interface SiteStockReportProps {
+    stockSource?: ProductionStockSource
+}
+
+export const SiteStockReport: React.FC<SiteStockReportProps> = ({ stockSource = 'lot' }) => {
     const { systemType } = useSystem()
     const [summary, setSummary] = useState<any[]>([])
     const [loading, setLoading] = useState(true)
@@ -15,12 +20,12 @@ export const SiteStockReport = () => {
 
     useEffect(() => {
         if (systemType) fetchData()
-    }, [systemType])
+    }, [systemType, stockSource])
 
     const fetchData = async () => {
         setLoading(true)
         try {
-            const data = await productionLoanService.getSiteInventorySummary(supabase, systemType!)
+            const data = await productionLoanService.getSiteInventorySummary(supabase, systemType!, stockSource)
             setSummary(data)
         } catch (error) {
             console.error('Error fetching site summary:', error)
@@ -29,10 +34,7 @@ export const SiteStockReport = () => {
         }
     }
 
-    const filteredSummary = summary.filter(item =>
-        item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (item.sku && item.sku.toLowerCase().includes(searchTerm.toLowerCase()))
-    )
+    const filteredSummary = summary.filter(item => matchSearch(item, searchTerm))
 
     if (loading) {
         return (

@@ -402,19 +402,19 @@ export default function LotHistoryPage() {
         }
 
         const icons: Record<string, any> = {
-            emerald: <Boxes size={12} />,
-            purple: <Combine size={12} />,
-            orange: <Split size={12} />,
-            slate: <ArrowRightLeft size={12} />,
-            pink: <Split size={12} />,
-            blue: <ArrowUpRight size={12} />,
-            amber: <History size={12} />,
-            rose: <Trash2 size={12} />
+            emerald: <Boxes size={11} />,
+            purple: <Combine size={11} />,
+            orange: <Split size={11} />,
+            slate: <ArrowRightLeft size={11} />,
+            pink: <Split size={11} />,
+            blue: <ArrowUpRight size={11} />,
+            amber: <History size={11} />,
+            rose: <Trash2 size={11} />
         }
 
         return (
-            <div className="flex flex-col items-start gap-1">
-                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold border uppercase tracking-tight ${variants[variant] || variants.emerald}`}>
+            <div className="flex flex-col items-start gap-0.5">
+                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border uppercase tracking-tight ${variants[variant] || variants.emerald}`}>
                     {icons[variant] || icons.emerald}
                     {label}
                 </span>
@@ -845,41 +845,41 @@ export default function LotHistoryPage() {
             )}
 
             {/* Main Table Content */}
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 shadow-sm overflow-hidden">
+            <div className="bg-white dark:bg-slate-900 rounded-xl border border-stone-200 dark:border-slate-800 shadow-sm overflow-hidden">
                 <div className="overflow-x-auto">
                     {loading ? (
-                        <div className="p-20 text-center">
-                            <div className="inline-block animate-spin rounded-full h-8 w-8 border-4 border-orange-500 border-t-transparent"></div>
-                            <p className="mt-4 text-stone-500 font-medium">Đang tải dữ liệu nhanh...</p>
+                        <div className="p-16 text-center">
+                            <div className="inline-block animate-spin rounded-full h-7 w-7 border-4 border-orange-500 border-t-transparent"></div>
+                            <p className="mt-3 text-xs text-stone-500 font-medium">Đang tải dữ liệu nhanh...</p>
                         </div>
                     ) : filteredLots.length === 0 ? (
-                        <div className="p-20 text-center flex flex-col items-center">
-                            <div className="p-4 bg-stone-50 dark:bg-slate-800 rounded-full mb-4">
-                                <History className="opacity-20" size={48} />
+                        <div className="p-16 text-center flex flex-col items-center">
+                            <div className="p-3 bg-stone-50 dark:bg-slate-800 rounded-full mb-3">
+                                <History className="opacity-20" size={40} />
                             </div>
-                            <p className="text-stone-500 font-medium">Không tìm thấy dữ liệu phù hợp trong khoảng thời gian đã chọn</p>
+                            <p className="text-xs text-stone-500 font-medium">Không tìm thấy dữ liệu phù hợp trong khoảng thời gian đã chọn</p>
                             {!isGlobalSearching && (
                                 <button
                                     onClick={() => setIsGlobalSearching(true)}
-                                    className="mt-3 px-4 py-2 rounded-xl bg-orange-50 dark:bg-orange-950/30 text-orange-600 dark:text-orange-400 text-xs font-bold hover:bg-orange-100 transition-colors flex items-center gap-2"
+                                    className="mt-3 px-3.5 py-1.5 rounded-lg bg-orange-50 dark:bg-orange-950/30 text-orange-600 dark:text-orange-400 text-xs font-bold hover:bg-orange-100 transition-colors flex items-center gap-1.5"
                                 >
-                                    <Globe size={14} />
+                                    <Globe size={13} />
                                     <span>Tìm kiếm trên toàn bộ dữ liệu lịch sử</span>
                                 </button>
                             )}
                         </div>
                     ) : (
-                        <table className="w-full text-sm border-collapse">
+                        <table className="w-full text-xs border-collapse">
                             <thead>
                                 <tr className="bg-stone-50/80 dark:bg-slate-800/50 border-b border-stone-200 dark:border-slate-700">
-                                    <th className="text-left px-6 py-4 font-bold text-stone-600 dark:text-stone-400 uppercase tracking-wider text-[11px] w-[11%]">Thời gian</th>
-                                    <th className="text-left px-6 py-4 font-bold text-stone-600 dark:text-stone-400 uppercase tracking-wider text-[11px] w-[14%]">Mã LOT</th>
-                                    <th className="text-left px-6 py-4 font-bold text-stone-600 dark:text-stone-400 uppercase tracking-wider text-[11px] w-[14%]">Lệnh SX & Lô SX</th>
-                                    <th className="text-left px-6 py-4 font-bold text-stone-600 dark:text-stone-400 uppercase tracking-wider text-[11px] w-[22%]">Sản phẩm</th>
-                                    <th className="text-center px-6 py-4 font-bold text-stone-600 dark:text-stone-400 uppercase tracking-wider text-[11px] w-[10%]">SL & Đơn vị</th>
-                                    <th className="text-left px-6 py-4 font-bold text-stone-600 dark:text-stone-400 uppercase tracking-wider text-[11px] w-[10%]">Vị trí</th>
-                                    <th className="text-left px-6 py-4 font-bold text-stone-600 dark:text-stone-400 uppercase tracking-wider text-[11px] w-[10%]">Hình thức</th>
-                                    <th className="text-center px-6 py-4 font-bold text-stone-600 dark:text-stone-400 uppercase tracking-wider text-[11px] w-[9%]">Thao tác</th>
+                                    <th className="text-left px-3 py-2 font-bold text-stone-500 dark:text-stone-400 uppercase tracking-wider text-[10px] w-[10%]">Thời gian</th>
+                                    <th className="text-left px-3 py-2 font-bold text-stone-500 dark:text-stone-400 uppercase tracking-wider text-[10px] w-[15%]">Mã LOT</th>
+                                    <th className="text-left px-3 py-2 font-bold text-stone-500 dark:text-stone-400 uppercase tracking-wider text-[10px] w-[13%]">Lệnh SX & Lô SX</th>
+                                    <th className="text-left px-3 py-2 font-bold text-stone-500 dark:text-stone-400 uppercase tracking-wider text-[10px] w-[24%]">Sản phẩm</th>
+                                    <th className="text-center px-3 py-2 font-bold text-stone-500 dark:text-stone-400 uppercase tracking-wider text-[10px] w-[10%]">SL & Đơn vị</th>
+                                    <th className="text-left px-3 py-2 font-bold text-stone-500 dark:text-stone-400 uppercase tracking-wider text-[10px] w-[10%]">Vị trí</th>
+                                    <th className="text-left px-3 py-2 font-bold text-stone-500 dark:text-stone-400 uppercase tracking-wider text-[10px] w-[10%]">Hình thức</th>
+                                    <th className="text-center px-3 py-2 font-bold text-stone-500 dark:text-stone-400 uppercase tracking-wider text-[10px] w-[8%]">Thao tác</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-stone-100 dark:divide-slate-800">
@@ -895,29 +895,29 @@ export default function LotHistoryPage() {
                                             isExported ? 'bg-blue-50/15 dark:bg-blue-950/5 hover:bg-blue-50/30' :
                                             'hover:bg-orange-50/30 dark:hover:bg-orange-900/5'
                                         }`}>
-                                            <td className="px-6 py-4 whitespace-nowrap">
-                                                <div className="flex flex-col">
-                                                    <span className="font-bold text-stone-800 dark:text-stone-200">
+                                            <td className="px-3 py-2 whitespace-nowrap">
+                                                <div className="flex flex-col leading-tight">
+                                                    <span className="text-[11px] font-semibold text-stone-800 dark:text-stone-200 tabular-nums">
                                                         {displayDate ? new Date(displayDate).toLocaleDateString('vi-VN') : '-'}
                                                     </span>
-                                                    <span className="text-[10px] text-stone-400 font-medium tracking-tight">
+                                                    <span className="text-[10px] text-stone-400 font-medium tabular-nums">
                                                         {displayDate ? new Date(displayDate).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : ''}
                                                     </span>
                                                 </div>
                                             </td>
-                                            <td className="px-6 py-4 whitespace-nowrap">
-                                                <div className="flex items-center gap-2 flex-wrap">
-                                                    <div className={`inline-flex items-center gap-2 px-3 py-1 rounded-lg border font-mono text-xs font-bold shadow-sm transition-colors ${
+                                            <td className="px-3 py-2 whitespace-nowrap">
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                    <div className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border font-mono text-[11px] font-semibold transition-colors ${
                                                         isDeleted
                                                             ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-400 line-through'
                                                             : isExported
                                                             ? 'bg-blue-50 dark:bg-blue-950/30 border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-400'
                                                             : 'bg-stone-100 dark:bg-slate-800 border-stone-200 dark:border-slate-700 text-stone-700 dark:text-stone-300'
                                                     }`}>
-                                                        <div className={`w-1.5 h-1.5 rounded-full ${
-                                                            isDeleted ? 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.5)]' :
-                                                            isExported ? 'bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.5)]' :
-                                                            'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]'
+                                                        <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                                            isDeleted ? 'bg-rose-500' :
+                                                            isExported ? 'bg-blue-500' :
+                                                            'bg-emerald-500'
                                                         }`}></div>
                                                         {lot.code}
                                                     </div>
@@ -928,35 +928,35 @@ export default function LotHistoryPage() {
                                                     )}
                                                 </div>
                                             </td>
-                                            <td className="px-6 py-4 whitespace-nowrap">
-                                                <div className="flex flex-col gap-1">
+                                            <td className="px-3 py-2 whitespace-nowrap">
+                                                <div className="flex flex-col gap-0.5 leading-tight">
                                                     {lot.productions ? (
-                                                        <span className="px-2 py-0.5 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300 rounded text-[10px] font-bold border border-indigo-100 dark:border-indigo-800/50 uppercase tracking-tighter w-fit" title={lot.productions.name}>
+                                                        <span className="px-1.5 py-0.5 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300 rounded text-[10px] font-semibold border border-indigo-100 dark:border-indigo-800/50 uppercase tracking-tighter w-fit" title={lot.productions.name}>
                                                             LSX: {lot.productions.code}
                                                         </span>
                                                     ) : lot.production_code ? (
-                                                        <span className="px-2 py-0.5 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300 rounded text-[10px] font-bold border border-indigo-100 dark:border-indigo-800/50 uppercase tracking-tighter w-fit">
+                                                        <span className="px-1.5 py-0.5 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300 rounded text-[10px] font-semibold border border-indigo-100 dark:border-indigo-800/50 uppercase tracking-tighter w-fit">
                                                             LSX: {lot.production_code}
                                                         </span>
                                                     ) : (
-                                                        <span className="text-[10px] text-stone-400 font-medium italic">Không xác định</span>
+                                                        <span className="text-[10px] text-stone-400 italic">Không xác định</span>
                                                     )}
                                                     {lot.batch_code || lot.metadata?.batch_code ? (
-                                                        <span className="text-[10px] text-stone-600 dark:text-stone-400 font-mono font-bold">
+                                                        <span className="text-[10px] text-stone-600 dark:text-stone-400 font-mono font-semibold">
                                                             Lô: {lot.batch_code || lot.metadata?.batch_code}
                                                         </span>
                                                     ) : (
-                                                        <span className="text-[10px] text-stone-400 font-medium italic">Không có mã lô</span>
+                                                        <span className="text-[10px] text-stone-400 italic">Không có mã lô</span>
                                                     )}
                                                 </div>
                                             </td>
-                                            <td className="px-6 py-4 min-w-[230px]">
-                                                <div className="space-y-2">
+                                            <td className="px-3 py-2 min-w-[200px]">
+                                                <div className="space-y-1">
                                                     {lot.lot_items && lot.lot_items.length > 0 ? (
                                                         lot.lot_items.map((item) => (
-                                                            <div key={item.id} className="flex flex-col gap-1">
-                                                                <div className="flex items-center gap-2 flex-wrap">
-                                                                    <span className="px-2 py-0.5 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 rounded text-[10px] font-bold border border-blue-100 dark:border-blue-800/50 uppercase tracking-tighter shrink-0">
+                                                            <div key={item.id} className="flex flex-col gap-0.5">
+                                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                                    <span className="px-1.5 py-0.5 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 rounded text-[10px] font-semibold border border-blue-100 dark:border-blue-800/50 uppercase tracking-tighter shrink-0">
                                                                         {item.products?.sku || '-'}
                                                                     </span>
                                                                     {lot.lot_tags && lot.lot_tags.some(t => t.lot_item_id === item.id) && (
@@ -968,7 +968,7 @@ export default function LotHistoryPage() {
                                                                         </div>
                                                                     )}
                                                                 </div>
-                                                                <span className="font-bold text-stone-900 dark:text-stone-100 truncate max-w-[220px]" title={item.products?.name}>
+                                                                <span className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate max-w-[260px] leading-snug" title={item.products?.name}>
                                                                     {resolveDisplayProductName(item.products?.name, (lot.lot_tags || []).filter(t => !t.lot_item_id || t.lot_item_id === item.id), affixTagSet) || 'Sản phẩm'}
                                                                 </span>
                                                             </div>
@@ -979,13 +979,13 @@ export default function LotHistoryPage() {
 
                                                             if (actionData.type === 'export' && lastExport?.items) {
                                                                 return Object.values(lastExport.items).map((item: any, idx) => (
-                                                                    <div key={idx} className="flex flex-col gap-1">
-                                                                        <div className="flex items-center gap-2 flex-wrap">
-                                                                            <span className="px-2 py-0.5 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 rounded text-[10px] font-bold border border-blue-100 dark:border-blue-800/50 uppercase tracking-tighter shrink-0">
+                                                                    <div key={idx} className="flex flex-col gap-0.5">
+                                                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                                                            <span className="px-1.5 py-0.5 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 rounded text-[10px] font-semibold border border-blue-100 dark:border-blue-800/50 uppercase tracking-tighter shrink-0">
                                                                                 {item.product_sku}
                                                                             </span>
                                                                         </div>
-                                                                        <span className="font-bold text-stone-900 dark:text-stone-100 truncate max-w-[220px]" title={item.product_name}>
+                                                                        <span className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate max-w-[260px] leading-snug" title={item.product_name}>
                                                                             {item.product_name}
                                                                         </span>
                                                                     </div>
@@ -993,9 +993,9 @@ export default function LotHistoryPage() {
                                                             }
 
                                                             return (
-                                                                <div className="flex flex-col gap-1">
-                                                                    <div className="flex items-center gap-2 flex-wrap">
-                                                                        <span className="px-2 py-0.5 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 rounded text-[10px] font-bold border border-blue-100 dark:border-blue-800/50 uppercase tracking-tighter shrink-0">
+                                                                <div className="flex flex-col gap-0.5">
+                                                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                                                        <span className="px-1.5 py-0.5 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 rounded text-[10px] font-semibold border border-blue-100 dark:border-blue-800/50 uppercase tracking-tighter shrink-0">
                                                                             {lot.products?.sku || 'N/A'}
                                                                         </span>
                                                                         {lot.lot_tags && lot.lot_tags.length > 0 && (
@@ -1007,7 +1007,7 @@ export default function LotHistoryPage() {
                                                                             </div>
                                                                         )}
                                                                     </div>
-                                                                    <span className="font-bold text-stone-900 dark:text-stone-100 truncate max-w-[220px]" title={lot.products?.name}>
+                                                                    <span className="text-xs font-semibold text-stone-900 dark:text-stone-100 truncate max-w-[260px] leading-snug" title={lot.products?.name}>
                                                                         {lot.products?.name || 'Sản phẩm không xác định'}
                                                                     </span>
                                                                 </div>
@@ -1016,8 +1016,8 @@ export default function LotHistoryPage() {
                                                     )}
                                                 </div>
                                             </td>
-                                            <td className="px-6 py-4 text-center whitespace-nowrap">
-                                                <div className="flex flex-col items-center">
+                                            <td className="px-3 py-2 text-center whitespace-nowrap">
+                                                <div className="flex flex-col items-center gap-0.5">
                                                     {(() => {
                                                         const lastExport = lot.metadata?.system_history?.exports?.[lot.metadata?.system_history?.exports?.length - 1];
 
@@ -1029,11 +1029,11 @@ export default function LotHistoryPage() {
                                                             })
 
                                                             return Object.entries(groups).map(([unit, qty], idx) => (
-                                                                <div key={idx} className="flex flex-col items-center">
-                                                                    <span className="text-base font-black text-blue-600 dark:text-blue-500 tabular-nums">
+                                                                <div key={idx} className="flex flex-col items-center leading-tight">
+                                                                    <span className="text-xs font-bold text-blue-600 dark:text-blue-500 tabular-nums">
                                                                         {qty}
                                                                     </span>
-                                                                    <span className="text-[10px] font-bold text-stone-400 uppercase tracking-widest mt-0.5">
+                                                                    <span className="text-[10px] font-medium text-stone-400 uppercase">
                                                                         {unit}
                                                                     </span>
                                                                 </div>
@@ -1052,11 +1052,11 @@ export default function LotHistoryPage() {
                                                         }
 
                                                         return Object.entries(groups).map(([unit, qty], idx) => (
-                                                            <div key={idx} className="flex flex-col items-center">
-                                                                <span className={`text-base font-black tabular-nums ${isDeleted ? 'text-rose-600 dark:text-rose-400' : 'text-orange-600 dark:text-orange-500'}`}>
+                                                            <div key={idx} className="flex flex-col items-center leading-tight">
+                                                                <span className={`text-xs font-bold tabular-nums ${isDeleted ? 'text-rose-600 dark:text-rose-400' : 'text-orange-600 dark:text-orange-500'}`}>
                                                                     {qty}
                                                                 </span>
-                                                                <span className="text-[10px] font-bold text-stone-400 uppercase tracking-widest mt-0.5">
+                                                                <span className="text-[10px] font-medium text-stone-400 uppercase">
                                                                     {unit}
                                                                 </span>
                                                             </div>
@@ -1064,38 +1064,38 @@ export default function LotHistoryPage() {
                                                     })()}
                                                 </div>
                                             </td>
-                                            <td className="px-6 py-4 whitespace-nowrap">
+                                            <td className="px-3 py-2 whitespace-nowrap">
                                                 <div className="flex flex-wrap gap-1 max-w-[130px]">
                                                     {lot.positions && lot.positions.length > 0 ? (
                                                         lot.positions.map(pos => (
-                                                            <span key={pos.id} className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300 rounded text-[10px] font-bold border border-emerald-100 dark:border-emerald-800/50 uppercase tracking-tight">
+                                                            <span key={pos.id} className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300 rounded text-[10px] font-semibold border border-emerald-100 dark:border-emerald-800/50 uppercase tracking-tight">
                                                                 <MapPin size={10} className="shrink-0" />
                                                                 {pos.code}
                                                             </span>
                                                         ))
                                                     ) : (
-                                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-stone-100 dark:bg-slate-800 text-stone-400 dark:text-slate-500 rounded text-[10px] font-bold border border-stone-200 dark:border-slate-700 uppercase tracking-tight">
+                                                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-stone-100 dark:bg-slate-800 text-stone-400 dark:text-slate-500 rounded text-[10px] font-semibold border border-stone-200 dark:border-slate-700 uppercase tracking-tight">
                                                             {isDeleted ? 'Đã giải phóng' : isExported ? 'Đã xuất kho' : 'Chưa gán vị trí'}
                                                         </span>
                                                     )}
                                                 </div>
                                             </td>
-                                            <td className="px-6 py-4 whitespace-nowrap">
+                                            <td className="px-3 py-2 whitespace-nowrap">
                                                 {getActionBadge(lot)}
                                             </td>
-                                            <td className="px-6 py-4 text-center whitespace-nowrap">
+                                            <td className="px-3 py-2 text-center whitespace-nowrap">
                                                 <button
                                                     onClick={() => setSelectedLotForRecreate(lot)}
-                                                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all shadow-sm active:scale-95 ${
+                                                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold transition-all active:scale-95 ${
                                                         isDeleted
-                                                            ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 hover:shadow-rose-500/20'
+                                                            ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 hover:bg-rose-100'
                                                             : isExported
-                                                            ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 hover:shadow-blue-500/20'
+                                                            ? 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100'
                                                             : 'bg-stone-100 dark:bg-slate-800 text-stone-700 dark:text-stone-300 border border-stone-200 dark:border-slate-700 hover:bg-stone-200'
                                                     }`}
                                                     title={isDeleted ? 'Xem lại thông tin và khôi phục LOT đã xóa' : 'Tạo lại LOT mới từ thông tin này'}
                                                 >
-                                                    <RotateCcw size={13} />
+                                                    <RotateCcw size={12} />
                                                     <span>{isDeleted ? 'Khôi phục' : 'Tạo lại'}</span>
                                                 </button>
                                             </td>
@@ -1109,7 +1109,7 @@ export default function LotHistoryPage() {
 
                 {/* Pagination Footer */}
                 {filteredLots.length > 0 && (
-                    <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-4 border-t border-stone-200 dark:border-slate-800 bg-stone-50/50 dark:bg-slate-900/50">
+                    <div className="flex flex-col sm:flex-row items-center justify-between gap-2 px-4 py-2.5 border-t border-stone-200 dark:border-slate-800 bg-stone-50/50 dark:bg-slate-900/50">
                         <div className="flex items-center gap-4 text-xs text-stone-500 dark:text-stone-400">
                             <span>
                                 Hiển thị <b className="text-stone-800 dark:text-stone-200">{(currentPage - 1) * pageSize + 1}</b> - <b className="text-stone-800 dark:text-stone-200">{Math.min(currentPage * pageSize, filteredLots.length)}</b> trên tổng số <b className="text-stone-800 dark:text-stone-200">{filteredLots.length}</b> lô hàng

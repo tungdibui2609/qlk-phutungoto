@@ -1,5 +1,5 @@
 
-import { DollarSign, FileText, Truck, Calendar, User, ShoppingCart, ShieldCheck, MapPin, Image, Minimize, ArrowRightLeft, Hash } from 'lucide-react'
+import { DollarSign, FileText, Truck, Calendar, User, Users, Factory, ShoppingCart, ShieldCheck, MapPin, Image, Minimize, ArrowRightLeft, Hash } from 'lucide-react'
 
 export interface OrderModule {
     id: string
@@ -106,6 +106,22 @@ export const INBOUND_MODULES: OrderModule[] = [
         icon: Hash,
         type: 'inbound',
         is_basic: true
+    },
+    {
+        id: 'inbound_member',
+        name: 'Thành viên / Người nộp',
+        description: 'Chọn hoặc nhập thành viên/đội liên quan trên phiếu nhập kho và lưu vào CSDL',
+        icon: Users,
+        type: 'inbound',
+        is_basic: true
+    },
+    {
+        id: 'inbound_production',
+        name: 'Lệnh sản xuất',
+        description: 'Gắn phiếu nhập kho với một Lệnh sản xuất cụ thể và lưu vào CSDL',
+        icon: Factory,
+        type: 'inbound',
+        is_basic: true
     }
 ]
 
@@ -203,6 +219,22 @@ export const OUTBOUND_MODULES: OrderModule[] = [
         name: 'Mã phiếu theo Loại phiếu',
         description: 'Gắn tiền tố viết tắt loại phiếu phía trước mã phiếu (VD: XB/0001/1226/B) và nhảy STT riêng theo loại phiếu',
         icon: Hash,
+        type: 'outbound',
+        is_basic: true
+    },
+    {
+        id: 'outbound_member',
+        name: 'Thành viên / Người nhận',
+        description: 'Chọn hoặc nhập thành viên/đội nhận hàng trên phiếu xuất kho và lưu vào CSDL',
+        icon: Users,
+        type: 'outbound',
+        is_basic: true
+    },
+    {
+        id: 'outbound_production',
+        name: 'Lệnh sản xuất',
+        description: 'Gắn phiếu xuất kho với một Lệnh sản xuất cụ thể và lưu vào CSDL',
+        icon: Factory,
         type: 'outbound',
         is_basic: true
     }

@@ -867,6 +867,7 @@ export default function LayoutEditor({ layout, onClose, onSaveSuccess }: LayoutE
             const layoutData: LayoutInput = {
                 name: name.trim(),
                 code: trimmedCode || undefined,
+                display_order: layout?.display_order,
                 width: canvasW,
                 height: canvasH,
                 system_type: systemType,

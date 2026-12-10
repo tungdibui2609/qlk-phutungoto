@@ -120,39 +120,16 @@ export async function GET(
             fromIdx += PAGE_SIZE
         }
 
-        const productIds = Array.from(new Set(snapshots.map(s => s.product_id).filter(Boolean)))
-        let productsMap = new Map<string, { sku: string; name: string; unit: string; weight_kg: number }>()
-        let prodUnitsByProduct = new Map<string, Array<{ unit_id: string; conversion_rate: number }>>()
-        if (productIds.length > 0) {
-            for (let i = 0; i < productIds.length; i += 500) {
-                const chunk = productIds.slice(i, i + 500)
-                const [{ data: prods }, { data: pUnits }] = await Promise.all([
-                    (service.from('products') as any)
-                        .select('id, sku, name, unit, weight_kg')
-                        .in('id', chunk),
-                    (service.from('product_units') as any)
-                        .select('product_id, unit_id, conversion_rate')
-                        .in('product_id', chunk),
-                ])
-                ;(prods || []).forEach((p: any) => {
-                    productsMap.set(p.id, {
-                        sku: p.sku || '',
-                        name: p.name || '',
-                        unit: p.unit || '',
-                        weight_kg: Number(p.weight_kg || 0),
-                    })
-                })
-                ;(pUnits || []).forEach((pu: any) => {
-                    if (!prodUnitsByProduct.has(pu.product_id)) prodUnitsByProduct.set(pu.product_id, [])
-                    prodUnitsByProduct.get(pu.product_id)!.push({
-                        unit_id: pu.unit_id,
-                        conversion_rate: Number(pu.conversion_rate || 1),
-                    })
-                })
-            }
+        // Tải danh sách danh mục, mã phụ, đơn vị, chi nhánh và toàn bộ sản phẩm của phân hệ kho này (phân trang)
+        let branchesQ = (service.from('branches') as any)
+            .select('id, name, is_default')
+            .order('is_default', { ascending: false })
+            .order('name', { ascending: true })
+        if (period.company_id) {
+            branchesQ = branchesQ.eq('company_id', period.company_id)
         }
 
-        const [catRes, tagsRes, unitsRes] = await Promise.all([
+        const [catRes, tagsRes, unitsRes, branchesRes] = await Promise.all([
             (service.from('categories') as any)
                 .select('id, name')
                 .eq('system_type', sysCode)
@@ -167,7 +144,99 @@ export async function GET(
                 .eq('is_active', true)
                 .or(`system_code.eq.${sysCode},system_code.is.null`)
                 .order('name', { ascending: true }),
+            branchesQ,
         ])
+
+        // Tải toàn bộ sản phẩm của phân hệ (cô lập theo system_type & company_id)
+        let systemProducts: any[] = []
+        let prodFrom = 0
+        while (true) {
+            let prodQ = (service.from('products') as any)
+                .select('id, sku, name, unit, weight_kg, category_id, aliases, internal_code, internal_name')
+                .eq('system_type', sysCode)
+                .order('sku', { ascending: true })
+                .range(prodFrom, prodFrom + PAGE_SIZE - 1)
+            if (period.company_id) {
+                prodQ = prodQ.eq('company_id', period.company_id)
+            }
+            const { data, error } = await prodQ
+            if (error) throw error
+            if (!data || data.length === 0) break
+            systemProducts = systemProducts.concat(data)
+            if (data.length < PAGE_SIZE) break
+            prodFrom += PAGE_SIZE
+        }
+
+        const productsMap = new Map<string, {
+            id: string
+            sku: string
+            name: string
+            unit: string
+            weight_kg: number
+            category_id: string | null
+            aliases: string | null
+            internal_code: string | null
+            internal_name: string | null
+        }>()
+        systemProducts.forEach((p: any) => {
+            productsMap.set(p.id, {
+                id: p.id,
+                sku: p.sku || '',
+                name: p.name || '',
+                unit: p.unit || '',
+                weight_kg: Number(p.weight_kg || 0),
+                category_id: p.category_id || null,
+                aliases: p.aliases || null,
+                internal_code: p.internal_code || null,
+                internal_name: p.internal_name || null,
+            })
+        })
+
+        // Đảm bảo các product_id đã có trong snapshot nhưng không thuộc truy vấn trên vẫn được tải đầy đủ
+        const missingSnapshotProductIds = Array.from(
+            new Set(snapshots.map(s => s.product_id).filter(Boolean))
+        ).filter(id => !productsMap.has(id))
+
+        if (missingSnapshotProductIds.length > 0) {
+            for (let i = 0; i < missingSnapshotProductIds.length; i += 500) {
+                const chunk = missingSnapshotProductIds.slice(i, i + 500)
+                const { data: prods } = await (service.from('products') as any)
+                    .select('id, sku, name, unit, weight_kg, category_id, aliases, internal_code, internal_name')
+                    .in('id', chunk)
+                ;(prods || []).forEach((p: any) => {
+                    productsMap.set(p.id, {
+                        id: p.id,
+                        sku: p.sku || '',
+                        name: p.name || '',
+                        unit: p.unit || '',
+                        weight_kg: Number(p.weight_kg || 0),
+                        category_id: p.category_id || null,
+                        aliases: p.aliases || null,
+                        internal_code: p.internal_code || null,
+                        internal_name: p.internal_name || null,
+                    })
+                })
+            }
+        }
+
+        // Tải product_units cho toàn bộ sản phẩm liên quan
+        const allProductIds = Array.from(productsMap.keys())
+        const prodUnitsByProduct = new Map<string, Array<{ unit_id: string; conversion_rate: number }>>()
+        if (allProductIds.length > 0) {
+            for (let i = 0; i < allProductIds.length; i += 500) {
+                const chunk = allProductIds.slice(i, i + 500)
+                const { data: pUnits } = await (service.from('product_units') as any)
+                    .select('product_id, unit_id, conversion_rate')
+                    .in('product_id', chunk)
+                ;(pUnits || []).forEach((pu: any) => {
+                    if (!prodUnitsByProduct.has(pu.product_id)) prodUnitsByProduct.set(pu.product_id, [])
+                    prodUnitsByProduct.get(pu.product_id)!.push({
+                        unit_id: pu.unit_id,
+                        conversion_rate: Number(pu.conversion_rate || 1),
+                    })
+                })
+            }
+        }
 
         const unitIdToName = new Map<string, string>()
         const allUnitNames: string[] = []
@@ -178,22 +247,26 @@ export async function GET(
             }
         })
 
+        const buildProductAvailableUnits = (productId: string, currentUnit?: string | null) => {
+            const p = productsMap.get(productId)
+            const baseUnit = p?.unit || ''
+            const baseWeight = p?.weight_kg && p.weight_kg > 0 ? p.weight_kg : (isKg(baseUnit) ? 1 : 0)
+            const unitOptions = new Set<string>()
+            if (currentUnit) unitOptions.add(currentUnit)
+            if (baseUnit) unitOptions.add(formatUnitWeight(baseUnit, baseWeight))
+            const pUnits = prodUnitsByProduct.get(productId) || []
+            pUnits.forEach(pu => {
+                const uName = unitIdToName.get(pu.unit_id)
+                if (!uName) return
+                const w = (pu.conversion_rate || 1) * baseWeight
+                unitOptions.add(formatUnitWeight(uName, w))
+            })
+            return Array.from(unitOptions)
+        }
+
         const rows = snapshots
             .map(s => {
                 const p = productsMap.get(s.product_id)
-                const baseUnit = p?.unit || ''
-                const baseWeight = p?.weight_kg && p.weight_kg > 0 ? p.weight_kg : (isKg(baseUnit) ? 1 : 0)
-                const unitOptions = new Set<string>()
-                if (s.unit) unitOptions.add(s.unit)
-                if (baseUnit) unitOptions.add(formatUnitWeight(baseUnit, baseWeight))
-                const pUnits = prodUnitsByProduct.get(s.product_id) || []
-                pUnits.forEach(pu => {
-                    const uName = unitIdToName.get(pu.unit_id)
-                    if (!uName) return
-                    const w = (pu.conversion_rate || 1) * baseWeight
-                    unitOptions.add(formatUnitWeight(uName, w))
-                })
-
                 return {
                     id: s.id,
                     warehouse_name: s.warehouse_name || '',
@@ -201,7 +274,7 @@ export async function GET(
                     sku: p?.sku || '',
                     product_name: p?.name || '',
                     unit: s.unit || p?.unit || '',
-                    available_units: Array.from(unitOptions),
+                    available_units: buildProductAvailableUnits(s.product_id, s.unit),
                     category_id: s.category_id || null,
                     category_name: s.category_name || null,
                     tag: s.tag || null,
@@ -214,6 +287,35 @@ export async function GET(
                 (a.tag || '').localeCompare(b.tag || '')
             )
 
+        const productOptions = systemProducts.map((p: any) => {
+            const availUnits = buildProductAvailableUnits(p.id)
+            return {
+                id: p.id,
+                sku: p.sku || '',
+                name: p.name || '',
+                unit: availUnits[0] || p.unit || 'Kg',
+                category_id: p.category_id || null,
+                aliases: p.aliases || null,
+                internal_code: p.internal_code || null,
+                internal_name: p.internal_name || null,
+                available_units: availUnits,
+            }
+        })
+
+        const warehouseSet = new Set<string>()
+        ;(branchesRes.data || []).forEach((b: any) => {
+            if (b?.name) warehouseSet.add(b.name)
+        })
+        snapshots.forEach(s => {
+            if (s.warehouse_name) warehouseSet.add(s.warehouse_name)
+        })
+        const warehouses = Array.from(warehouseSet)
+        const defaultWarehouse =
+            (branchesRes.data || []).find((b: any) => b?.is_default)?.name ||
+            snapshots[0]?.warehouse_name ||
+            warehouses[0] ||
+            'Kho mặc định'
+
         return NextResponse.json({
             ok: true,
             period,
@@ -221,6 +323,9 @@ export async function GET(
             categories: catRes.data || [],
             masterTags: tagsRes.data || [],
             allUnits: allUnitNames,
+            products: productOptions,
+            warehouses,
+            defaultWarehouse,
             canManage: authCtx.isAdmin,
         })
     } catch (error: any) {

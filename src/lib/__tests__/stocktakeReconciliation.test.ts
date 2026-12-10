@@ -86,8 +86,9 @@ describe('parseStocktakeFile - file Excel (Bảng)', () => {
         expect(snapshot.declaredTotal).toBe(15)
 
         const kgRow = snapshot.rows.find(r => r.positionCode === 'K1-D1-O1-T1-01')
-        expect(kgRow?.lotCode).toBe('DL-LOT-001')
+        expect(kgRow?.lotCode).toBe('')
         expect(kgRow?.sku).toBe('TP01')
+        expect(kgRow?.productName).toBe('Sầu riêng múi')
         expect(kgRow?.quantity).toBe(10)
 
         // Vị trí trống không được tính là hàng hoá
@@ -216,7 +217,8 @@ describe('reconcileStocktake - đối chiếu trước/sau kiểm kê', () => {
         expect(describeLocation(changed!)).toBe('K1-D1-O1-T1-01')
 
         const lost = result.diffRows.find(r => r.kind === 'only_before')
-        expect(lost?.lotCode).toBe('DL-LOT-003')
+        expect(lost?.positionCode).toBe('K1-D1-O1-T1-03')
+        expect(lost?.sku).toBe('TP03')
         expect(lost?.diff).toBe(-8)
 
         const added = result.diffRows.find(r => r.kind === 'only_after')

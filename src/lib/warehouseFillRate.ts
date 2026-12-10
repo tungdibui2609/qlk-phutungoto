@@ -10,6 +10,7 @@ export interface FillZoneLike {
     parent_id?: string | null
     level?: number | null
     is_hall?: boolean | null
+    is_virtual?: boolean | null
     display_order?: number | null
 }
 
@@ -125,6 +126,27 @@ export function buildHallDetector(zones: FillZoneLike[]): (zoneId?: string | nul
 }
 
 /**
+ * Nhận diện khu vực thuộc KHO ẢO / KHO TẠM: cờ `is_virtual` trên chính zone hoặc bất kỳ zone cha nào.
+ * Kho ảo bị loại khỏi thống kê vị trí (% lấp đầy) và mặc định ẩn khi In / Xuất Excel sơ đồ kho.
+ */
+export function buildVirtualZoneDetector(zones: FillZoneLike[]): (zoneId?: string | null) => boolean {
+    const byId = new Map(zones.map(z => [z.id, z]))
+
+    return (zoneId?: string | null): boolean => {
+        let currentId = zoneId || null
+        const seen = new Set<string>()
+        while (currentId && !seen.has(currentId)) {
+            seen.add(currentId)
+            const zone = byId.get(currentId)
+            if (!zone) return false
+            if (zone.is_virtual) return true
+            currentId = zone.parent_id || null
+        }
+        return false
+    }
+}
+
+/**
  * Gán mỗi vị trí vào zone gần nhất của nó. Một vị trí chỉ thuộc một zone trong thống kê
  * này (theo đúng cách trang /warehouses/status dựng sơ đồ).
  */
@@ -147,8 +169,10 @@ export function buildFillStats(
     zones: FillZoneLike[],
     positions: FillPositionLike[]
 ): FillStats {
-    const zoneIds = new Set(zones.map(z => z.id))
-    const isHallZoneId = buildHallDetector(zones)
+    const isVirtualZoneId = buildVirtualZoneDetector(zones)
+    const physicalZones = zones.filter(z => !isVirtualZoneId(z.id))
+    const zoneIds = new Set(physicalZones.map(z => z.id))
+    const isHallZoneId = buildHallDetector(physicalZones)
 
     const ownStats = new Map<string, OwnCounters>()
     let unassignedPositions = 0
@@ -159,6 +183,7 @@ export function buildFillStats(
     let hallOccupied = 0
 
     for (const position of positions) {
+        if (position.zone_id && isVirtualZoneId(position.zone_id)) continue
         const isOccupied = !!position.lot_id
         const zoneId = position.zone_id && zoneIds.has(position.zone_id) ? position.zone_id : null
         // Vị trí chưa gán khu vực được tính là Lô kệ, giống cách trang trạng thái kho phân loại.
@@ -192,7 +217,7 @@ export function buildFillStats(
     // Cây zone: cha -> con; zone có cha không tồn tại được coi là gốc.
     const childrenOf = new Map<string, string[]>()
     const rootZoneIds: string[] = []
-    for (const zone of zones) {
+    for (const zone of physicalZones) {
         const parentId = zone.parent_id && zoneIds.has(zone.parent_id) ? zone.parent_id : null
         if (parentId) {
             const siblings = childrenOf.get(parentId) || []
@@ -228,7 +253,7 @@ export function buildFillStats(
     }
 
     const byZone = new Map<string, ZoneFillStat>()
-    for (const zone of zones) {
+    for (const zone of physicalZones) {
         const own = ownStats.get(zone.id) || { rackPositions: 0, rackOccupied: 0, hallPositions: 0, hallOccupied: 0 }
         const total = rollup(zone.id)
         const parentId = zone.parent_id && zoneIds.has(zone.parent_id) ? zone.parent_id : null

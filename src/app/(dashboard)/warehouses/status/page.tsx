@@ -19,6 +19,7 @@ import { logActivity } from '@/lib/audit'
 import { confirmNotedPositionsBeforeAssign } from '@/lib/positionNotesGuard'
 import { resolveCategories } from '@/lib/productCategory'
 import { readUiConfig, writeUiConfig } from '@/lib/systemUiSettings'
+import { buildVirtualZoneDetector } from '@/lib/warehouseFillRate'
 
 type Position = Database['public']['Tables']['positions']['Row']
 type Zone = Database['public']['Tables']['zones']['Row']
@@ -46,6 +47,7 @@ function WarehouseStatusContent() {
     const [isDesignMode, setIsDesignMode] = useState(false)
     const [isCompactMode, setIsCompactMode] = useState(true)
     const [isLegendExpanded, setIsLegendExpanded] = useState(false)
+    const [isCategoryStatsOpen, setIsCategoryStatsOpen] = useState(false)
     const [configuringZone, setConfiguringZone] = useState<Zone | null>(null)
 
     // Collapsed zones
@@ -359,6 +361,11 @@ function WarehouseStatusContent() {
             const validIds = new Set([selectedZoneId, ...getDescendantIds(selectedZoneId)])
             result = result.filter(p => p.zone_id && validIds.has(p.zone_id))
         }
+        // Loại trừ Kho ảo / Kho tạm khỏi thống kê vị trí (trừ khi người dùng chủ động chọn lọc riêng khu ảo đó)
+        const isVirtualZoneId = buildVirtualZoneDetector(zones)
+        if (!selectedZoneId || !isVirtualZoneId(selectedZoneId)) {
+            result = result.filter(p => !isVirtualZoneId(p.zone_id))
+        }
         return result
     }, [positions, selectedZoneId, searchTerm, zones])
 
@@ -664,28 +671,25 @@ function WarehouseStatusContent() {
     }, [lotInfo, displayInternalInfo])
 
     return (
-        <div className="space-y-6 pb-20">
-            {/* Header Area */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-slate-900 p-6 shadow-sm border border-slate-100 dark:border-slate-800">
-                <div>
-                    <h1 className="text-2xl font-black text-slate-800 dark:text-white flex items-center gap-3">
-                        <div className="p-2 bg-indigo-600 text-white shadow-lg shadow-indigo-200 dark:shadow-none">
-                            <BarChart3 size={24} />
-                        </div>
+        <div className="space-y-2.5 pb-10">
+            {/* Compact Header Area */}
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 px-3.5 py-2 rounded-xl shadow-xs border border-slate-100 dark:border-slate-800">
+                <div className="flex items-center gap-2.5">
+                    <div className="p-1.5 bg-indigo-600 text-white rounded-lg shadow-sm">
+                        <BarChart3 size={17} />
+                    </div>
+                    <h1 className="text-base sm:text-lg font-black text-slate-800 dark:text-white tracking-tight">
                         TRẠNG THÁI KHO
                     </h1>
-                    <p className="text-slate-500 text-sm mt-1 font-medium">
-                        Tổng hợp sơ đồ cấu trúc và tình trạng lấp đầy vị trí thực tế.
-                    </p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                     <button
                         onClick={() => setIsSuggestionsModalOpen(true)}
-                        className="flex items-center gap-1.5 px-3.5 h-8 rounded-xl font-bold text-[10px] transition-all shadow-sm bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white active:scale-95 border border-amber-400/40 relative group"
+                        className="flex items-center gap-1.5 px-2.5 h-7 rounded-lg font-bold text-[10px] transition-all shadow-xs bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white active:scale-95 border border-amber-400/40 relative group"
                         title="Gợi ý sắp xếp & lấp đầy vị trí còn thiếu bằng hàng cùng loại"
                     >
-                        <Sparkles size={14} className="animate-pulse text-amber-200" />
+                        <Sparkles size={13} className="animate-pulse text-amber-200" />
                         <span>GỢI Ý SẮP XẾP</span>
                         {arrangementSuggestions.length > 0 && (
                             <span className="ml-0.5 px-1.5 py-0.2 bg-white text-amber-700 font-black rounded-full text-[9px] shadow-xs">
@@ -695,56 +699,56 @@ function WarehouseStatusContent() {
                     </button>
                     <button
                         onClick={() => setIsCompactMode(!isCompactMode)}
-                        className={`flex items-center gap-1.5 px-3.5 h-8 rounded-xl font-bold text-[10px] transition-all shadow-sm active:scale-95 ${
+                        className={`flex items-center gap-1 px-2.5 h-7 rounded-lg font-bold text-[10px] transition-all shadow-xs active:scale-95 ${
                             isCompactMode
                                 ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                                 : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700'
                         }`}
                     >
-                        <Eye size={16} />
+                        <Eye size={13} />
                         TỔNG QUAN
                     </button>
                     <Protected permission="warehousemap.manage">
                         <button
                             onClick={() => setIsColorModalOpen(true)}
-                            className="flex items-center gap-1.5 px-3.5 h-8 rounded-xl font-bold text-[10px] transition-all shadow-sm bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 active:scale-95 border border-indigo-100 dark:border-indigo-800/50"
+                            className="flex items-center gap-1 px-2.5 h-7 rounded-lg font-bold text-[10px] transition-all shadow-xs bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 active:scale-95 border border-indigo-100 dark:border-indigo-800/50"
                         >
-                            <Palette size={16} />
+                            <Palette size={13} />
                             MÀU SẮC
                         </button>
                         <button
                             onClick={() => setIsDesignMode(!isDesignMode)}
-                            className={`flex items-center gap-1.5 px-3.5 h-8 rounded-xl font-bold text-[10px] transition-all shadow-sm active:scale-95 ${
+                            className={`flex items-center gap-1 px-2.5 h-7 rounded-lg font-bold text-[10px] transition-all shadow-xs active:scale-95 ${
                                 isDesignMode
                                     ? 'bg-indigo-600 text-white hover:bg-indigo-700'
                                     : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700'
                             }`}
                         >
-                            {isDesignMode ? <Layout size={16} /> : <Settings size={16} />}
+                            {isDesignMode ? <Layout size={13} /> : <Settings size={13} />}
                             {isDesignMode ? 'ĐANG THIẾT KẾ' : 'THIẾT KẾ LAYOUT'}
                         </button>
                         <button
                             onClick={() => setDisplayInternalInfo(!displayInternalInfo)}
-                            className={`flex items-center gap-1.5 px-3.5 h-8 rounded-xl font-bold text-[10px] transition-all shadow-sm active:scale-95 ${
+                            className={`flex items-center gap-1 px-2.5 h-7 rounded-lg font-bold text-[10px] transition-all shadow-xs active:scale-95 ${
                                 displayInternalInfo
                                     ? 'bg-violet-600 text-white hover:bg-violet-700'
                                     : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700'
                             }`}
                             title="Chuyển đổi hiển thị Mã/Tên sản phẩm Nội bộ"
                         >
-                            <PackageSearch size={16} />
+                            <PackageSearch size={13} />
                             {displayInternalInfo ? 'MÃ NỘI BỘ: BẬT' : 'MÃ NỘI BỘ: TẮT'}
                         </button>
 
                         <button
                             onClick={() => setIsGroupMergingEnabled(!isGroupMergingEnabled)}
-                            className={`flex items-center gap-1.5 px-3.5 h-8 rounded-xl font-bold text-[10px] transition-all shadow-sm active:scale-95 border ${
+                            className={`flex items-center gap-1 px-2.5 h-7 rounded-lg font-bold text-[10px] transition-all shadow-xs active:scale-95 border ${
                                 isGroupMergingEnabled
-                                    ? 'bg-blue-600 text-white border-blue-500 shadow-blue-200'
+                                    ? 'bg-blue-600 text-white border-blue-500'
                                     : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:bg-slate-200'
                             }`}
                         >
-                            <Layers size={16} className={isGroupMergingEnabled ? 'text-blue-100' : 'text-blue-500'} />
+                            <Layers size={13} className={isGroupMergingEnabled ? 'text-blue-100' : 'text-blue-500'} />
                             {isGroupMergingEnabled ? 'GOM Ô: BẬT' : 'GOM Ô: TẮT'}
                         </button>
                     </Protected>
@@ -753,19 +757,57 @@ function WarehouseStatusContent() {
 
             {/* Hint for Design Mode */}
             {isDesignMode && (
-                <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 p-4 flex items-start gap-3 animate-in slide-in-from-top-4">
-                    <div className="p-1 bg-amber-500 text-white mt-0.5">
-                        <Info size={16} />
+                <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 px-3 py-2 rounded-xl flex items-center gap-2.5 animate-in slide-in-from-top-4">
+                    <div className="p-1 bg-amber-500 text-white rounded">
+                        <Info size={14} />
                     </div>
-                    <div>
-                        <h4 className="font-bold text-amber-800 dark:text-amber-300 text-sm">Chế độ Thiết kế Layout Trạng thái</h4>
-                        <p className="text-amber-700 dark:text-amber-400 text-xs mt-0.5">
-                            Bạn đang điều chỉnh giao diện hiển thị cho <strong>Sơ đồ Trạng thái</strong>.
-                            Thay đổi ở đây sẽ không ảnh hưởng đến <strong>Sơ đồ Kho</strong> thông thường.
-                        </p>
-                    </div>
+                    <p className="text-amber-800 dark:text-amber-300 text-xs">
+                        <strong>Chế độ Thiết kế Layout Trạng thái:</strong> Thay đổi ở đây chỉ áp dụng cho Sơ đồ Trạng thái, không ảnh hưởng Sơ đồ Kho thông thường.
+                    </p>
                 </div>
             )}
+
+            {/* Compact 1-Row KPI Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                {[
+                    {
+                        label: 'TỔNG VỊ TRÍ',
+                        val: filteredPositionsBase.length,
+                        colorClass: 'text-indigo-600 dark:text-indigo-400',
+                        sub: hallPositionsCount > 0 ? `Lô kệ: ${officialPositionsCount} • Sảnh: ${hallPositionsCount}` : null
+                    },
+                    {
+                        label: 'ĐÃ LẤP ĐẦY',
+                        val: officialOccupiedCount + hallOccupiedCount,
+                        colorClass: 'text-emerald-600 dark:text-emerald-400',
+                        sub: hallPositionsCount > 0 ? `Lô kệ: ${officialOccupiedCount} • Sảnh: ${hallOccupiedCount}` : null
+                    },
+                    {
+                        label: 'CÒN TRỐNG',
+                        val: filteredPositionsBase.length - (officialOccupiedCount + hallOccupiedCount),
+                        colorClass: 'text-slate-700 dark:text-slate-300',
+                        sub: hallPositionsCount > 0 ? `Lô kệ: ${officialPositionsCount - officialOccupiedCount} • Sảnh: ${hallPositionsCount - hallOccupiedCount}` : null
+                    },
+                    {
+                        label: 'TỶ LỆ LẤP ĐẦY',
+                        val: `${(((officialOccupiedCount + hallOccupiedCount) / (filteredPositionsBase.length || 1)) * 100).toFixed(1)}%`,
+                        colorClass: 'text-amber-600 dark:text-amber-400',
+                        sub: hallPositionsCount > 0 ? `Kệ: ${((officialOccupiedCount / (officialPositionsCount || 1)) * 100).toFixed(1)}% • Sảnh: ${((hallOccupiedCount / (hallPositionsCount || 1)) * 100).toFixed(1)}%` : null
+                    },
+                ].map((stat, i) => (
+                    <div key={i} className="bg-white dark:bg-slate-900 px-3 py-2 border border-slate-100 dark:border-slate-800 shadow-xs rounded-xl flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                            <div className="text-[9px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-wider leading-none">{stat.label}</div>
+                            {stat.sub && (
+                                <div className="text-[9px] font-semibold text-slate-500 dark:text-slate-400 mt-1 truncate" title={stat.sub}>
+                                    {stat.sub}
+                                </div>
+                            )}
+                        </div>
+                        <div className={`text-lg sm:text-xl font-black tabular-nums shrink-0 ${stat.colorClass}`}>{stat.val}</div>
+                    </div>
+                ))}
+            </div>
 
             {/* Filter Bar */}
             <div className="z-20">
@@ -777,71 +819,109 @@ function WarehouseStatusContent() {
                 />
             </div>
 
-            {/* Stats & Category Stats Container (Song song) */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                {/* Cột trái: Stats Overview (4 ô thống kê chính) */}
-                <div className="lg:col-span-4 grid grid-cols-2 gap-4">
-                    {[
-                        {
-                            label: 'TỔNG VỊ TRÍ',
-                            val: filteredPositionsBase.length,
-                            color: 'indigo',
-                            sub: hallPositionsCount > 0 ? `Lô kệ: ${officialPositionsCount} • Sảnh: ${hallPositionsCount}` : null
-                        },
-                        {
-                            label: 'ĐÃ LẤP ĐẦY',
-                            val: officialOccupiedCount + hallOccupiedCount,
-                            color: 'emerald',
-                            sub: hallPositionsCount > 0 ? `Lô kệ: ${officialOccupiedCount} • Sảnh: ${hallOccupiedCount}` : null
-                        },
-                        {
-                            label: 'CÒN TRỐNG',
-                            val: filteredPositionsBase.length - (officialOccupiedCount + hallOccupiedCount),
-                            color: 'slate',
-                            sub: hallPositionsCount > 0 ? `Lô kệ: ${officialPositionsCount - officialOccupiedCount} • Sảnh: ${hallPositionsCount - hallOccupiedCount}` : null
-                        },
-                        {
-                            label: 'TỶ LỆ LẤP ĐẦY',
-                            val: `${(((officialOccupiedCount + hallOccupiedCount) / (filteredPositionsBase.length || 1)) * 100).toFixed(1)}%`,
-                            color: 'amber',
-                            sub: hallPositionsCount > 0 ? `Lô kệ: ${((officialOccupiedCount / (officialPositionsCount || 1)) * 100).toFixed(1)}% • Sảnh: ${((hallOccupiedCount / (hallPositionsCount || 1)) * 100).toFixed(1)}%` : null
-                        },
-                    ].map((stat, i) => (
-                        <div key={i} className="bg-white dark:bg-slate-900 p-4 border border-slate-100 dark:border-slate-800 shadow-sm rounded-2xl flex flex-col justify-between min-h-[118px] transition-all hover:shadow-md group">
-                            <div className="text-[10px] font-black text-slate-400 dark:text-slate-500 uppercase tracking-widest leading-tight">{stat.label}</div>
-                            <div className={`text-2xl sm:text-3xl font-black text-${stat.color}-600 dark:text-${stat.color}-400 group-hover:scale-105 transition-transform duration-200 origin-left`}>{stat.val}</div>
-                            {stat.sub && (
-                                <div className="text-[9px] font-bold text-slate-500 dark:text-slate-400 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 truncate" title={stat.sub}>
-                                    {stat.sub}
-                                </div>
-                            )}
-                        </div>
-                    ))}
+            {/* Unified Compact Toolbar: Phân loại Lô kệ / Sảnh + Toggle Thống kê danh mục & Chú thích màu */}
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 px-3 py-1.5 border border-slate-100 dark:border-slate-800 rounded-xl shadow-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider flex items-center gap-1">
+                        <Layout size={12} className="text-indigo-500" />
+                        HIỂN THỊ:
+                    </span>
+                    <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800/80 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700/60">
+                        <button
+                            onClick={() => setZoneTypeFilter('all')}
+                            className={`px-2.5 py-0.5 text-[11px] font-bold rounded-md transition-all ${
+                                zoneTypeFilter === 'all'
+                                    ? 'bg-white dark:bg-slate-700 text-slate-800 dark:text-white shadow-xs'
+                                    : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                            }`}
+                        >
+                            Tất cả ({filteredPositionsBase.length})
+                        </button>
+                        <button
+                            onClick={() => setZoneTypeFilter('rack')}
+                            className={`px-2.5 py-0.5 text-[11px] font-bold rounded-md transition-all flex items-center gap-1 ${
+                                zoneTypeFilter === 'rack'
+                                    ? 'bg-indigo-600 text-white shadow-xs'
+                                    : 'text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400'
+                            }`}
+                        >
+                            <span className="w-1.5 h-1.5 rounded-full bg-indigo-400"></span>
+                            Lô kệ ({officialPositionsCount})
+                        </button>
+                        {hallPositionsCount > 0 && (
+                            <button
+                                onClick={() => setZoneTypeFilter('hall')}
+                                className={`px-2.5 py-0.5 text-[11px] font-bold rounded-md transition-all flex items-center gap-1 ${
+                                    zoneTypeFilter === 'hall'
+                                        ? 'bg-amber-500 text-white shadow-xs'
+                                        : 'text-slate-500 hover:text-amber-600 dark:hover:text-amber-400'
+                                }`}
+                            >
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+                                Sảnh ({hallPositionsCount})
+                            </button>
+                        )}
+                    </div>
                 </div>
 
-                {/* Cột phải: Category-based Stats Panel */}
-                <div className="lg:col-span-8 bg-white dark:bg-slate-900 p-5 border border-slate-100 dark:border-slate-800 shadow-sm rounded-2xl flex flex-col min-h-[240px]">
+                {/* Collapsible Panels Triggers */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                        type="button"
+                        onClick={() => setIsCategoryStatsOpen(prev => !prev)}
+                        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all ${
+                            isCategoryStatsOpen
+                                ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                                : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+                        }`}
+                    >
+                        <FolderTree size={12} />
+                        <span>Thống kê danh mục ({categoryStats.filter(stat => selectedStatsCategoryIds.includes(stat.id)).length})</span>
+                        <ChevronDown size={12} className={`transition-transform ${isCategoryStatsOpen ? 'rotate-180' : ''}`} />
+                    </button>
+
+                    {legendItems.length > 0 && !loading && !errorMsg && (
+                        <button
+                            type="button"
+                            onClick={() => setIsLegendExpanded(prev => !prev)}
+                            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all ${
+                                isLegendExpanded
+                                    ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                                    : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100'
+                            }`}
+                        >
+                            <Palette size={12} />
+                            <span>Chú thích màu ({legendItems.length})</span>
+                            <ChevronDown size={12} className={`transition-transform ${isLegendExpanded ? 'rotate-180' : ''}`} />
+                        </button>
+                    )}
+                </div>
+            </div>
+
+            {/* Collapsible Category-based Stats Panel */}
+            {isCategoryStatsOpen && (
+                <div className="bg-white dark:bg-slate-900 p-3 border border-slate-100 dark:border-slate-800 shadow-xs rounded-xl flex flex-col">
                     {/* Header */}
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3 mb-4">
-                        <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-2">
-                            <FolderTree size={16} className="text-indigo-600 dark:text-indigo-400" />
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2 mb-2.5">
+                        <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                            <FolderTree size={14} className="text-indigo-600 dark:text-indigo-400" />
                             THỐNG KÊ CHI TIẾT THEO DANH MỤC
                         </span>
 
-                        <div className="flex items-center gap-2 self-end sm:self-auto">
+                        <div className="flex items-center gap-2">
                             {/* Bộ lọc kho mini */}
                             <div className="relative">
                                 <select
                                     value={selectedStatsWarehouseId || ''}
                                     onChange={(e) => setSelectedStatsWarehouseId(e.target.value || null)}
-                                    className="appearance-none pl-3 pr-8 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-[10px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer focus:outline-none focus:ring-1 focus:ring-indigo-500 hover:bg-slate-100 dark:hover:bg-slate-750 transition-all uppercase"
+                                    className="appearance-none pl-2.5 pr-7 py-1 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-[10px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer focus:outline-none focus:ring-1 focus:ring-indigo-500 uppercase"
                                 >
                                     <option value="">TẤT CẢ KHO</option>
                                     {warehouses.map(wh => (
                                         <option key={wh.id} value={wh.id}>{wh.name.toUpperCase()}</option>
                                     ))}
                                 </select>
-                                <ChevronDown size={12} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                                <ChevronDown size={11} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                             </div>
 
                             {/* Popover cấu hình danh mục */}
@@ -853,9 +933,9 @@ function WarehouseStatusContent() {
                                             setTempSelectedCategoryIds(selectedStatsCategoryIds)
                                         }
                                     }}
-                                    className="flex items-center gap-1.5 px-3 h-8 rounded-xl font-bold text-[10px] transition-all shadow-sm bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 active:scale-95 border border-slate-200 dark:border-slate-700"
+                                    className="flex items-center gap-1 px-2.5 h-7 rounded-lg font-bold text-[10px] transition-all bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700"
                                 >
-                                    <SlidersHorizontal size={12} />
+                                    <SlidersHorizontal size={11} />
                                     CẤU HÌNH
                                 </button>
 
@@ -930,156 +1010,65 @@ function WarehouseStatusContent() {
 
                     {/* Danh sách Thống kê */}
                     {loading ? (
-                        <div className="text-center py-6 text-slate-400 text-xs font-bold bg-slate-50/30 dark:bg-slate-900/30 rounded-2xl border border-slate-100 dark:border-slate-800 flex-1 flex items-center justify-center">
+                        <div className="text-center py-4 text-slate-400 text-xs font-bold">
                             Đang tải thống kê danh mục...
                         </div>
                     ) : categoryStats.filter(stat => selectedStatsCategoryIds.includes(stat.id)).length === 0 ? (
-                        <div className="text-center py-8 text-slate-400 text-xs font-bold bg-slate-50/30 dark:bg-slate-900/30 rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 flex-1 flex flex-col items-center justify-center gap-2">
-                            <FolderTree size={28} className="text-slate-300 dark:text-slate-700" />
-                            <span>Chưa cấu hình danh mục để theo dõi. Nhấp "Cấu hình" để thêm.</span>
+                        <div className="text-center py-4 text-slate-400 text-xs font-bold bg-slate-50/30 dark:bg-slate-900/30 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
+                            Chưa cấu hình danh mục để theo dõi. Nhấp "Cấu hình" để thêm.
                         </div>
                     ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 overflow-y-auto max-h-[200px] lg:max-h-none no-scrollbar flex-1">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2">
                             {categoryStats
                                 .filter(stat => selectedStatsCategoryIds.includes(stat.id))
                                 .map(stat => (
-                                    <div key={stat.id} className="bg-slate-50/50 dark:bg-slate-900/30 p-3.5 rounded-2xl border border-slate-100 dark:border-slate-800/50 hover:border-indigo-200 dark:hover:border-indigo-900/50 hover:shadow-md transition-all duration-200 group relative overflow-hidden flex flex-col justify-between">
-                                        {/* Hiệu ứng background */}
-                                        <div className="absolute top-0 right-0 w-20 h-20 bg-indigo-500/5 rounded-full -mr-6 -mt-6 group-hover:scale-125 transition-transform duration-300" />
-                                        
-                                        <div className="flex items-start justify-between mb-2.5 relative z-10 gap-2">
-                                            <div className="flex items-center gap-2 min-w-0">
-                                                <FolderTree size={14} className="text-indigo-500 dark:text-indigo-400 flex-shrink-0" />
-                                                <span className="text-xs font-black text-slate-700 dark:text-slate-200 truncate uppercase tracking-tight" title={stat.name}>
-                                                    {stat.name}
-                                                </span>
-                                            </div>
-                                            <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 text-[9px] font-black uppercase tracking-wider flex-shrink-0">
-                                                {stat.count} vị trí
+                                    <div key={stat.id} className="bg-slate-50/60 dark:bg-slate-800/40 p-2.5 rounded-xl border border-slate-100 dark:border-slate-800/60 hover:border-indigo-200 dark:hover:border-indigo-900/50 transition-all flex flex-col justify-between gap-1.5">
+                                        <div className="flex items-center justify-between gap-1.5">
+                                            <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 truncate uppercase" title={stat.name}>
+                                                {stat.name}
+                                            </span>
+                                            <span className="px-1.5 py-0.2 rounded-full bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 text-[9px] font-black shrink-0">
+                                                {stat.count} VT
                                             </span>
                                         </div>
-
-                                        {/* Progress bar */}
-                                        <div className="space-y-2 relative z-10">
-                                            <div className="w-full bg-slate-200/80 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden shadow-inner">
-                                                <div
-                                                    className="bg-gradient-to-r from-indigo-500 to-violet-600 h-full rounded-full transition-all duration-500"
-                                                    style={{ width: `${Math.min(stat.pctOfOccupied, 100)}%` }}
-                                                />
-                                            </div>
-                                            <div className="flex flex-col gap-0.5 text-[9px] font-bold text-slate-400 dark:text-slate-500 tracking-wider">
-                                                <div className="flex justify-between items-center">
-                                                    <span>TỈ LỆ HÀNG HOÁ:</span>
-                                                    <span className="text-slate-700 dark:text-slate-300 font-black">{stat.pctOfOccupied.toFixed(1)}%</span>
-                                                </div>
-                                                <div className="flex justify-between items-center">
-                                                    <span>TỈ LỆ CÔNG SUẤT:</span>
-                                                    <span className="text-slate-700 dark:text-slate-300 font-black">{stat.pctOfTotal.toFixed(1)}%</span>
-                                                </div>
-                                            </div>
+                                        <div className="w-full bg-slate-200/80 dark:bg-slate-700 h-1 rounded-full overflow-hidden">
+                                            <div
+                                                className="bg-gradient-to-r from-indigo-500 to-violet-600 h-full rounded-full"
+                                                style={{ width: `${Math.min(stat.pctOfOccupied, 100)}%` }}
+                                            />
+                                        </div>
+                                        <div className="flex items-center justify-between text-[9px] font-semibold text-slate-400">
+                                            <span>HH: <strong className="text-slate-700 dark:text-slate-300">{stat.pctOfOccupied.toFixed(1)}%</strong></span>
+                                            <span>CS: <strong className="text-slate-700 dark:text-slate-300">{stat.pctOfTotal.toFixed(1)}%</strong></span>
                                         </div>
                                     </div>
                                 ))}
                         </div>
                     )}
                 </div>
-            </div>
+            )}
 
-            {/* Bộ lọc phân loại Lô kệ / Sảnh */}
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 p-3.5 border border-slate-100 dark:border-slate-800 rounded-2xl shadow-xs">
-                <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-1.5">
-                        <Layout size={14} className="text-indigo-500" />
-                        PHÂN LOẠI HIỂN THỊ:
-                    </span>
-                    <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl border border-slate-200 dark:border-slate-700/60 shadow-xs">
-                        <button
-                            onClick={() => setZoneTypeFilter('all')}
-                            className={`px-3 py-1 text-xs font-bold rounded-lg transition-all ${
-                                zoneTypeFilter === 'all'
-                                    ? 'bg-white dark:bg-slate-700 text-slate-800 dark:text-white shadow-xs'
-                                    : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                            }`}
-                        >
-                            TẤT CẢ ({filteredPositionsBase.length})
-                        </button>
-                        <button
-                            onClick={() => setZoneTypeFilter('rack')}
-                            className={`px-3 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 ${
-                                zoneTypeFilter === 'rack'
-                                    ? 'bg-indigo-600 text-white shadow-xs'
-                                    : 'text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400'
-                            }`}
-                        >
-                            <span className="w-2 h-2 rounded-full bg-indigo-400"></span>
-                            LÔ KỆ ({officialPositionsCount})
-                        </button>
-                        {hallPositionsCount > 0 && (
-                            <button
-                                onClick={() => setZoneTypeFilter('hall')}
-                                className={`px-3 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 ${
-                                    zoneTypeFilter === 'hall'
-                                        ? 'bg-amber-500 text-white shadow-xs'
-                                        : 'text-slate-500 hover:text-amber-600 dark:hover:text-amber-400'
-                                }`}
-                            >
-                                <span className="w-2 h-2 rounded-full bg-amber-400"></span>
-                                SẢNH ({hallPositionsCount})
-                            </button>
-                        )}
-                    </div>
-                </div>
-
-                {zoneTypeFilter !== 'all' && (
-                    <button
-                        onClick={() => setZoneTypeFilter('all')}
-                        className="text-[10px] font-bold text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 underline uppercase transition-colors"
-                    >
-                        Bỏ lọc phân loại
-                    </button>
-                )}
-            </div>
-
-            {/* Main Status Diagram - Legend */}
-            {legendItems.length > 0 && !loading && !errorMsg && (
-                <div className="bg-slate-50/50 dark:bg-slate-900/30 p-4 border border-slate-100 dark:border-slate-800/50 rounded-2xl relative">
-                    <div className="flex items-center justify-between mb-4 px-1">
-                        <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-2">
-                            <Palette size={14} className="text-indigo-500" /> 
-                            CHÚ THÍCH MÀU SẮC ({legendItems.length})
-                        </span>
-                    </div>
-                    
-                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
-                        {(isLegendExpanded ? legendItems : legendItems.slice(0, 10)).map((item, idx) => (
-                            <div key={idx} className="flex items-center gap-3 bg-white dark:bg-slate-900 pl-2 pr-4 py-2 rounded-xl border border-slate-100 dark:border-slate-800 shadow-sm transition-all hover:border-indigo-200 dark:hover:border-indigo-900 group">
+            {/* Collapsible Compact Legend */}
+            {isLegendExpanded && legendItems.length > 0 && !loading && !errorMsg && (
+                <div className="bg-white dark:bg-slate-900 p-2.5 border border-slate-100 dark:border-slate-800 rounded-xl shadow-xs">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7 gap-1.5 max-h-48 overflow-y-auto custom-scrollbar">
+                        {legendItems.map((item, idx) => (
+                            <div key={idx} className="flex items-center gap-2 bg-slate-50/70 dark:bg-slate-800/50 px-2 py-1 rounded-lg border border-slate-100 dark:border-slate-800">
                                 <div
-                                    className="w-8 h-8 rounded-lg shadow-sm border border-black/5 dark:border-white/10 flex-shrink-0 transition-transform group-hover:scale-110"
+                                    className="w-4 h-4 rounded shrink-0 border border-black/10 dark:border-white/10"
                                     style={getProductColorStyle(item.color)}
                                 />
-                                <div className="flex flex-col min-w-0 gap-0.5">
-                                    <span className="text-[11px] font-black text-slate-800 dark:text-slate-100 truncate leading-tight font-mono tracking-tighter" title={item.code}>
+                                <div className="flex flex-col min-w-0">
+                                    <span className="text-[10px] font-bold text-slate-800 dark:text-slate-100 truncate leading-tight font-mono" title={item.code}>
                                         {item.code}
                                     </span>
-                                    <span className="text-[9px] font-bold text-slate-400 truncate leading-none uppercase tracking-wide" title={item.name}>
+                                    <span className="text-[8px] font-medium text-slate-400 truncate leading-tight uppercase" title={item.name}>
                                         {item.name}
                                     </span>
                                 </div>
                             </div>
                         ))}
                     </div>
-
-                    {legendItems.length > 10 && (
-                        <div className="mt-4 pt-2 border-t border-slate-100 dark:border-slate-800/50 flex justify-center">
-                            <button 
-                                onClick={() => setIsLegendExpanded(!isLegendExpanded)}
-                                className="px-6 py-1.5 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[10px] font-black text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 uppercase tracking-widest flex items-center gap-1.5 transition-all shadow-sm active:scale-95 group"
-                            >
-                                {isLegendExpanded ? 'THU GỌN CHÚ THÍCH' : `XEM THÊM (${legendItems.length - 10}+ MÀU SẮC)`}
-                                <ChevronDown size={14} className={`transition-transform duration-300 ${isLegendExpanded ? 'rotate-180' : ''}`} />
-                            </button>
-                        </div>
-                    )}
                 </div>
             )}
 
@@ -1137,12 +1126,14 @@ function WarehouseStatusContent() {
             )}
 
             {viewingLot && (
-                <LotDetailsModal
-                    lot={viewingLot}
-                    onClose={() => setViewingLot(null)}
-                    onOpenQr={(lot) => setQrLot(lot)}
-                    isModuleEnabled={isModuleEnabled}
-                />
+                <div className="relative z-[120]">
+                    <LotDetailsModal
+                        lot={viewingLot}
+                        onClose={() => setViewingLot(null)}
+                        onOpenQr={(lot) => setQrLot(lot)}
+                        isModuleEnabled={isModuleEnabled}
+                    />
+                </div>
             )}
 
             {isColorModalOpen && (

@@ -30,6 +30,7 @@ import { useLoosePositions } from './_hooks/useLoosePositions'
 import { LoosePositionModal } from '@/components/warehouse/map/LoosePositionModal'
 import { PositionNoteModal } from '@/components/warehouse/map/PositionNoteModal'
 import { PackageOpen } from 'lucide-react'
+import { buildVirtualZoneDetector } from '@/lib/warehouseFillRate'
 import { MapHeader } from './_components/MapHeader'
 import { MapBanners } from './_components/MapBanners'
 import { ZoneCollapseControls } from './_components/ZoneCollapseControls'
@@ -950,10 +951,11 @@ function WarehouseMapContent() {
         return rec
     }, [layouts])
 
-    // Phân loại tổng số vị trí chính thức và vị trí sảnh
-    const { officialPositionsCount, hallPositionsCount } = useMemo(() => {
+    // Phân loại tổng số vị trí chính thức và vị trí sảnh (loại trừ Kho ảo / Kho tạm)
+    const { officialPositionsCount, hallPositionsCount, physicalZonesCount } = useMemo(() => {
         const zoneMap = new Map<string, any>()
         zones.forEach(z => zoneMap.set(z.id, z))
+        const isVirtual = buildVirtualZoneDetector(zones)
 
         const isHall = (zoneId?: string | null): boolean => {
             let currId = zoneId
@@ -980,6 +982,7 @@ function WarehouseMapContent() {
         let officialCount = 0
         positions.forEach(p => {
             if (lockedPositionIds.has(p.id)) return
+            if (isVirtual(p.zone_id)) return
             if (isHall(p.zone_id)) {
                 hallCount++
             } else {
@@ -987,7 +990,8 @@ function WarehouseMapContent() {
             }
         })
 
-        return { officialPositionsCount: officialCount, hallPositionsCount: hallCount }
+        const nonVirtualZones = zones.filter(z => !isVirtual(z.id)).length
+        return { officialPositionsCount: officialCount, hallPositionsCount: hallCount, physicalZonesCount: nonVirtualZones }
     }, [positions, zones, lockedPositionIds])
 
     if (!systemType) return <div>Vui lòng chọn kho hàng.</div>
@@ -1006,7 +1010,7 @@ function WarehouseMapContent() {
         <div className="space-y-4">
             <MapHeader
                 totalPositions={officialPositionsCount + hallPositionsCount}
-                totalZones={totalZones}
+                totalZones={physicalZonesCount}
                 officialPositionsCount={officialPositionsCount}
                 hallPositionsCount={hallPositionsCount}
                 systemType={systemType}

@@ -776,18 +776,17 @@ export async function PATCH(req: NextRequest) {
             return NextResponse.json({ ok: false, error: 'Chưa đăng nhập' }, { status: 401 })
         }
         if (!authCtx.isAdmin) {
-            return NextResponse.json({ ok: false, error: 'Chỉ Quản trị viên (Admin) mới có quyền mở khóa sổ kế toán.' }, { status: 403 })
+            return NextResponse.json({ ok: false, error: 'Chỉ Quản trị viên (Admin) mới có quyền khóa/mở khóa sổ kế toán.' }, { status: 403 })
         }
 
         const body = await req.json()
+        const action: 'unlock' | 'relock' = body.action === 'relock' ? 'relock' : 'unlock'
         const periodId: string = (body.periodId || '').trim()
         const unlockReason: string = (body.unlockReason || '').trim()
+        const forceConfirm: boolean = Boolean(body.forceConfirm)
 
         if (!periodId) {
-            return NextResponse.json({ ok: false, error: 'Thiếu mã kỳ cần mở khóa.' }, { status: 400 })
-        }
-        if (unlockReason.length < 5) {
-            return NextResponse.json({ ok: false, error: 'Vui lòng nhập lý do mở khóa sổ (ít nhất 5 ký tự) để lưu lịch sử.' }, { status: 400 })
+            return NextResponse.json({ ok: false, error: 'Thiếu mã kỳ kế toán.' }, { status: 400 })
         }
 
         const service = createServiceClient()
@@ -798,6 +797,126 @@ export async function PATCH(req: NextRequest) {
 
         if (fetchErr || !period) {
             return NextResponse.json({ ok: false, error: 'Không tìm thấy kỳ khóa sổ.' }, { status: 404 })
+        }
+        if (authCtx.companyId && period.company_id && period.company_id !== authCtx.companyId) {
+            return NextResponse.json({ ok: false, error: 'Không có quyền thao tác trên kỳ khóa sổ của đơn vị khác.' }, { status: 403 })
+        }
+
+        if (action === 'relock') {
+            if (period.status === 'locked') {
+                return NextResponse.json({ ok: false, error: 'Kỳ này hiện đang ở trạng thái khóa sổ.' }, { status: 400 })
+            }
+
+            // Không cho khóa lại nếu đang có kỳ khác có ngày khóa >= kỳ này đang ở trạng thái locked
+            let conflictQ = (service.from('accounting_periods') as any)
+                .select('id, name, closing_date')
+                .eq('system_code', period.system_code)
+                .eq('status', 'locked')
+                .gte('closing_date', period.closing_date)
+                .neq('id', periodId)
+                .order('closing_date', { ascending: false })
+                .limit(1)
+            if (period.company_id) {
+                conflictQ = conflictQ.eq('company_id', period.company_id)
+            }
+            const { data: conflictPeriods, error: conflictErr } = await conflictQ
+            if (conflictErr) throw conflictErr
+
+            if (conflictPeriods && conflictPeriods.length > 0) {
+                const c = conflictPeriods[0]
+                return NextResponse.json({
+                    ok: false,
+                    error: `Không thể khóa lại kỳ này vì đang có kỳ "${c.name}" (≤ ${formatDateVN(c.closing_date)}) đang khóa. Hãy mở khóa kỳ đó trước.`,
+                }, { status: 400 })
+            }
+
+            // Kiểm tra phiếu Pending (chưa duyệt) trong khoảng từ sau kỳ khóa liền trước đến <= closing_date
+            if (!forceConfirm) {
+                let prevLockedQ = (service.from('accounting_periods') as any)
+                    .select('closing_date')
+                    .eq('system_code', period.system_code)
+                    .eq('status', 'locked')
+                    .lt('closing_date', period.closing_date)
+                    .order('closing_date', { ascending: false })
+                    .limit(1)
+                if (period.company_id) {
+                    prevLockedQ = prevLockedQ.eq('company_id', period.company_id)
+                }
+                const { data: prevLockedList } = await prevLockedQ
+                const prevClosingEndIso = prevLockedList?.[0]?.closing_date
+                    ? `${prevLockedList[0].closing_date}T23:59:59.999+07:00`
+                    : null
+                const closingEndIso = `${period.closing_date}T23:59:59.999+07:00`
+
+                let inPendingQ = (service.from('inbound_orders') as any)
+                    .select('id', { count: 'exact', head: true })
+                    .eq('system_code', period.system_code)
+                    .neq('status', 'Completed')
+                    .neq('status', 'Cancelled')
+                    .lte('created_at', closingEndIso)
+                let outPendingQ = (service.from('outbound_orders') as any)
+                    .select('id', { count: 'exact', head: true })
+                    .eq('system_code', period.system_code)
+                    .neq('status', 'Completed')
+                    .neq('status', 'Cancelled')
+                    .lte('created_at', closingEndIso)
+
+                if (prevClosingEndIso) {
+                    inPendingQ = inPendingQ.gt('created_at', prevClosingEndIso)
+                    outPendingQ = outPendingQ.gt('created_at', prevClosingEndIso)
+                }
+
+                const [inPendRes, outPendRes] = await Promise.all([inPendingQ, outPendingQ])
+                const pendingInbound = inPendRes.count || 0
+                const pendingOutbound = outPendRes.count || 0
+
+                if (pendingInbound > 0 || pendingOutbound > 0) {
+                    return NextResponse.json({
+                        ok: false,
+                        requireConfirm: true,
+                        pendingInbound,
+                        pendingOutbound,
+                        error: `Còn ${pendingInbound} phiếu nhập và ${pendingOutbound} phiếu xuất chưa duyệt (Pending) có ngày ≤ ${formatDateVN(period.closing_date)}. Bạn nên duyệt hoặc hủy trước khi khóa lại.`,
+                    }, { status: 409 })
+                }
+            }
+
+            const { data: updated, error: updErr } = await (service.from('accounting_periods') as any)
+                .update({
+                    status: 'locked',
+                    locked_by: authCtx.userId,
+                    locked_by_name: authCtx.fullName,
+                    locked_at: new Date().toISOString(),
+                    unlocked_by: null,
+                    unlocked_by_name: null,
+                    unlocked_at: null,
+                    unlock_reason: null,
+                })
+                .eq('id', periodId)
+                .select()
+                .single()
+
+            if (updErr) throw updErr
+
+            try {
+                await (service.from('audit_logs') as any).insert({
+                    table_name: 'accounting_periods',
+                    record_id: periodId,
+                    action: 'UPDATE',
+                    old_data: period,
+                    new_data: updated,
+                    changed_by: authCtx.userId,
+                    system_code: period.system_code,
+                    company_id: period.company_id,
+                })
+            } catch {}
+
+            return NextResponse.json({ ok: true, period: updated })
+        }
+
+        // Nhánh mở khóa sổ (mặc định)
+        if (unlockReason.length < 5) {
+            return NextResponse.json({ ok: false, error: 'Vui lòng nhập lý do mở khóa sổ (ít nhất 5 ký tự) để lưu lịch sử.' }, { status: 400 })
         }
         if (period.status !== 'locked') {
             return NextResponse.json({ ok: false, error: 'Kỳ này đã được mở khóa trước đó.' }, { status: 400 })
@@ -850,6 +969,6 @@ export async function PATCH(req: NextRequest) {
 
         return NextResponse.json({ ok: true, period: updated })
     } catch (error: any) {
-        return NextResponse.json({ ok: false, error: error.message || 'Lỗi mở khóa sổ' }, { status: 500 })
+        return NextResponse.json({ ok: false, error: error.message || 'Lỗi cập nhật trạng thái kỳ khóa sổ' }, { status: 500 })
     }
 }

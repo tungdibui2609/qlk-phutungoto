@@ -76,7 +76,11 @@ function round3(value: number): number {
  * - File tồn theo LOT: chỉ sản phẩm × ĐVT (báo cáo gộp mọi LOT nên không còn toạ độ hay mã lot).
  * - Sơ đồ kho: toạ độ + (mã vị trí, mã lot nếu có) + sản phẩm + đơn vị.
  */
-export function buildRowKey(row: StocktakeRow, format: StocktakeFormat): string {
+export function buildRowKey(
+    row: StocktakeRow,
+    format: StocktakeFormat,
+    options?: { ignoreLotCode?: boolean }
+): string {
     if (format === 'lot') {
         return [row.sku || row.productName, row.productName, row.unit]
             .map(part => foldText(part))
@@ -89,16 +93,19 @@ export function buildRowKey(row: StocktakeRow, format: StocktakeFormat): string 
         row.binName,
         row.levelName,
         row.positionCode,
-        row.lotCode,
+        options?.ignoreLotCode ? '' : row.lotCode,
         productKey,
         row.unit,
     ].map(part => foldText(part)).join('|')
 }
 
-function aggregateSide(snapshot: ParsedStocktake): Map<string, SideAggregate> {
+function aggregateSide(
+    snapshot: ParsedStocktake,
+    options?: { ignoreLotCode?: boolean }
+): Map<string, SideAggregate> {
     const map = new Map<string, SideAggregate>()
     snapshot.rows.forEach(row => {
-        const key = buildRowKey(row, snapshot.format)
+        const key = buildRowKey(row, snapshot.format, options)
         const existing = map.get(key)
         if (existing) {
             existing.quantity += row.quantity
@@ -186,8 +193,12 @@ export function reconcileStocktake(before: ParsedStocktake, after: ParsedStockta
         warnings.push(`Hai file được lọc theo 2 phạm vi khác nhau ("${before.zoneName}" và "${after.zoneName}").`)
     }
 
-    const beforeMap = aggregateSide(before)
-    const afterMap = aggregateSide(after)
+    const beforeHasLot = before.rows.some(r => Boolean(r.lotCode))
+    const afterHasLot = after.rows.some(r => Boolean(r.lotCode))
+    const ignoreLotCode = format === 'table' && beforeHasLot !== afterHasLot
+
+    const beforeMap = aggregateSide(before, { ignoreLotCode })
+    const afterMap = aggregateSide(after, { ignoreLotCode })
     const keys = new Set<string>([...beforeMap.keys(), ...afterMap.keys()])
 
     const allRows: StocktakeDiffRow[] = []

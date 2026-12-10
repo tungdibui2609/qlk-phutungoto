@@ -30,6 +30,8 @@ export default function OutboundOrderModal(props: OrderFormProps<any> & { editOr
         images, setImages,
         targetUnit, setTargetUnit,
         simplePlanId, setSimplePlanId, simplePlans,
+        memberName, setMemberName, memberOptions,
+        productionId, setProductionId, productions,
         createdAt, setCreatedAt,
         products, customers, branches, units, orderTypes, categories, masterTags,
         loadingData, submitting, handleSubmit,
@@ -213,6 +215,51 @@ export default function OutboundOrderModal(props: OrderFormProps<any> & { editOr
                                     {simplePlans.map(p => (
                                         <option key={p.id} value={p.id}>
                                             {p.code} — {p.name}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        )}
+
+                        {/* Module: Thành viên / Người nhận */}
+                        {hasModule('outbound_member') && (
+                            <div className="sm:col-span-2">
+                                <label className="block text-[11px] font-semibold text-blue-700 dark:text-blue-400 mb-1">
+                                    Thành viên / Người nhận
+                                </label>
+                                <Combobox
+                                    options={memberOptions}
+                                    value={memberName}
+                                    onChange={(val) => setMemberName(val || '')}
+                                    placeholder="Chọn thành viên / đội hoặc nhập..."
+                                    allowCustom={true}
+                                    className="w-full h-9"
+                                />
+                            </div>
+                        )}
+
+                        {/* Module: Lệnh sản xuất */}
+                        {hasModule('outbound_production') && (
+                            <div className="sm:col-span-2">
+                                <label className="block text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 mb-1">
+                                    Lệnh sản xuất
+                                </label>
+                                <select
+                                    value={productionId}
+                                    onChange={(e) => {
+                                        const nextId = e.target.value
+                                        setProductionId(nextId)
+                                        if (hasModule('outbound_member') && !memberName.trim()) {
+                                            const found = productions.find(p => p.id === nextId)
+                                            if (found?.leader_name) setMemberName(found.leader_name)
+                                        }
+                                    }}
+                                    className="w-full h-9 px-3 text-xs font-medium bg-white dark:bg-zinc-800 border border-emerald-200 dark:border-emerald-800 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500 text-stone-900 dark:text-white"
+                                >
+                                    <option value="">-- Không gắn lệnh sản xuất --</option>
+                                    {productions.map(p => (
+                                        <option key={p.id} value={p.id}>
+                                            [{p.code}] {p.name}
                                         </option>
                                     ))}
                                 </select>

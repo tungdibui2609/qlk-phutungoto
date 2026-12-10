@@ -514,103 +514,100 @@ export function ArrangementSuggestionsModal({
     }, [suggestions, configSearchTerm])
 
     return (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-2 sm:p-4 md:p-6 animate-in fade-in duration-200 print:p-0 print:m-0 print:block">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-2 sm:p-3 animate-in fade-in duration-200 print:p-0 print:m-0 print:block">
             {/* Backdrop */}
             <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm print:hidden" onClick={onClose}></div>
 
             {/* Main Modal Container */}
-            <div className="relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-6xl flex flex-col max-h-[94vh] overflow-hidden border border-slate-200 dark:border-slate-800 animate-in slide-in-from-bottom-6 print:border-none print:shadow-none print:max-h-none print:w-full print:rounded-none">
+            <div className="relative bg-white dark:bg-slate-900 rounded-xl shadow-2xl w-full max-w-7xl flex flex-col max-h-[95vh] overflow-hidden border border-slate-200 dark:border-slate-800 animate-in slide-in-from-bottom-6 print:border-none print:shadow-none print:max-h-none print:w-full print:rounded-none">
                 
                 {/* Header */}
-                <div className="p-4 sm:p-5 md:p-6 border-b border-slate-100 dark:border-slate-800 flex items-start justify-between bg-gradient-to-r from-indigo-50/70 via-white to-amber-50/50 dark:from-slate-900 dark:via-slate-900 dark:to-slate-850 print:bg-none print:border-b-2 print:border-black">
-                    <div className="flex items-start gap-3.5">
-                        <div className="p-3 bg-gradient-to-br from-amber-500 to-indigo-600 rounded-xl text-white shadow-md shadow-indigo-200 dark:shadow-none shrink-0 print:hidden">
-                            <Sparkles size={22} className="animate-pulse" />
+                <div className="px-4 py-2.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 bg-gradient-to-r from-indigo-50/70 via-white to-amber-50/50 dark:from-slate-900 dark:via-slate-900 dark:to-slate-850 print:bg-none print:border-b-2 print:border-black">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="p-1.5 bg-gradient-to-br from-amber-500 to-indigo-600 rounded-lg text-white shadow-sm shrink-0 print:hidden">
+                            <Sparkles size={16} />
                         </div>
-                        <div>
-                            <div className="flex flex-wrap items-center gap-2">
-                                <h2 className="text-lg sm:text-xl font-black text-slate-800 dark:text-white tracking-tight">
+                        <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                <h2 className="text-sm sm:text-base font-extrabold text-slate-800 dark:text-white tracking-tight">
                                     GỢI Ý SẮP XẾP & ĐIỀU PHỐI XE NÂNG
                                 </h2>
-                                <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300">
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300">
                                     {floorFilteredSuggestions.length} ô-tầng thiếu hàng
                                 </span>
                                 {onlyFloor2Plus && (
-                                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 border border-amber-300/60 flex items-center gap-1">
-                                        <Truck size={12} />
-                                        Chỉ tầng ≥ 2 (Xe nâng)
+                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 border border-amber-300/60 flex items-center gap-1">
+                                        <Truck size={11} />
+                                        Chỉ tầng ≥ 2
                                     </span>
                                 )}
                             </div>
-                            <p className="text-xs text-slate-500 mt-1 max-w-2xl leading-relaxed print:text-black">
-                                Tổng hợp vị trí còn thiếu trên kệ và gợi ý lô hàng cùng loại từ Sảnh để xe nâng đưa lên, đảm bảo quy chuẩn 1 ô 1 loại hàng.
-                            </p>
                         </div>
                     </div>
 
-                    <div className="flex items-center gap-2 print:hidden">
+                    <div className="flex items-center gap-1.5 shrink-0 print:hidden">
                         <button
                             onClick={onClose}
-                            className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-colors"
+                            className="p-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-colors"
                             title="Đóng modal"
                         >
-                            <X size={20} />
+                            <X size={18} />
                         </button>
                     </div>
                 </div>
 
                 {/* View Mode Tabs & Main Controls */}
-                <div className="px-4 sm:px-6 pt-3 pb-2 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3 print:hidden">
+                <div className="px-4 py-2 bg-white dark:bg-slate-900 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 print:hidden">
                     {/* View Switcher: Details vs Summary */}
-                    <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+                    <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg shrink-0">
                         <button
                             onClick={() => setViewMode('summary')}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-2 transition-all ${
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap transition-all ${
                                 viewMode === 'summary'
                                     ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-white shadow-xs'
                                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                             }`}
                         >
-                            <Truck size={15} />
+                            <Truck size={13} />
                             <span>THỐNG KÊ TỔNG XE NÂNG</span>
-                            <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">
+                            <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">
                                 {totalPalletsNeeded} pallet
                             </span>
                         </button>
 
                         <button
                             onClick={() => setViewMode('details')}
-                            className={`px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-2 transition-all ${
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap transition-all ${
                                 viewMode === 'details'
                                     ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-white shadow-xs'
                                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                             }`}
                         >
-                            <Layers size={15} />
+                            <Layers size={13} />
                             <span>CHI TIẾT TỪNG TẦNG</span>
-                            <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-slate-200 dark:bg-slate-600 text-slate-700 dark:text-slate-200">
+                            <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-slate-200 dark:bg-slate-600 text-slate-700 dark:text-slate-200">
                                 {floorFilteredSuggestions.length}
                             </span>
                         </button>
                     </div>
 
                     {/* Floor Mode & Action Buttons */}
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                         {/* Toggle Chỉ tính từ tầng 2 trở lên */}
                         <button
                             onClick={() => setOnlyFloor2Plus(!onlyFloor2Plus)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 transition-all border shadow-2xs ${
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 whitespace-nowrap transition-all border ${
                                 onlyFloor2Plus
                                     ? 'bg-amber-500 text-white border-amber-600 hover:bg-amber-600'
                                     : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-750'
                             }`}
                             title="Xe nâng chuyên trách đưa hàng lên tầng cao (từ tầng 2 trở lên)"
                         >
-                            <Truck size={14} className={onlyFloor2Plus ? 'animate-bounce' : ''} />
+                            <Truck size={12} />
                             <span>{onlyFloor2Plus ? 'Chỉ tầng ≥ 2 (Xe nâng)' : 'Tất cả các tầng'}</span>
                         </button>
 
-                        {/* Nút Cài đặt quy cách Pallet (Kèm trạng thái Tự động hay Thủ công) */}
+                        {/* Nút Cài đặt quy cách Pallet */}
                         <button
                             onClick={() => {
                                 setTempUseManual(palletConfig.useManualOverride)
@@ -618,21 +615,21 @@ export function ArrangementSuggestionsModal({
                                 setTempOverrides({ ...palletConfig.overrides })
                                 setIsConfigModalOpen(true)
                             }}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition-colors ${
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border flex items-center gap-1 whitespace-nowrap transition-colors ${
                                 palletConfig.useManualOverride
                                     ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-200'
                                     : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
                             }`}
                             title="Quản lý quy cách Pallet: Tự động suy ra từ các vị trí hoặc cài đặt thủ công"
                         >
-                            <Settings size={14} />
+                            <Settings size={12} />
                             <span>Quy cách Pallet</span>
                             {palletConfig.useManualOverride ? (
-                                <span className="px-1.5 py-0.2 rounded-full text-[9px] font-black bg-amber-200 text-amber-900 dark:bg-amber-900 dark:text-amber-100">
+                                <span className="px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-amber-200 text-amber-900 dark:bg-amber-900 dark:text-amber-100">
                                     Thủ công
                                 </span>
                             ) : (
-                                <span className="px-1.5 py-0.2 rounded-full text-[9px] font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200 flex items-center gap-0.5">
+                                <span className="px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200 flex items-center gap-0.5">
                                     <Sparkles size={9} />
                                     Tự động
                                 </span>
@@ -642,36 +639,36 @@ export function ArrangementSuggestionsModal({
                         {/* Nút In phiếu xe nâng */}
                         <button
                             onClick={handlePrintSummary}
-                            className="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 flex items-center gap-1.5 transition-colors"
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 flex items-center gap-1 whitespace-nowrap transition-colors"
                             title="In bảng thống kê điều phối xe nâng"
                         >
-                            <Printer size={14} />
+                            <Printer size={12} />
                             <span>In phiếu</span>
                         </button>
 
                         {/* Nút Copy tóm tắt */}
                         <button
                             onClick={handleCopySummary}
-                            className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 flex items-center gap-1.5 transition-colors"
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 flex items-center gap-1 whitespace-nowrap transition-colors"
                             title="Sao chép nội dung tóm tắt để gửi Zalo cho xe nâng"
                         >
-                            {copiedSummary ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+                            {copiedSummary ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
                             <span>{copiedSummary ? 'Đã sao chép!' : 'Sao chép lệnh'}</span>
                         </button>
                     </div>
                 </div>
 
                 {/* Sub-toolbar (Warehouse filter + Search + Type tabs) */}
-                <div className="p-3 sm:px-6 bg-slate-50/90 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3 print:hidden">
+                <div className="px-4 py-1.5 bg-slate-50/90 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 print:hidden">
                     <div className="flex flex-wrap items-center gap-2">
                         {/* Warehouse selector */}
                         {warehouses.length > 1 && (
                             <div className="flex items-center gap-1.5">
-                                <span className="text-xs font-bold text-slate-500">Kho:</span>
+                                <span className="text-[11px] font-bold text-slate-500">Kho:</span>
                                 <select
                                     value={selectedWarehouseId}
                                     onChange={(e) => setSelectedWarehouseId(e.target.value)}
-                                    className="px-3 py-1.5 text-xs font-black bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                    className="px-2.5 py-1 text-[11px] font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                                 >
                                     <option value="all">Tất cả kho ({suggestions.length} cơ hội)</option>
                                     {warehouses.map(w => (
@@ -683,10 +680,10 @@ export function ArrangementSuggestionsModal({
 
                         {/* Filter tabs (Only in Details mode) */}
                         {viewMode === 'details' && (
-                            <div className="flex items-center gap-1 bg-slate-200/70 dark:bg-slate-800 p-0.5 rounded-lg text-xs font-bold">
+                            <div className="flex items-center gap-1 bg-slate-200/70 dark:bg-slate-800 p-0.5 rounded-lg text-[11px] font-semibold">
                                 <button
                                     onClick={() => setFilterType('all')}
-                                    className={`px-2.5 py-1 rounded-md transition-all ${
+                                    className={`px-2 py-0.5 rounded-md transition-all ${
                                         filterType === 'all'
                                             ? 'bg-white dark:bg-slate-700 text-indigo-600 dark:text-white shadow-xs'
                                             : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
@@ -696,7 +693,7 @@ export function ArrangementSuggestionsModal({
                                 </button>
                                 <button
                                     onClick={() => setFilterType('hall')}
-                                    className={`px-2.5 py-1 rounded-md transition-all flex items-center gap-1 ${
+                                    className={`px-2 py-0.5 rounded-md transition-all flex items-center gap-1 ${
                                         filterType === 'hall'
                                             ? 'bg-white dark:bg-slate-700 text-amber-600 dark:text-amber-400 shadow-xs'
                                             : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
@@ -707,7 +704,7 @@ export function ArrangementSuggestionsModal({
                                 </button>
                                 <button
                                     onClick={() => setFilterType('ready')}
-                                    className={`px-2.5 py-1 rounded-md transition-all ${
+                                    className={`px-2 py-0.5 rounded-md transition-all ${
                                         filterType === 'ready'
                                             ? 'bg-white dark:bg-slate-700 text-emerald-600 dark:text-emerald-400 shadow-xs'
                                             : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'
@@ -720,14 +717,14 @@ export function ArrangementSuggestionsModal({
                     </div>
 
                     {/* Search Bar */}
-                    <div className="relative min-w-[240px]">
-                        <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <div className="relative min-w-[220px]">
+                        <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
                         <input
                             type="text"
                             placeholder="Tìm kiếm ô, vị trí, tên sản phẩm, SKU..."
                             value={searchTerm}
                             onChange={(e) => setSearchTerm(e.target.value)}
-                            className="w-full pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            className="w-full pl-8 pr-3 py-1 text-[11px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                         />
                     </div>
                 </div>
@@ -743,93 +740,81 @@ export function ArrangementSuggestionsModal({
                 </div>
 
                 {/* ─── BODY CONTENT ─── */}
-                <div className="flex-1 overflow-y-auto custom-scrollbar p-4 sm:p-6 space-y-4 bg-slate-50/40 dark:bg-slate-900/40 print:bg-white print:p-0 print:overflow-visible">
+                <div className="flex-1 overflow-y-auto custom-scrollbar p-3 sm:p-4 space-y-2.5 bg-slate-50/40 dark:bg-slate-900/40 print:bg-white print:p-0 print:overflow-visible">
                     
                     {/* ═════════════════════════════════════════════════════════════════ */}
                     {/* CHẾ ĐỘ 1: THỐNG KÊ TỔNG CHO XE NÂNG (FORKLIFT SUMMARY)          */}
                     {/* ═════════════════════════════════════════════════════════════════ */}
                     {viewMode === 'summary' && (
-                        <div className="space-y-4">
+                        <div className="space-y-3">
                             {/* KPI Cards */}
-                            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 print:grid-cols-4">
-                                <div className="p-4 rounded-xl bg-gradient-to-br from-indigo-50 to-indigo-100/60 dark:from-indigo-950/30 dark:to-indigo-900/20 border border-indigo-200/80 dark:border-indigo-800/60 shadow-2xs">
-                                    <div className="text-[11px] font-black text-indigo-700 dark:text-indigo-400 uppercase tracking-tight flex items-center gap-1.5">
-                                        <Truck size={14} />
+                            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 print:grid-cols-4">
+                                <div className="px-3 py-2 rounded-lg bg-gradient-to-br from-indigo-50 to-indigo-100/60 dark:from-indigo-950/30 dark:to-indigo-900/20 border border-indigo-200/80 dark:border-indigo-800/60">
+                                    <div className="text-[10px] font-bold text-indigo-700 dark:text-indigo-400 uppercase tracking-tight flex items-center gap-1">
+                                        <Truck size={12} />
                                         <span>Pallet Cần Đưa Lên Kệ</span>
                                     </div>
-                                    <div className="mt-2 flex items-baseline gap-1.5">
-                                        <span className="text-2xl sm:text-3xl font-black text-indigo-900 dark:text-indigo-100">
+                                    <div className="mt-1 flex items-baseline gap-1.5">
+                                        <span className="text-lg sm:text-xl font-black text-indigo-900 dark:text-indigo-100 leading-none">
                                             {totalPalletsNeeded}
                                         </span>
-                                        <span className="text-xs font-bold text-indigo-600 dark:text-indigo-300">
-                                            pallet (vị trí)
+                                        <span className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-300">
+                                            pallet ({onlyFloor2Plus ? 'tầng ≥ 2' : 'mọi tầng'})
                                         </span>
-                                    </div>
-                                    <div className="text-[10px] text-slate-500 mt-1 font-medium">
-                                        Tại {currentWarehouseName} ({onlyFloor2Plus ? 'tầng ≥ 2' : 'mọi tầng'})
                                     </div>
                                 </div>
 
-                                <div className="p-4 rounded-xl bg-gradient-to-br from-blue-50 to-blue-100/60 dark:from-blue-950/30 dark:to-blue-900/20 border border-blue-200/80 dark:border-blue-800/60 shadow-2xs">
-                                    <div className="text-[11px] font-black text-blue-700 dark:text-blue-400 uppercase tracking-tight flex items-center gap-1.5">
-                                        <Box size={14} />
+                                <div className="px-3 py-2 rounded-lg bg-gradient-to-br from-blue-50 to-blue-100/60 dark:from-blue-950/30 dark:to-blue-900/20 border border-blue-200/80 dark:border-blue-800/60">
+                                    <div className="text-[10px] font-bold text-blue-700 dark:text-blue-400 uppercase tracking-tight flex items-center gap-1">
+                                        <Box size={12} />
                                         <span>Tổng Thùng Quy Đổi</span>
                                     </div>
-                                    <div className="mt-2 flex items-baseline gap-1.5">
-                                        <span className="text-2xl sm:text-3xl font-black text-blue-900 dark:text-blue-100">
+                                    <div className="mt-1 flex items-baseline gap-1.5">
+                                        <span className="text-lg sm:text-xl font-black text-blue-900 dark:text-blue-100 leading-none">
                                             {totalCartonsNeeded.toLocaleString()}
                                         </span>
-                                        <span className="text-xs font-bold text-blue-600 dark:text-blue-300">
+                                        <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-300">
                                             thùng
                                         </span>
                                     </div>
-                                    <div className="text-[10px] text-slate-500 mt-1 font-medium flex items-center gap-1">
-                                        <span>Tự động suy luận từ các vị trí kệ</span>
-                                    </div>
                                 </div>
 
-                                <div className="p-4 rounded-xl bg-gradient-to-br from-amber-50 to-amber-100/60 dark:from-amber-950/30 dark:to-amber-900/20 border border-amber-200/80 dark:border-amber-800/60 shadow-2xs">
-                                    <div className="text-[11px] font-black text-amber-700 dark:text-amber-400 uppercase tracking-tight flex items-center gap-1.5">
-                                        <Building2 size={14} />
-                                        <span>Pallet Sẵn Có Ở Sảnh</span>
+                                <div className="px-3 py-2 rounded-lg bg-gradient-to-br from-amber-50 to-amber-100/60 dark:from-amber-950/30 dark:to-amber-900/20 border border-amber-200/80 dark:border-amber-800/60">
+                                    <div className="text-[10px] font-bold text-amber-700 dark:text-amber-400 uppercase tracking-tight flex items-center gap-1">
+                                        <Building2 size={12} />
+                                        <span>Sẵn Có Ở Sảnh</span>
                                     </div>
-                                    <div className="mt-2 flex items-baseline gap-1.5">
-                                        <span className="text-2xl sm:text-3xl font-black text-amber-900 dark:text-amber-100">
+                                    <div className="mt-1 flex items-baseline gap-1.5">
+                                        <span className="text-lg sm:text-xl font-black text-amber-900 dark:text-amber-100 leading-none">
                                             {totalHallPalletsAvailable}
                                         </span>
-                                        <span className="text-xs font-bold text-amber-600 dark:text-amber-300">
-                                            pallet
+                                        <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-300">
+                                            pallet (nâng ngay: <strong className="text-emerald-600">{totalFillableImmediately}</strong>)
                                         </span>
-                                    </div>
-                                    <div className="text-[10px] text-slate-500 mt-1 font-medium">
-                                        Sẵn sàng nâng ngay: <strong className="text-emerald-600 font-bold">{totalFillableImmediately}</strong> pallet
                                     </div>
                                 </div>
 
-                                <div className="p-4 rounded-xl bg-gradient-to-br from-emerald-50 to-emerald-100/60 dark:from-emerald-950/30 dark:to-emerald-900/20 border border-emerald-200/80 dark:border-emerald-800/60 shadow-2xs">
-                                    <div className="text-[11px] font-black text-emerald-700 dark:text-emerald-400 uppercase tracking-tight flex items-center gap-1.5">
-                                        <Package size={14} />
+                                <div className="px-3 py-2 rounded-lg bg-gradient-to-br from-emerald-50 to-emerald-100/60 dark:from-emerald-950/30 dark:to-emerald-900/20 border border-emerald-200/80 dark:border-emerald-800/60">
+                                    <div className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-tight flex items-center gap-1">
+                                        <Package size={12} />
                                         <span>Số Loại Hàng Cần Nâng</span>
                                     </div>
-                                    <div className="mt-2 flex items-baseline gap-1.5">
-                                        <span className="text-2xl sm:text-3xl font-black text-emerald-900 dark:text-emerald-100">
+                                    <div className="mt-1 flex items-baseline gap-1.5">
+                                        <span className="text-lg sm:text-xl font-black text-emerald-900 dark:text-emerald-100 leading-none">
                                             {summaryByProduct.length}
                                         </span>
-                                        <span className="text-xs font-bold text-emerald-600 dark:text-emerald-300">
+                                        <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-300">
                                             mặt hàng
                                         </span>
-                                    </div>
-                                    <div className="text-[10px] text-slate-500 mt-1 font-medium">
-                                        Quy chuẩn 1 ô 1 loại sản phẩm
                                     </div>
                                 </div>
                             </div>
 
                             {/* Summary Product List */}
                             {summaryByProduct.length === 0 ? (
-                                <div className="flex flex-col items-center justify-center py-16 text-center bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
-                                    <div className="p-3 bg-emerald-50 dark:bg-emerald-950/50 rounded-2xl text-emerald-600 mb-2">
-                                        <CheckCircle2 size={36} />
+                                <div className="flex flex-col items-center justify-center py-12 text-center bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
+                                    <div className="p-2.5 bg-emerald-50 dark:bg-emerald-950/50 rounded-xl text-emerald-600 mb-2">
+                                        <CheckCircle2 size={30} />
                                     </div>
                                     <h4 className="text-sm font-bold text-slate-800 dark:text-slate-100">
                                         Không có vị trí nào cần đưa pallet lên!
@@ -841,11 +826,11 @@ export function ArrangementSuggestionsModal({
                                     </p>
                                 </div>
                             ) : (
-                                <div className="space-y-3">
-                                    <div className="flex items-center justify-between text-xs text-slate-500 font-bold px-1">
+                                <div className="space-y-2">
+                                    <div className="flex items-center justify-between text-[11px] text-slate-500 font-bold px-1">
                                         <span>BẢNG TỔNG HỢP CẦN NÂNG CHO TỪNG LOẠI HÀNG ({summaryByProduct.length})</span>
-                                        <span className="italic text-[11px] text-slate-400 print:hidden">
-                                            💡 Hệ thống tự động suy ra quy cách từ số lượng thực tế của các pallet đã có trên kệ
+                                        <span className="italic text-[10px] text-slate-400 print:hidden">
+                                            💡 Tự động suy ra quy cách từ các pallet đã có trên kệ
                                         </span>
                                     </div>
 
@@ -859,58 +844,58 @@ export function ArrangementSuggestionsModal({
                                         return (
                                             <div
                                                 key={group.productKey}
-                                                className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200/90 dark:border-slate-700/80 shadow-2xs overflow-hidden transition-all print:border-black print:shadow-none"
+                                                className="bg-white dark:bg-slate-800 rounded-lg border border-slate-200/90 dark:border-slate-700/80 shadow-2xs overflow-hidden transition-all print:border-black print:shadow-none"
                                             >
                                                 {/* Header row of Product Summary Card */}
-                                                <div className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-slate-50/50 dark:bg-slate-800/50">
-                                                    <div className="flex items-start sm:items-center gap-3">
+                                                <div className="px-3 py-2 flex flex-col lg:flex-row lg:items-center justify-between gap-2 bg-slate-50/50 dark:bg-slate-800/50">
+                                                    <div className="flex items-center gap-2.5 min-w-0">
                                                         {/* Color pill indicator */}
                                                         <div
-                                                            className="w-3.5 h-12 sm:h-10 rounded-md shrink-0 border border-black/10 shadow-2xs"
+                                                            className="w-2.5 h-8 rounded shrink-0 border border-black/10"
                                                             style={colorStyle}
                                                             title={displayProdName}
                                                         />
 
-                                                        <div>
-                                                            <div className="flex flex-wrap items-center gap-2">
-                                                                <span className="text-[11px] font-black text-white bg-indigo-600 px-2 py-0.5 rounded shadow-2xs font-mono">
+                                                        <div className="min-w-0">
+                                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                                <span className="text-[10px] font-bold text-white bg-indigo-600 px-1.5 py-0.5 rounded font-mono shrink-0">
                                                                     {displayProdCode}
                                                                 </span>
-                                                                <h3 className="text-sm font-black text-slate-800 dark:text-slate-100">
+                                                                <h3 className="text-xs font-bold text-slate-800 dark:text-slate-100">
                                                                     {displayProdName}
                                                                 </h3>
 
                                                                 {/* Status Badge */}
                                                                 {group.status === 'sufficient' ? (
-                                                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 border border-emerald-300/60 flex items-center gap-1">
-                                                                        <CheckCircle2 size={11} />
-                                                                        Đủ hàng ở Sảnh ({group.hallCandidateLots.length}/{group.emptyPositionsCount})
+                                                                    <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300 border border-emerald-300/60 flex items-center gap-1">
+                                                                        <CheckCircle2 size={10} />
+                                                                        Đủ ở Sảnh ({group.hallCandidateLots.length}/{group.emptyPositionsCount})
                                                                     </span>
                                                                 ) : group.status === 'partial' ? (
-                                                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 border border-amber-300/60 flex items-center gap-1">
-                                                                        <AlertCircle size={11} />
+                                                                    <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 border border-amber-300/60 flex items-center gap-1">
+                                                                        <AlertCircle size={10} />
                                                                         Có {group.hallCandidateLots.length}/{group.emptyPositionsCount} pallet ở Sảnh
                                                                     </span>
                                                                 ) : (
-                                                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300">
-                                                                        Chưa có hàng ở Sảnh
+                                                                    <span className="px-1.5 py-0.2 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300">
+                                                                        Chưa có ở Sảnh
                                                                     </span>
                                                                 )}
                                                             </div>
 
-                                                            <div className="text-[11px] text-slate-500 mt-1 flex flex-wrap items-center gap-2">
-                                                                <span>Hiện có trên kệ: <strong className="text-slate-700 dark:text-slate-300 font-bold">{group.dominantOccupiedCount} vị trí</strong></span>
+                                                            <div className="text-[10px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
+                                                                <span>Hiện có trên kệ: <strong className="text-slate-700 dark:text-slate-300 font-semibold">{group.dominantOccupiedCount} vị trí</strong></span>
                                                                 <span>•</span>
-                                                                <span>Cần đưa vào thêm: <strong className="text-indigo-600 dark:text-indigo-400 font-black">{group.emptyPositionsCount} vị trí ({group.emptyPositionsCount} Pallet)</strong></span>
+                                                                <span>Cần đưa vào thêm: <strong className="text-indigo-600 dark:text-indigo-400 font-bold">{group.emptyPositionsCount} vị trí ({group.emptyPositionsCount} Pallet)</strong></span>
                                                             </div>
                                                         </div>
                                                     </div>
 
                                                     {/* Packaging & Quantities Stats */}
-                                                    <div className="flex flex-wrap items-center gap-4 self-start lg:self-center">
+                                                    <div className="flex flex-wrap items-center gap-3 self-start lg:self-center shrink-0">
                                                         {/* Pallet packaging config */}
                                                         <div className="flex flex-col items-start lg:items-end">
-                                                            <div className="text-[10px] font-bold text-slate-400 uppercase">
+                                                            <div className="text-[9px] font-bold text-slate-400 uppercase leading-none">
                                                                 Quy Cách Pallet
                                                             </div>
                                                             {isEditing ? (
@@ -925,41 +910,41 @@ export function ArrangementSuggestionsModal({
                                                                             if (e.key === 'Escape') setEditingProductKey(null)
                                                                         }}
                                                                         autoFocus
-                                                                        className="w-16 px-1.5 py-0.5 text-xs font-black border border-indigo-500 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-center"
+                                                                        className="w-14 px-1 py-0.5 text-[11px] font-bold border border-indigo-500 rounded bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-center"
                                                                     />
                                                                     <button
                                                                         onClick={() => handleSaveInlineEdit(group.productKey)}
-                                                                        className="p-1 text-white bg-emerald-600 hover:bg-emerald-700 rounded"
+                                                                        className="p-0.5 text-white bg-emerald-600 hover:bg-emerald-700 rounded"
                                                                     >
-                                                                        <Check size={12} />
+                                                                        <Check size={11} />
                                                                     </button>
                                                                 </div>
                                                             ) : (
-                                                                <div className="flex items-center gap-1.5 mt-0.5">
+                                                                <div className="flex items-center gap-1 mt-0.5">
                                                                     <button
                                                                         onClick={() => {
                                                                             setEditingProductKey(group.productKey)
                                                                             setInlineEditValue(String(group.qtyPerPallet))
                                                                         }}
-                                                                        className="group/btn flex items-center gap-1 text-xs font-black text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400"
+                                                                        className="group/btn flex items-center gap-1 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:text-indigo-600 dark:hover:text-indigo-400"
                                                                         title="Nhấp để sửa nhanh quy cách"
                                                                     >
                                                                         <span>{group.qtyPerPallet} {group.unit}/pallet</span>
-                                                                        <Edit3 size={11} className="opacity-0 group-hover/btn:opacity-100 transition-opacity text-slate-400" />
+                                                                        <Edit3 size={10} className="opacity-0 group-hover/btn:opacity-100 transition-opacity text-slate-400" />
                                                                     </button>
 
                                                                     {/* Badge nguồn quy cách */}
                                                                     {group.palletSource === 'inferred' && (
                                                                         <span
-                                                                            className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 flex items-center gap-0.5"
+                                                                            className="px-1 py-0.2 rounded text-[9px] font-semibold bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 flex items-center gap-0.5"
                                                                             title={`Tự động tính từ ${group.inferredSampleCount} vị trí đang có hàng trên kệ`}
                                                                         >
-                                                                            <Sparkles size={9} className="text-emerald-500" />
-                                                                            Tự động ({group.inferredSampleCount} vị trí)
+                                                                            <Sparkles size={8} className="text-emerald-500" />
+                                                                            Tự động ({group.inferredSampleCount})
                                                                         </span>
                                                                     )}
                                                                     {group.palletSource === 'manual_product' && (
-                                                                        <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                                                                        <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
                                                                             Thủ công
                                                                         </span>
                                                                     )}
@@ -968,14 +953,14 @@ export function ArrangementSuggestionsModal({
                                                         </div>
 
                                                         {/* Total Cartons Needed */}
-                                                        <div className="flex flex-col items-start lg:items-end pl-3 border-l border-slate-200 dark:border-slate-700">
-                                                            <div className="text-[10px] font-bold text-slate-400 uppercase">
+                                                        <div className="flex flex-col items-start lg:items-end pl-2.5 border-l border-slate-200 dark:border-slate-700">
+                                                            <div className="text-[9px] font-bold text-slate-400 uppercase leading-none">
                                                                 Tổng Số Lượng
                                                             </div>
-                                                            <div className="text-xs font-black text-indigo-600 dark:text-indigo-400 mt-0.5">
+                                                            <div className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 mt-0.5 leading-tight">
                                                                 {group.totalCartonsNeeded.toLocaleString()} {group.unit}
                                                             </div>
-                                                            <div className="text-[10px] text-slate-400">
+                                                            <div className="text-[10px] text-slate-400 leading-tight">
                                                                 ({group.emptyPositionsCount} pallet)
                                                             </div>
                                                         </div>
@@ -983,10 +968,10 @@ export function ArrangementSuggestionsModal({
                                                         {/* Expand Button */}
                                                         <button
                                                             onClick={() => toggleExpandProduct(group.productKey)}
-                                                            className="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 print:hidden"
+                                                            className="px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 transition-all bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 print:hidden"
                                                         >
-                                                            <span>{isExpanded ? 'Ẩn vị trí' : 'Xem vị trí & lô'}</span>
-                                                            <ChevronDown size={14} className={`transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`} />
+                                                            <span>{isExpanded ? 'Ẩn' : 'Xem vị trí & lô'}</span>
+                                                            <ChevronDown size={13} className={`transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`} />
                                                         </button>
                                                     </div>
                                                 </div>
@@ -1138,23 +1123,23 @@ export function ArrangementSuggestionsModal({
                                         className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200/90 dark:border-slate-700/80 shadow-xs hover:shadow-md transition-all overflow-hidden"
                                     >
                                         {/* Card Header */}
-                                        <div className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-700/60 bg-slate-50/50 dark:bg-slate-800/50">
-                                            <div className="flex items-start sm:items-center gap-3">
+                                        <div className="px-3 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 border-b border-slate-100 dark:border-slate-700/60 bg-slate-50/50 dark:bg-slate-800/50">
+                                            <div className="flex items-start sm:items-center gap-2.5 min-w-0">
                                                 {/* Visual Floor representation */}
-                                                <div className="flex flex-col items-center justify-center p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xs shrink-0">
-                                                    <div className="text-[9px] font-black text-slate-500 uppercase mb-1">
+                                                <div className="flex flex-col items-center justify-center p-1.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shrink-0">
+                                                    <div className="text-[9px] font-bold text-slate-500 uppercase mb-0.5">
                                                         {suggestion.binName}
                                                     </div>
-                                                    <div className="flex gap-1 items-center">
+                                                    <div className="flex gap-0.5 items-center">
                                                         {Array.from({ length: suggestion.totalPositions }).map((_, idx) => {
                                                             const isSlotOccupied = idx < suggestion.occupiedCount
                                                             return (
                                                                 <div
                                                                     key={idx}
-                                                                    className={`w-3.5 h-3.5 rounded-xs transition-all ${
+                                                                    className={`w-3 h-3 rounded-xs transition-all ${
                                                                         isSlotOccupied
                                                                             ? ''
-                                                                            : 'bg-amber-100 dark:bg-amber-950/40 border border-dashed border-amber-500 animate-pulse'
+                                                                            : 'bg-amber-100 dark:bg-amber-950/40 border border-dashed border-amber-500'
                                                                     }`}
                                                                     style={isSlotOccupied ? colorStyle : undefined}
                                                                     title={isSlotOccupied ? 'Đã có hàng' : 'Vị trí trống cần lấp'}
@@ -1162,56 +1147,56 @@ export function ArrangementSuggestionsModal({
                                                             )
                                                         })}
                                                     </div>
-                                                    <span className="text-[8px] font-mono font-bold text-slate-400 mt-1">
+                                                    <span className="text-[8px] font-mono font-bold text-slate-400 mt-0.5">
                                                         {suggestion.occupiedCount}/{suggestion.totalPositions}
                                                     </span>
                                                 </div>
 
                                                 {/* Location & Target Info */}
-                                                <div>
-                                                    <div className="flex flex-wrap items-center gap-2">
-                                                        <span className="text-xs font-black text-slate-800 dark:text-slate-100 uppercase tracking-tight">
+                                                <div className="min-w-0">
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100 uppercase tracking-tight">
                                                             {suggestion.warehouseName} • {suggestion.aisleName} • {suggestion.binName} • {suggestion.levelName}
                                                         </span>
                                                         {isFloorHigh && (
-                                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                                                            <span className="px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
                                                                 Tầng {suggestion.floorNumber} (Xe nâng)
                                                             </span>
                                                         )}
                                                         {hasHallCandidate && (
-                                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 border border-amber-300/60">
+                                                            <span className="px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 border border-amber-300/60">
                                                                 ⚡ Có hàng ở Sảnh
                                                             </span>
                                                         )}
-                                                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
-                                                            Còn thiếu {suggestion.emptyCount} vị trí
+                                                        <span className="px-1.5 py-0.2 rounded-full text-[9px] font-semibold bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                                                            Thiếu {suggestion.emptyCount} vị trí
                                                         </span>
                                                     </div>
 
                                                     {/* Product Info */}
-                                                    <div className="flex flex-wrap items-center gap-2 mt-2">
-                                                        <span className="text-[10px] font-black text-white bg-indigo-600 px-2 py-0.5 rounded shadow-xs font-mono">
+                                                    <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                                        <span className="text-[10px] font-bold text-white bg-indigo-600 px-1.5 py-0.2 rounded font-mono">
                                                             {displayProdCode}
                                                         </span>
-                                                        <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                                                        <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                                                             {displayProdName}
                                                         </span>
                                                         <span className="text-[10px] text-slate-400 italic">
-                                                            ({suggestion.dominantProduct.occupiedPositionsCount}/{suggestion.occupiedCount} vị trí hiện tại đã chứa)
+                                                            ({suggestion.dominantProduct.occupiedPositionsCount}/{suggestion.occupiedCount} vị trí)
                                                         </span>
 
                                                         {/* Inferred Packaging on this Floor */}
                                                         {inferredQty && (
-                                                            <span className="px-2 py-0.5 rounded text-[10px] font-black bg-emerald-50 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 flex items-center gap-1">
-                                                                <Sparkles size={10} className="text-emerald-600" />
-                                                                Quy cách: {inferredQty} {suggestion.dominantProduct.unit}/pallet (từ {suggestion.dominantProduct.inferredSampleCount} vị trí có sẵn)
+                                                            <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-emerald-50 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 flex items-center gap-0.5">
+                                                                <Sparkles size={9} className="text-emerald-600" />
+                                                                {inferredQty} {suggestion.dominantProduct.unit}/pallet
                                                             </span>
                                                         )}
                                                     </div>
 
                                                     {/* Empty Positions Codes */}
-                                                    <div className="flex items-center gap-1.5 mt-1.5 text-[11px] text-slate-500">
-                                                        <span>Mã vị trí còn trống:</span>
+                                                    <div className="flex items-center gap-1 mt-1 text-[10px] text-slate-500">
+                                                        <span>Trống:</span>
                                                         <div className="flex flex-wrap gap-1">
                                                             {suggestion.emptyPositions.map(p => (
                                                                 <span key={p.id} className="font-mono font-bold text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/30 px-1.5 py-0.2 rounded border border-amber-200 dark:border-amber-800 text-[10px]">
@@ -1224,30 +1209,30 @@ export function ArrangementSuggestionsModal({
                                             </div>
 
                                             {/* Action buttons on card header */}
-                                            <div className="flex items-center gap-2 self-end lg:self-center">
+                                            <div className="flex items-center gap-1.5 self-end lg:self-center shrink-0">
                                                 {onSelectZone && (
                                                     <button
                                                         onClick={() => {
                                                             onSelectZone(suggestion.binId)
                                                             onClose()
                                                         }}
-                                                        className="px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 flex items-center gap-1 transition-colors"
+                                                        className="px-2.5 py-1 rounded-md text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 flex items-center gap-1 transition-colors"
                                                         title="Xem ô này trên sơ đồ chi tiết"
                                                     >
-                                                        <ExternalLink size={13} />
-                                                        Xem trên sơ đồ
+                                                        <ExternalLink size={12} />
+                                                        Xem sơ đồ
                                                     </button>
                                                 )}
 
                                                 <button
                                                     onClick={() => toggleExpandCard(suggestion.key)}
-                                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all shadow-xs ${
+                                                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 transition-all ${
                                                         suggestion.candidateLots.length > 0
                                                             ? 'bg-indigo-600 text-white hover:bg-indigo-700'
                                                             : 'bg-slate-100 dark:bg-slate-700 text-slate-400 cursor-not-allowed'
                                                     }`}
                                                 >
-                                                    <span>{isExpanded ? 'Thu gọn' : `Xem ${suggestion.candidateLots.length} lô gợi ý`}</span>
+                                                    <span>{isExpanded ? 'Thu gọn' : `Xem ${suggestion.candidateLots.length} lô`}</span>
                                                     <ChevronDown size={14} className={`transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`} />
                                                 </button>
                                             </div>
@@ -1347,8 +1332,8 @@ export function ArrangementSuggestionsModal({
                 </div>
 
                 {/* Footer */}
-                <div className="p-4 sm:p-5 border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-500 print:hidden">
-                    <div className="flex flex-wrap items-center gap-4">
+                <div className="px-4 py-2 border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 print:hidden">
+                    <div className="flex flex-wrap items-center gap-3">
                         <span>
                             Cơ hội tối ưu: <strong className="text-slate-800 dark:text-slate-200 font-bold">{floorFilteredSuggestions.length}</strong> tầng {onlyFloor2Plus ? '(tầng ≥ 2)' : ''}
                         </span>
@@ -1362,7 +1347,7 @@ export function ArrangementSuggestionsModal({
 
                     <button
                         onClick={onClose}
-                        className="px-5 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors self-end sm:self-auto"
+                        className="px-3.5 py-1 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
                     >
                         Đóng
                     </button>

@@ -4,8 +4,10 @@ import React, { useState, useEffect } from 'react'
 import { X, Check, Loader2, AlertTriangle } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { useToast } from '@/components/ui/ToastProvider'
-import { productionLoanService } from '@/services/production-inventory/productionLoanService'
+import { productionLoanService, isAccountingLoan } from '@/services/production-inventory/productionLoanService'
 import { lotService } from '@/services/warehouse/lotService'
+import { useSystem } from '@/contexts/SystemContext'
+import { useUser } from '@/contexts/UserContext'
 
 interface LoanEditModalProps {
     loan: any
@@ -15,6 +17,8 @@ interface LoanEditModalProps {
 
 export const LoanEditModal: React.FC<LoanEditModalProps> = ({ loan, onClose, onSuccess }) => {
     const { showToast } = useToast()
+    const { systemType } = useSystem()
+    const { profile } = useUser()
     const [workerName, setWorkerName] = useState(loan.worker_name)
     const [quantity, setQuantity] = useState<number>(loan.quantity)
     const [unit, setUnit] = useState(loan.unit)
@@ -77,6 +81,24 @@ export const LoanEditModal: React.FC<LoanEditModalProps> = ({ loan, onClose, onS
 
         setSubmitting(true)
         try {
+            if (isAccountingLoan(loan)) {
+                await productionLoanService.updateLoanAccounting({
+                    supabase,
+                    loan,
+                    workerName,
+                    quantity,
+                    unit,
+                    notes: notes || loan.notes,
+                    productionId: productionId || undefined,
+                    systemCode: (systemType || loan.system_code) as string,
+                    companyId: profile?.company_id || null
+                })
+                showToast('Đã cập nhật thông tin cấp phát & đồng bộ Kế toán', 'success')
+                onSuccess()
+                onClose()
+                return
+            }
+
             // 1. If quantity increased, check stock (in base unit)
             if (delta > 0) {
                 const { data: item } = await (supabase.from('lot_items') as any).select('quantity').eq('id', loan.lot_item_id).single()

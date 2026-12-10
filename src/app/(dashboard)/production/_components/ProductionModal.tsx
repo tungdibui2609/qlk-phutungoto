@@ -1087,13 +1087,8 @@ export default function ProductionModal({ isOpen, onClose, onSuccess, editItem, 
             return
         }
 
-        if (!lots.length) {
-            showToast('Lệnh sản xuất phải có ít nhất một sản phẩm và mã lot', 'error')
-            return
-        }
-
         // Check if weight_per_unit is 0 for products that are likely to need conversion (non-kg units)
-        const missingWeight = lots.find(l => (!l.weight_per_unit || l.weight_per_unit <= 0) && l.unit?.toLowerCase() !== 'kg')
+        const missingWeight = lots.find(l => l.product_id && (!l.weight_per_unit || l.weight_per_unit <= 0) && l.unit?.toLowerCase() !== 'kg')
         if (missingWeight) {
             if (!await showConfirm(`Sản phẩm "${missingWeight.product_name}" đang có trọng lượng quy cách là 0. Hệ thống sẽ dùng mặc định 1.0 kg/đv. Bạn có chắc muốn lưu?`)) {
                 return
@@ -1417,6 +1412,7 @@ export default function ProductionModal({ isOpen, onClose, onSuccess, editItem, 
                                 <div className="flex items-center justify-between px-1">
                                     <div className="flex items-center gap-1.5 text-stone-500 font-semibold text-[11px] uppercase tracking-wider">
                                         <Package size={13} className="text-orange-500" /> Danh sách sản phẩm & Lot
+                                        <span className="normal-case font-normal text-stone-400">(không bắt buộc)</span>
                                     </div>
                                     <button
                                         type="button"

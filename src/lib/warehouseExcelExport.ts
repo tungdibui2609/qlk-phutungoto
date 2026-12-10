@@ -98,7 +98,6 @@ export async function exportWarehouseToExcel(data: ExportWarehouseData) {
         { header: 'Vị trí', key: 'subPosition', width: 10 },
         { header: 'Mã vị trí', key: 'code', width: 20 },
         { header: 'Ngày nhập kho', key: 'inboundDate', width: 15 },
-        { header: 'Số lô (Lot)', key: 'lotCode', width: 20 },
         { header: 'Sản phẩm', key: 'productName', width: 40 },
         { header: 'Mã SP (SKU)', key: 'sku', width: 20 },
         { header: 'ĐVT', key: 'unit', width: 10 },
@@ -109,19 +108,19 @@ export async function exportWarehouseToExcel(data: ExportWarehouseData) {
     ];
 
     // 2. Header công ty / Tiêu đề báo cáo
-    worksheet.mergeCells('A1:P1');
+    worksheet.mergeCells('A1:O1');
     const titleCell = worksheet.getCell('A1');
     titleCell.value = 'BÁO CÁO CHI TIẾT SƠ ĐỒ KHO';
     titleCell.font = { bold: true, size: 16 };
     titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
 
-    worksheet.mergeCells('A2:P2');
+    worksheet.mergeCells('A2:O2');
     const infoCell = worksheet.getCell('A2');
     infoCell.value = `Kho: ${data.systemName}${data.zoneName ? ` | Khu vực: ${data.zoneName}` : ''} | Ngày xuất: ${new Date().toLocaleDateString('vi-VN')}`;
     infoCell.alignment = { horizontal: 'center' };
 
     if (data.searchTerm) {
-        worksheet.mergeCells('A3:P3');
+        worksheet.mergeCells('A3:O3');
         const filterCell = worksheet.getCell('A3');
         filterCell.value = `Lọc theo: "${data.searchTerm}"`;
         filterCell.alignment = { horizontal: 'center' };
@@ -133,7 +132,7 @@ export async function exportWarehouseToExcel(data: ExportWarehouseData) {
     const headerRow = worksheet.getRow(headerRowIdx);
     
     // Copy headers to the specific row
-    ['STT', 'Kho', 'Dãy', 'Ô / Khu vực', 'Tầng', 'Vị trí', 'Mã vị trí', 'Ngày nhập kho', 'Số lô (Lot)', 'Sản phẩm', 'Mã SP (SKU)', 'ĐVT', 'Số lượng', 'Quy đổi (Kg)', 'Mã phụ / Tags', 'Ghi chú'].forEach((h, i) => {
+    ['STT', 'Kho', 'Dãy', 'Ô / Khu vực', 'Tầng', 'Vị trí', 'Mã vị trí', 'Ngày nhập kho', 'Sản phẩm', 'Mã SP (SKU)', 'ĐVT', 'Số lượng', 'Quy đổi (Kg)', 'Mã phụ / Tags', 'Ghi chú'].forEach((h, i) => {
         const cell = headerRow.getCell(i + 1);
         cell.value = h;
         cell.font = { bold: true, color: { argb: 'FFFFFF' } };
@@ -151,14 +150,15 @@ export async function exportWarehouseToExcel(data: ExportWarehouseData) {
         };
     });
 
-    // Kích hoạt AutoFilter cho các cột từ A đến P tại dòng header
+    // Kích hoạt AutoFilter cho các cột từ A đến O tại dòng header
     worksheet.autoFilter = {
         from: { row: headerRowIdx, column: 1 },
-        to: { row: headerRowIdx, column: 16 }
+        to: { row: headerRowIdx, column: 15 }
     };
 
     // 4. Đổ dữ liệu
-    let currentRowIdx = headerRowIdx + 1;
+    const dataStartRow = headerRowIdx + 1;
+    let currentRowIdx = dataStartRow;
     data.positions.forEach((pos, index) => {
         const row = worksheet.getRow(currentRowIdx);
         
@@ -170,21 +170,20 @@ export async function exportWarehouseToExcel(data: ExportWarehouseData) {
         row.getCell(6).value = pos.subPosition || extractSubPosition(pos.code);
         row.getCell(7).value = pos.code;
         row.getCell(8).value = pos.inboundDate ? new Date(pos.inboundDate).toLocaleDateString('vi-VN') : '';
-        row.getCell(9).value = pos.lotCode || '(Trống)';
-        row.getCell(10).value = pos.productName || '';
-        row.getCell(11).value = pos.sku || '';
-        row.getCell(12).value = pos.unit || '';
+        row.getCell(9).value = pos.productName || '';
+        row.getCell(10).value = pos.sku || '';
+        row.getCell(11).value = normalizeUnit(pos.unit || '');
         const q = Number(pos.quantity) || 0;
-        row.getCell(13).value = Math.round(q * 1000) / 1000;
+        row.getCell(12).value = Math.round(q * 1000) / 1000;
         const kgQ = pos.kgQuantity !== null && pos.kgQuantity !== undefined ? Number(pos.kgQuantity) : null;
-        row.getCell(14).value = kgQ !== null ? Math.round(kgQ * 1000) / 1000 : '-';
-        row.getCell(15).value = pos.tags || '';
-        row.getCell(16).value = pos.notes || '';
+        row.getCell(13).value = kgQ !== null ? Math.round(kgQ * 1000) / 1000 : '-';
+        row.getCell(14).value = pos.tags || '';
+        row.getCell(15).value = pos.notes || '';
 
         const isMapNoteRow = Boolean(pos.isMapPositionNote && !pos.lotCode && pos.notes);
 
         // Định dạng style cho row dữ liệu
-        for (let i = 1; i <= 16; i++) {
+        for (let i = 1; i <= 15; i++) {
             const cell = row.getCell(i);
             cell.border = {
                 top: { style: 'thin' },
@@ -192,10 +191,10 @@ export async function exportWarehouseToExcel(data: ExportWarehouseData) {
                 bottom: { style: 'thin' },
                 right: { style: 'thin' }
             };
-            if (i === 1 || [2, 3, 4, 5, 6, 7, 8].includes(i) || i === 12) {
+            if (i === 1 || [2, 3, 4, 5, 6, 7, 8].includes(i) || i === 11) {
                 cell.alignment = { horizontal: 'center' };
             }
-            if (i === 13 || i === 14) {
+            if (i === 12 || i === 13) {
                 cell.alignment = { horizontal: 'right' };
                 // Conditional format: No decimals for integers, up to 2 for others
                 const val = typeof cell.value === 'number' ? cell.value : null;
@@ -214,16 +213,15 @@ export async function exportWarehouseToExcel(data: ExportWarehouseData) {
                     fgColor: { argb: 'FEE2E2' } // Red-100: tô đỏ nổi bật hàng có ghi chú trên sơ đồ
                 };
                 cell.font = {
-                    bold: i === 7 || i === 16,
-                    italic: i === 9,
+                    bold: i === 7 || i === 15,
                     color: { argb: 'B91C1C' } // Red-700
                 };
-                if (i === 16) {
+                if (i === 15) {
                     cell.alignment = { wrapText: true, vertical: 'middle', horizontal: 'left' };
                 }
             } else if (!pos.lotCode) {
                 cell.font = { italic: true, color: { argb: '9CA3AF' } }; // Gray-400
-            } else if (i === 16 && pos.notes) {
+            } else if (i === 15 && pos.notes) {
                 cell.alignment = { wrapText: true, vertical: 'middle', horizontal: 'left' };
             }
         }
@@ -231,38 +229,46 @@ export async function exportWarehouseToExcel(data: ExportWarehouseData) {
         currentRowIdx++;
     });
 
+    const dataEndRow = currentRowIdx - 1;
+    const hasDetailData = dataEndRow >= dataStartRow;
+
     // 5. Dòng tổng kết
     const totalRow = worksheet.getRow(currentRowIdx);
     totalRow.getCell(1).value = 'TỔNG CỘNG';
-    worksheet.mergeCells(`A${currentRowIdx}:L${currentRowIdx}`);
+    worksheet.mergeCells(`A${currentRowIdx}:K${currentRowIdx}`);
     totalRow.getCell(1).font = { bold: true };
     totalRow.getCell(1).alignment = { horizontal: 'center' };
 
     // Total Quantity
     const totalQty = data.positions.reduce((sum, p) => sum + (Number(p.quantity) || 0), 0);
     const roundedTotal = Math.round(totalQty * 1000) / 1000;
-    totalRow.getCell(13).value = roundedTotal;
-    totalRow.getCell(13).font = { bold: true };
+    totalRow.getCell(12).value = hasDetailData
+        ? { formula: `SUM(L${dataStartRow}:L${dataEndRow})`, result: roundedTotal }
+        : roundedTotal;
+    totalRow.getCell(12).font = { bold: true };
     if (Math.floor(roundedTotal) === roundedTotal) {
+        totalRow.getCell(12).numFmt = '#,##0';
+    } else {
+        totalRow.getCell(12).numFmt = '#,##0.##';
+    }
+    totalRow.getCell(12).alignment = { horizontal: 'right' };
+
+    // Total Kg
+    const totalKg = data.positions.reduce((sum, p) => sum + (Number(p.kgQuantity) || 0), 0);
+    const roundedTotalKg = Math.round(totalKg * 1000) / 1000;
+    totalRow.getCell(13).value = hasDetailData
+        ? {
+            formula: `IF(SUM(M${dataStartRow}:M${dataEndRow})>0,SUM(M${dataStartRow}:M${dataEndRow}),"-")`,
+            result: totalKg > 0 ? roundedTotalKg : '-'
+        }
+        : (totalKg > 0 ? roundedTotalKg : '-');
+    totalRow.getCell(13).font = { bold: true };
+    if (Math.floor(roundedTotalKg) === roundedTotalKg) {
         totalRow.getCell(13).numFmt = '#,##0';
     } else {
         totalRow.getCell(13).numFmt = '#,##0.##';
     }
     totalRow.getCell(13).alignment = { horizontal: 'right' };
-
-    // Total Kg
-    const totalKg = data.positions.reduce((sum, p) => sum + (Number(p.kgQuantity) || 0), 0);
-    const roundedTotalKg = Math.round(totalKg * 1000) / 1000;
-    totalRow.getCell(14).value = totalKg > 0 ? roundedTotalKg : '-';
-    totalRow.getCell(14).font = { bold: true };
-    if (totalKg > 0) {
-        if (Math.floor(roundedTotalKg) === roundedTotalKg) {
-            totalRow.getCell(14).numFmt = '#,##0';
-        } else {
-            totalRow.getCell(14).numFmt = '#,##0.##';
-        }
-    }
-    totalRow.getCell(14).alignment = { horizontal: 'right' };
 
     // ==========================================
     // 6. Sheet 2: Báo cáo tổng hợp số lượng (Aggregation)
@@ -322,7 +328,8 @@ export async function exportWarehouseToExcel(data: ExportWarehouseData) {
         cell.border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
     });
 
-    let sRowIdx = 5;
+    const sDataStartRow = 5;
+    let sRowIdx = sDataStartRow;
     let sStt = 1;
     summaryMap.forEach((val) => {
         const row = summarySheet.getRow(sRowIdx);
@@ -332,12 +339,16 @@ export async function exportWarehouseToExcel(data: ExportWarehouseData) {
         row.getCell(4).value = val.unit;
         
         const q = Math.round(val.qty * 1000) / 1000;
-        row.getCell(5).value = q;
+        const qtySumIfs = `SUMIFS('Sơ đồ kho'!$L$${dataStartRow}:$L$${dataEndRow},'Sơ đồ kho'!$J$${dataStartRow}:$J$${dataEndRow},B${sRowIdx},'Sơ đồ kho'!$K$${dataStartRow}:$K$${dataEndRow},D${sRowIdx})`;
+        row.getCell(5).value = hasDetailData ? { formula: qtySumIfs, result: q } : q;
         row.getCell(5).numFmt = Math.floor(q) === q ? '#,##0' : '#,##0.##';
         
         const k = Math.round(val.kg * 1000) / 1000;
-        row.getCell(6).value = k > 0 ? k : '-';
-        if (k > 0) row.getCell(6).numFmt = Math.floor(k) === k ? '#,##0' : '#,##0.##';
+        const kgSumIfs = `SUMIFS('Sơ đồ kho'!$M$${dataStartRow}:$M$${dataEndRow},'Sơ đồ kho'!$J$${dataStartRow}:$J$${dataEndRow},B${sRowIdx},'Sơ đồ kho'!$K$${dataStartRow}:$K$${dataEndRow},D${sRowIdx})`;
+        row.getCell(6).value = hasDetailData
+            ? { formula: `IF(${kgSumIfs}>0,${kgSumIfs},"-")`, result: k > 0 ? k : '-' }
+            : (k > 0 ? k : '-');
+        row.getCell(6).numFmt = Math.floor(k) === k ? '#,##0' : '#,##0.##';
 
         // Styling
         for (let i = 1; i <= 6; i++) {
@@ -348,6 +359,9 @@ export async function exportWarehouseToExcel(data: ExportWarehouseData) {
         }
         sRowIdx++;
     });
+
+    const sDataEndRow = sRowIdx - 1;
+    const hasSummaryData = sDataEndRow >= sDataStartRow;
 
     // Total Row for Summary Sheet
     const sTotalRow = summarySheet.getRow(sRowIdx);
@@ -362,14 +376,21 @@ export async function exportWarehouseToExcel(data: ExportWarehouseData) {
     const rSumQty = Math.round(sSumQty * 1000) / 1000;
     const rSumKg = Math.round(sSumKg * 1000) / 1000;
 
-    sTotalRow.getCell(5).value = rSumQty;
+    sTotalRow.getCell(5).value = hasSummaryData
+        ? { formula: `SUM(E${sDataStartRow}:E${sDataEndRow})`, result: rSumQty }
+        : rSumQty;
     sTotalRow.getCell(5).font = { bold: true };
     sTotalRow.getCell(5).numFmt = Math.floor(rSumQty) === rSumQty ? '#,##0' : '#,##0.##';
     sTotalRow.getCell(5).alignment = { horizontal: 'right' };
 
-    sTotalRow.getCell(6).value = rSumKg > 0 ? rSumKg : '-';
+    sTotalRow.getCell(6).value = hasSummaryData
+        ? {
+            formula: `IF(SUM(F${sDataStartRow}:F${sDataEndRow})>0,SUM(F${sDataStartRow}:F${sDataEndRow}),"-")`,
+            result: rSumKg > 0 ? rSumKg : '-'
+        }
+        : (rSumKg > 0 ? rSumKg : '-');
     sTotalRow.getCell(6).font = { bold: true };
-    if (rSumKg > 0) sTotalRow.getCell(6).numFmt = Math.floor(rSumKg) === rSumKg ? '#,##0' : '#,##0.##';
+    sTotalRow.getCell(6).numFmt = Math.floor(rSumKg) === rSumKg ? '#,##0' : '#,##0.##';
     sTotalRow.getCell(6).alignment = { horizontal: 'right' };
 
     for (let i = 1; i <= 6; i++) {
@@ -1019,7 +1040,9 @@ export async function exportWarehouseGridToExcel(data: ExportWarehouseGridData) 
     sheet2.getRow(1).font = { bold: true };
     sheet2.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'EEEEEE' } };
 
-    let s2RowIdx = 2;
+    const s2StartRow = 2;
+    let s2RowIdx = s2StartRow;
+    let s2TotalQty = 0;
     parents.forEach(pName => {
         const groupGrids = gridsByParent[pName];
         groupGrids.forEach(grid => {
@@ -1038,20 +1061,41 @@ export async function exportWarehouseGridToExcel(data: ExportWarehouseGridData) 
 
             Object.values(gridSummary).forEach(v => {
                 const qtyVal = Number(v.qty) || 0;
+                const roundedQty = Math.round(qtyVal * 1000) / 1000;
+                s2TotalQty += qtyVal;
                 const row = sheet2.addRow({
                     parent: pName,
                     group: grid.name,
-                    sku: v.sku,
-                    name: v.name,
-                    unit: v.unit,
-                    qty: Math.round(qtyVal * 1000) / 1000
+                    sku: v.sku || '',
+                    name: v.name || '',
+                    unit: v.unit || '',
+                    qty: roundedQty
                 });
                 const qtyCell = row.getCell(6);
-                qtyCell.numFmt = (Math.floor(qtyVal) === qtyVal) ? '#,##0' : '#,##0.###';
+                qtyCell.numFmt = (Math.floor(roundedQty) === roundedQty) ? '#,##0' : '#,##0.###';
                 s2RowIdx++;
             });
         });
     });
+
+    const s2EndRow = s2RowIdx - 1;
+    const hasS2Data = s2EndRow >= s2StartRow;
+    if (hasS2Data) {
+        const s2TotalRow = sheet2.getRow(s2RowIdx);
+        s2TotalRow.getCell(1).value = 'TỔNG CỘNG';
+        sheet2.mergeCells(`A${s2RowIdx}:E${s2RowIdx}`);
+        s2TotalRow.getCell(1).font = { bold: true };
+        s2TotalRow.getCell(1).alignment = { horizontal: 'center' };
+        const roundedS2Total = Math.round(s2TotalQty * 1000) / 1000;
+        const s2TotalCell = s2TotalRow.getCell(6);
+        s2TotalCell.value = { formula: `SUM(F${s2StartRow}:F${s2EndRow})`, result: roundedS2Total };
+        s2TotalCell.font = { bold: true };
+        s2TotalCell.numFmt = (Math.floor(roundedS2Total) === roundedS2Total) ? '#,##0' : '#,##0.###';
+        for (let i = 1; i <= 6; i++) {
+            s2TotalRow.getCell(i).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'EEEEEE' } };
+            s2TotalRow.getCell(i).border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
+        }
+    }
 
     // --- SHEET 3: THỐNG KÊ TỔNG HỢP ---
     const sheet3 = workbook.addWorksheet('Thống kê Tổng hợp', {
@@ -1088,21 +1132,51 @@ export async function exportWarehouseGridToExcel(data: ExportWarehouseGridData) 
         });
     });
 
+    const s3StartRow = 2;
+    let s3RowIdx = s3StartRow;
+    let s3TotalQty = 0;
     Object.values(globalSummary)
         .sort((a, b) => a.name.localeCompare(b.name))
         .forEach((v, idx) => {
             const qtyVal = Number(v.qty) || 0;
+            const roundedQty = Math.round(qtyVal * 1000) / 1000;
+            s3TotalQty += qtyVal;
             const row = sheet3.addRow({
                 stt: idx + 1,
-                sku: v.sku,
-                name: v.name,
-                unit: v.unit,
-                qty: Math.round(qtyVal * 1000) / 1000
+                sku: v.sku || '',
+                name: v.name || '',
+                unit: v.unit || '',
+                qty: roundedQty
             });
             const qtyCell = row.getCell(5);
-            qtyCell.numFmt = (Math.floor(qtyVal) === qtyVal) ? '#,##0' : '#,##0.###';
+            if (hasS2Data) {
+                const formula = v.sku
+                    ? `SUMIFS('Thống kê Khu vực'!$F$${s2StartRow}:$F$${s2EndRow},'Thống kê Khu vực'!$C$${s2StartRow}:$C$${s2EndRow},B${s3RowIdx},'Thống kê Khu vực'!$E$${s2StartRow}:$E$${s2EndRow},D${s3RowIdx})`
+                    : `SUMIFS('Thống kê Khu vực'!$F$${s2StartRow}:$F$${s2EndRow},'Thống kê Khu vực'!$D$${s2StartRow}:$D$${s2EndRow},C${s3RowIdx},'Thống kê Khu vực'!$E$${s2StartRow}:$E$${s2EndRow},D${s3RowIdx})`;
+                qtyCell.value = { formula, result: roundedQty };
+            }
+            qtyCell.numFmt = (Math.floor(roundedQty) === roundedQty) ? '#,##0' : '#,##0.###';
             qtyCell.font = { bold: true };
+            s3RowIdx++;
         });
+
+    const s3EndRow = s3RowIdx - 1;
+    if (s3EndRow >= s3StartRow) {
+        const s3TotalRow = sheet3.getRow(s3RowIdx);
+        s3TotalRow.getCell(1).value = 'TỔNG CỘNG';
+        sheet3.mergeCells(`A${s3RowIdx}:D${s3RowIdx}`);
+        s3TotalRow.getCell(1).font = { bold: true };
+        s3TotalRow.getCell(1).alignment = { horizontal: 'center' };
+        const roundedS3Total = Math.round(s3TotalQty * 1000) / 1000;
+        const s3TotalCell = s3TotalRow.getCell(5);
+        s3TotalCell.value = { formula: `SUM(E${s3StartRow}:E${s3EndRow})`, result: roundedS3Total };
+        s3TotalCell.font = { bold: true };
+        s3TotalCell.numFmt = (Math.floor(roundedS3Total) === roundedS3Total) ? '#,##0' : '#,##0.###';
+        for (let i = 1; i <= 5; i++) {
+            s3TotalRow.getCell(i).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'EEEEEE' } };
+            s3TotalRow.getCell(i).border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
+        }
+    }
 
     const buffer = await workbook.xlsx.writeBuffer();
     const filePrefix = isSplitHalf ? 'So_do_kho_A3_ChiaDoi' : 'So_do_kho_Custom';
@@ -1290,8 +1364,9 @@ export async function exportWarehouseLobbyDetailToExcel(data: ExportWarehouseLob
         { key: 'lotCount', width: 15 },
     ];
 
-    let sumRowIdx = 5;
-    const globalSummary: Record<string, { sku: string; name: string; batchCode: string; tags: string; unit: string; qty: number; lots: Set<string> }> = {};
+    const lobbyStartRow = 5;
+    let sumRowIdx = lobbyStartRow;
+    const globalSummary: Record<string, { sku: string; name: string; batchCode: string; tags: string; unit: string; qty: number; lots: Set<string>; sumLobbyLots: number }> = {};
 
     data.lobbies.forEach(lobby => {
         const lobbyName = lobby.parentName ? `${lobby.parentName} - ${lobby.name}` : lobby.name;
@@ -1313,7 +1388,7 @@ export async function exportWarehouseLobbyDetailToExcel(data: ExportWarehouseLob
                 if (lot) lobbySummary[key].lots.add(lot);
 
                 if (!globalSummary[key]) {
-                    globalSummary[key] = { sku: it.sku, name: it.productName, batchCode: batch, tags: tagsStr, unit: normUnit, qty: 0, lots: new Set() };
+                    globalSummary[key] = { sku: it.sku, name: it.productName, batchCode: batch, tags: tagsStr, unit: normUnit, qty: 0, lots: new Set(), sumLobbyLots: 0 };
                 }
                 globalSummary[key].qty += (Number(it.quantity) || 0);
                 if (lot) globalSummary[key].lots.add(lot);
@@ -1321,7 +1396,10 @@ export async function exportWarehouseLobbyDetailToExcel(data: ExportWarehouseLob
         });
 
         // Add rows for this lobby
-        Object.values(lobbySummary).forEach(v => {
+        Object.entries(lobbySummary).forEach(([key, v]) => {
+            if (globalSummary[key]) {
+                globalSummary[key].sumLobbyLots += v.lots.size;
+            }
             const row = summarySheet.getRow(sumRowIdx);
             row.getCell(1).value = lobbyName;
             row.getCell(2).value = v.sku || '';
@@ -1348,8 +1426,17 @@ export async function exportWarehouseLobbyDetailToExcel(data: ExportWarehouseLob
         });
     });
 
+    const lobbyEndRow = sumRowIdx - 1;
+    const hasLobbyRows = lobbyEndRow >= lobbyStartRow;
+
     // Add empty row separator
     sumRowIdx++;
+
+    const sortedGlobalItems = Object.values(globalSummary)
+        .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+    const globalStartRow = sumRowIdx + 1;
+    const globalEndRow = globalStartRow + sortedGlobalItems.length - 1;
+    const hasGlobalRows = sortedGlobalItems.length > 0;
 
     // Add Global Summary Header
     const totalHeaderRow = summarySheet.getRow(sumRowIdx);
@@ -1362,18 +1449,23 @@ export async function exportWarehouseLobbyDetailToExcel(data: ExportWarehouseLob
          totalHeaderRow.getCell(i).border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
     }
     
-    const totalAllQty = Object.values(globalSummary).reduce((s, v) => s + v.qty, 0);
-    const totalAllLots = Object.values(globalSummary).reduce((s, v) => s + v.lots.size, 0);
+    const totalAllQty = sortedGlobalItems.reduce((s, v) => s + v.qty, 0);
+    const roundedTotalAllQty = Math.round(totalAllQty * 1000) / 1000;
+    const totalAllLots = sortedGlobalItems.reduce((s, v) => s + v.lots.size, 0);
     
     const tCell = totalHeaderRow.getCell(7);
-    tCell.value = Math.round(totalAllQty * 1000) / 1000;
+    tCell.value = hasGlobalRows
+        ? { formula: `SUM(G${globalStartRow}:G${globalEndRow})`, result: roundedTotalAllQty }
+        : roundedTotalAllQty;
     tCell.font = { bold: true };
-    tCell.numFmt = (Math.floor(totalAllQty) === totalAllQty) ? '#,##0' : '#,##0.###';
+    tCell.numFmt = (Math.floor(roundedTotalAllQty) === roundedTotalAllQty) ? '#,##0' : '#,##0.###';
     tCell.alignment = { horizontal: 'right', vertical: 'middle' };
     tCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD700' } };
     
     const lCell = totalHeaderRow.getCell(8);
-    lCell.value = totalAllLots;
+    lCell.value = hasGlobalRows
+        ? { formula: `SUM(H${globalStartRow}:H${globalEndRow})`, result: totalAllLots }
+        : totalAllLots;
     lCell.font = { bold: true };
     lCell.numFmt = '#,##0';
     lCell.alignment = { horizontal: 'right', vertical: 'middle' };
@@ -1382,37 +1474,42 @@ export async function exportWarehouseLobbyDetailToExcel(data: ExportWarehouseLob
     sumRowIdx++;
 
     // Global items
-    Object.values(globalSummary)
-        .sort((a, b) => (a.name || '').localeCompare(b.name || ''))
-        .forEach(v => {
-            const row = summarySheet.getRow(sumRowIdx);
-            row.getCell(1).value = 'Tổng';
-            row.getCell(2).value = v.sku || '';
-            row.getCell(3).value = v.name || '';
-            row.getCell(4).value = v.batchCode || '';
-            row.getCell(5).value = v.tags || '';
-            row.getCell(6).value = v.unit || '';
-            row.getCell(7).value = Math.round(v.qty * 1000) / 1000;
-            row.getCell(8).value = v.lots.size;
-            
-            const qtyCell = row.getCell(7);
-            qtyCell.numFmt = (Math.floor(v.qty) === v.qty) ? '#,##0' : '#,##0.###';
-            qtyCell.font = { bold: true };
-            
-            const lotCell = row.getCell(8);
-            lotCell.numFmt = '#,##0';
-            lotCell.font = { bold: true };
-            
-            for (let i = 1; i <= 8; i++) {
-                const c = row.getCell(i);
-                c.border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
-                if (i !== 3) c.alignment = { horizontal: i >= 7 ? 'right' : 'center', vertical: 'middle' };
-                else c.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
-                c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'F9FAFB' } }; // Light gray
-            }
-            
-            sumRowIdx++;
-        });
+    sortedGlobalItems.forEach(v => {
+        const row = summarySheet.getRow(sumRowIdx);
+        const roundedQty = Math.round(v.qty * 1000) / 1000;
+        row.getCell(1).value = 'Tổng';
+        row.getCell(2).value = v.sku || '';
+        row.getCell(3).value = v.name || '';
+        row.getCell(4).value = v.batchCode || '';
+        row.getCell(5).value = v.tags || '';
+        row.getCell(6).value = v.unit || '';
+
+        const criteriaArgs = `$B$${lobbyStartRow}:$B$${lobbyEndRow},B${sumRowIdx},$C$${lobbyStartRow}:$C$${lobbyEndRow},C${sumRowIdx},$D$${lobbyStartRow}:$D$${lobbyEndRow},D${sumRowIdx},$E$${lobbyStartRow}:$E$${lobbyEndRow},E${sumRowIdx},$F$${lobbyStartRow}:$F$${lobbyEndRow},F${sumRowIdx}`;
+        row.getCell(7).value = hasLobbyRows
+            ? { formula: `SUMIFS($G$${lobbyStartRow}:$G$${lobbyEndRow},${criteriaArgs})`, result: roundedQty }
+            : roundedQty;
+        row.getCell(8).value = (hasLobbyRows && v.sumLobbyLots === v.lots.size)
+            ? { formula: `SUMIFS($H$${lobbyStartRow}:$H$${lobbyEndRow},${criteriaArgs})`, result: v.lots.size }
+            : v.lots.size;
+        
+        const qtyCell = row.getCell(7);
+        qtyCell.numFmt = (Math.floor(roundedQty) === roundedQty) ? '#,##0' : '#,##0.###';
+        qtyCell.font = { bold: true };
+        
+        const lotCell = row.getCell(8);
+        lotCell.numFmt = '#,##0';
+        lotCell.font = { bold: true };
+        
+        for (let i = 1; i <= 8; i++) {
+            const c = row.getCell(i);
+            c.border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
+            if (i !== 3) c.alignment = { horizontal: i >= 7 ? 'right' : 'center', vertical: 'middle' };
+            else c.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+            c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'F9FAFB' } }; // Light gray
+        }
+        
+        sumRowIdx++;
+    });
 
     const buffer = await workbook.xlsx.writeBuffer();
     const fileName = `So_do_chi_tiet_sanh_${data.systemName.replace(/\s+/g, '_')}_${new Date().toISOString().split('T')[0]}.xlsx`;
