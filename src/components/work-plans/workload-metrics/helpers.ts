@@ -21,6 +21,8 @@ export type ProofSourceTab =
     | 'outbound'
     | 'lots_by_date'
     | 'approved_assignments'
+    | 'daily_fluctuation'
+    | 'operation_history'
     | 'manual_entry'
 
 export const DIFFICULTY_KEYS: WorkloadDifficulty[] = ['light', 'medium', 'heavy', 'very_heavy']

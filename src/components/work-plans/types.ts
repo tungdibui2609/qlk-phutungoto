@@ -85,6 +85,44 @@ export interface LinkedApprovedAssignmentSummary {
     estimated_weight_kg?: number | null
 }
 
+export type DailyFluctuationScope = 'all' | 'increase' | 'decrease' | 'position'
+
+export interface LinkedDailyFluctuationSummary {
+    id: string // `${action_date}_${scope}_${performer_id || 'all'}`
+    action_date: string // YYYY-MM-DD hoặc "YYYY-MM-DD,YYYY-MM-DD"
+    date_label?: string // VD: "11/12/2026" hoặc "10/12 & 11/12/2026"
+    scope: DailyFluctuationScope
+    scope_label: string // 'Mọi biến động' | 'Tăng / Nhập' | 'Giảm / Xuất / Xóa' | 'Thay đổi vị trí'
+    performer_id?: string | null
+    performer_name?: string | null
+    events_count: number // Tổng số lượt biến động
+    positions_count: number // Số vị trí chạm tới / biến động
+    lots_count: number // Số LOT phát sinh biến động
+    total_quantity: number
+    packages_count?: number | null
+    package_unit?: string | null
+    kg_quantity?: number | null
+    unit: string
+    estimated_weight_kg?: number | null
+}
+
+export type OperationHistoryGroup = 'all' | 'importExport' | 'lots' | 'warehouse' | 'others'
+
+export interface LinkedOperationHistorySummary {
+    id: string // `${action_date}_${group}_${performer_id || 'all'}`
+    action_date: string // YYYY-MM-DD hoặc "YYYY-MM-DD,YYYY-MM-DD"
+    date_label?: string
+    group: OperationHistoryGroup
+    group_label: string // 'Tất cả thao tác' | 'Nhập/Xuất tạm' | 'LOT (Nhập/Xuất)' | 'Thao tác trong kho' | 'Công việc / Khác'
+    performer_id?: string | null
+    performer_name?: string | null
+    operations_count: number
+    import_export_count: number
+    lots_count: number
+    warehouse_count: number
+    others_count: number
+}
+
 export interface WorkloadMetrics {
     difficulty?: WorkloadDifficulty | null
     linked_export_orders?: LinkedExportOrderSummary[]
@@ -92,6 +130,8 @@ export interface WorkloadMetrics {
     linked_outbound_orders?: LinkedAccountingOrderSummary[]
     linked_lot_summaries?: LinkedLotDateSummary[]
     linked_approved_assignments?: LinkedApprovedAssignmentSummary[]
+    linked_daily_fluctuations?: LinkedDailyFluctuationSummary[]
+    linked_operation_histories?: LinkedOperationHistorySummary[]
     positions_count?: number | null
     lots_count?: number | null
     packages_count?: number | null
@@ -104,6 +144,8 @@ export interface WorkloadMetrics {
     documents_count?: number | null
     // Tổng số dòng dữ liệu đã nhập trong các phiếu (VD: 4 phiếu × ~10 dòng/phiếu)
     data_rows_count?: number | null
+    // Tổng số lượt thao tác / biến động hệ thống (dùng cho Thủ kho / Thống kê biến động ngày)
+    operations_count?: number | null
     custom_metric_label?: string | null
     custom_metric_value?: string | null
     external_link?: string | null
@@ -1245,13 +1287,21 @@ export function recalculateWorkloadFromLinkedSources(
     const approvedAssignments = Array.isArray(metrics.linked_approved_assignments)
         ? metrics.linked_approved_assignments
         : []
+    const dailyFluctuations = Array.isArray(metrics.linked_daily_fluctuations)
+        ? metrics.linked_daily_fluctuations
+        : []
+    const operationHistories = Array.isArray(metrics.linked_operation_histories)
+        ? metrics.linked_operation_histories
+        : []
 
     const totalLinkedCount =
         exportList.length +
         inboundList.length +
         outboundList.length +
         lotSummaries.length +
-        approvedAssignments.length
+        approvedAssignments.length +
+        dailyFluctuations.length +
+        operationHistories.length
 
     if (totalLinkedCount === 0) {
         return metrics
@@ -1260,14 +1310,16 @@ export function recalculateWorkloadFromLinkedSources(
     const sumPositions =
         exportList.reduce((s, o) => s + (o.positions_count || 0), 0) +
         lotSummaries.reduce((s, l) => s + (l.assigned_positions_count || 0), 0) +
-        approvedAssignments.reduce((s, a) => s + (a.approved_count || 0), 0)
+        approvedAssignments.reduce((s, a) => s + (a.approved_count || 0), 0) +
+        dailyFluctuations.reduce((s, f) => s + (f.positions_count || 0), 0)
 
     // Phiếu nhập/xuất kế toán không có thông tin LOT/vị trí thật và không quy đổi tự động —
     // để trống cho người dùng tự nhập, tránh lấy số dòng hàng làm số LOT.
     const sumLots =
         exportList.reduce((s, o) => s + (o.lots_count || 0), 0) +
         lotSummaries.reduce((s, l) => s + (l.lots_count || 0), 0) +
-        approvedAssignments.reduce((s, a) => s + (a.lots_count || 0), 0)
+        approvedAssignments.reduce((s, a) => s + (a.lots_count || 0), 0) +
+        dailyFluctuations.reduce((s, f) => s + (f.lots_count || 0), 0)
 
     const getPackagesFromSummary = (item: {
         packages_count?: number | null
@@ -1288,14 +1340,16 @@ export function recalculateWorkloadFromLinkedSources(
         inboundList.reduce((s, o) => s + getPackagesFromSummary(o), 0) +
         outboundList.reduce((s, o) => s + getPackagesFromSummary(o), 0) +
         lotSummaries.reduce((s, l) => s + getPackagesFromSummary(l), 0) +
-        approvedAssignments.reduce((s, a) => s + getPackagesFromSummary(a), 0)
+        approvedAssignments.reduce((s, a) => s + getPackagesFromSummary(a), 0) +
+        dailyFluctuations.reduce((s, f) => s + getPackagesFromSummary(f), 0)
 
     const sumWeight =
         exportList.reduce((s, o) => s + (o.estimated_weight_kg || 0), 0) +
         inboundList.reduce((s, o) => s + (o.estimated_weight_kg || 0), 0) +
         outboundList.reduce((s, o) => s + (o.estimated_weight_kg || 0), 0) +
         lotSummaries.reduce((s, l) => s + (l.estimated_weight_kg || 0), 0) +
-        approvedAssignments.reduce((s, a) => s + (a.estimated_weight_kg || 0), 0)
+        approvedAssignments.reduce((s, a) => s + (a.estimated_weight_kg || 0), 0) +
+        dailyFluctuations.reduce((s, f) => s + (f.estimated_weight_kg || 0), 0)
 
     const findPackageUnit = (item?: {
         package_unit?: string | null
@@ -1312,6 +1366,7 @@ export function recalculateWorkloadFromLinkedSources(
         findPackageUnit(outboundList[0]) ||
         findPackageUnit(lotSummaries[0]) ||
         findPackageUnit(approvedAssignments[0]) ||
+        findPackageUnit(dailyFluctuations[0]) ||
         metrics.package_unit ||
         (sumPackages === 0 ? 'Kg' : 'Thùng')
 
@@ -1333,6 +1388,12 @@ export function recalculateWorkloadFromLinkedSources(
             ? Math.round(sumWeight)
             : metrics.base_weight_kg ?? metrics.weight_kg ?? null
 
+    // Chỉ nguồn Lịch sử thao tác (/operation-history) mới ghi nhận vào Số Thao Tác (Lượt)
+    const sumOperations = operationHistories.reduce(
+        (s, op) => s + (Number(op.operations_count) || 0),
+        0
+    )
+
     const updated: WorkloadMetrics = {
         ...metrics,
         base_positions_count: basePos,
@@ -1345,6 +1406,10 @@ export function recalculateWorkloadFromLinkedSources(
             basePkgs !== null ? Math.round(basePkgs * factor * 100) / 100 : null,
         package_unit: primaryUnit,
         weight_kg: baseWeight !== null ? Math.round(baseWeight * factor) : null,
+        operations_count:
+            operationHistories.length > 0
+                ? sumOperations
+                : metrics.operations_count ?? null,
     }
     updated.difficulty = suggestWorkloadDifficulty(updated)
     return updated
@@ -1404,19 +1469,40 @@ export function applyQuantityFactorToMetrics(
 export function getStatisticsDocumentCounts(metrics?: WorkloadMetrics | null): {
     documents: number
     rows: number
+    operations: number
+    positions: number
 } {
     const inbound = metrics?.linked_inbound_orders || []
     const outbound = metrics?.linked_outbound_orders || []
-    const linkedDocuments = inbound.length + outbound.length
-    const linkedRows = [...inbound, ...outbound].reduce(
-        (s, o) => s + (Number(o.items_count) || 0),
+    const fluctuations = metrics?.linked_daily_fluctuations || []
+    const opHistories = metrics?.linked_operation_histories || []
+    const fluctPositions = fluctuations.reduce(
+        (s, f) => s + (Number(f.positions_count) || 0),
         0
     )
+    const fluctRows = fluctuations.reduce(
+        (s, f) => s + (Number(f.events_count) || 0),
+        0
+    )
+    const opHistOperations = opHistories.reduce(
+        (s, op) => s + (Number(op.operations_count) || 0),
+        0
+    )
+    const linkedDocuments = inbound.length + outbound.length
+    const linkedRows =
+        [...inbound, ...outbound].reduce(
+            (s, o) => s + (Number(o.items_count) || 0),
+            0
+        ) + fluctRows
     const storedDocuments = Number(metrics?.documents_count) || 0
     const storedRows = Number(metrics?.data_rows_count) || 0
+    const storedOperations = Number(metrics?.operations_count) || 0
+    const storedPositions = Number(metrics?.positions_count) || 0
     return {
         documents: storedDocuments > 0 ? storedDocuments : linkedDocuments,
         rows: storedRows > 0 ? storedRows : linkedRows,
+        operations: storedOperations > 0 ? storedOperations : opHistOperations,
+        positions: storedPositions > 0 ? storedPositions : fluctPositions,
     }
 }
 
@@ -1480,6 +1566,10 @@ export function hasWorkloadData(metrics?: WorkloadMetrics | null): boolean {
             metrics.linked_lot_summaries.length > 0) ||
         (Array.isArray(metrics.linked_approved_assignments) &&
             metrics.linked_approved_assignments.length > 0) ||
+        (Array.isArray(metrics.linked_daily_fluctuations) &&
+            metrics.linked_daily_fluctuations.length > 0) ||
+        (Array.isArray(metrics.linked_operation_histories) &&
+            metrics.linked_operation_histories.length > 0) ||
         (metrics.positions_count && metrics.positions_count > 0) ||
         (metrics.lots_count && metrics.lots_count > 0) ||
         (metrics.packages_count && metrics.packages_count > 0) ||
@@ -1488,6 +1578,7 @@ export function hasWorkloadData(metrics?: WorkloadMetrics | null): boolean {
         (metrics.hours_spent && metrics.hours_spent > 0) ||
         (metrics.documents_count && metrics.documents_count > 0) ||
         (metrics.data_rows_count && metrics.data_rows_count > 0) ||
+        (metrics.operations_count && metrics.operations_count > 0) ||
         metrics.custom_metric_value ||
         metrics.quantity_adjustment_note
     )
@@ -1534,11 +1625,15 @@ export function formatWorkloadSummaryText(
         workNature === 'statistics' ? getStatisticsDocumentCounts(metrics) : null
     const documentsCount = statisticsCounts ? statisticsCounts.documents : metrics.documents_count
     const dataRowsCount = statisticsCounts ? statisticsCounts.rows : metrics.data_rows_count
+    const operationsCount = statisticsCounts ? statisticsCounts.operations : metrics.operations_count
+    if (operationsCount && operationsCount > 0) {
+        parts.push(`⚡ ${operationsCount.toLocaleString('vi-VN')} thao tác`)
+    }
     if (documentsCount && documentsCount > 0) {
-        parts.push(`📄 ${documentsCount.toLocaleString('vi-VN')} phiếu đã tạo`)
+        parts.push(`📄 ${documentsCount.toLocaleString('vi-VN')} phiếu`)
     }
     if (dataRowsCount && dataRowsCount > 0) {
-        parts.push(`📋 ${dataRowsCount.toLocaleString('vi-VN')} dòng dữ liệu`)
+        parts.push(`📋 ${dataRowsCount.toLocaleString('vi-VN')} dòng`)
     }
     if (metrics.quantity_adjustment_note) {
         parts.push(`Lý do hệ số: ${metrics.quantity_adjustment_note}`)
@@ -1598,6 +1693,32 @@ export function formatWorkloadSummaryText(
                     a =>
                         `${a.approved_count} vị trí (${a.date_label || formatVNDateSlash(a.action_date)}${a.zone_name && a.zone_name !== 'Tất cả kho' ? ` - ${a.zone_name}` : ''
                         })`
+                )
+                .join(', ')}`
+        )
+    }
+    if (
+        Array.isArray(metrics.linked_daily_fluctuations) &&
+        metrics.linked_daily_fluctuations.length > 0
+    ) {
+        parts.push(
+            `Biến động ngày: ${metrics.linked_daily_fluctuations
+                .map(
+                    f =>
+                        `${f.events_count} lượt [${f.scope_label}] (${f.date_label || formatVNDateSlash(f.action_date)})`
+                )
+                .join(', ')}`
+        )
+    }
+    if (
+        Array.isArray(metrics.linked_operation_histories) &&
+        metrics.linked_operation_histories.length > 0
+    ) {
+        parts.push(
+            `Lịch sử thao tác: ${metrics.linked_operation_histories
+                .map(
+                    op =>
+                        `${op.operations_count} thao tác [${op.group_label}${op.performer_name ? ` - ${op.performer_name}` : ''}] (${op.date_label || formatVNDateSlash(op.action_date)})`
                 )
                 .join(', ')}`
         )

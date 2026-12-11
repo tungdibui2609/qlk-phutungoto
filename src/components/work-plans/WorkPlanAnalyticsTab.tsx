@@ -53,9 +53,22 @@ export interface EmployeeIncidentItem {
     taskDate: string
 }
 
+export interface StorekeeperActionsBreakdown {
+    total: number
+    lots: number
+    positions: number
+    orders: number
+    other: number
+}
+
 export interface EmployeeStatRow {
     name: string
     type: 'member' | 'team' | 'custom'
+    role?: string | null
+    mainJob?: string | null
+    isStorekeeper?: boolean
+    userId?: string | null
+    systemActions?: StorekeeperActionsBreakdown | null
     totalAssigned: number
     completed: number
     partial: number
@@ -72,6 +85,10 @@ export interface EmployeeStatRow {
     totalWeightKg: number
     totalContainers: number
     totalDocuments: number // Số phiếu / chứng từ đã tạo của công việc thống kê
+    totalDataRows: number // Tổng số dòng dữ liệu (dòng phiếu + dòng biến động ngày)
+    totalStatPositions: number // Tổng số vị trí biến động của việc thống kê
+    totalOperations: number // Số thao tác gắn từ Lịch sử thao tác / nhập tay
+    linkedOpBreakdown?: StorekeeperActionsBreakdown | null
     totalPenaltyPoints: number
     totalBonusPoints: number
     safetyPenaltyPoints: number
@@ -123,6 +140,31 @@ function toLocalDateStr(d: Date): string {
     return `${y}-${m}-${day}`
 }
 
+function normalizeRoleCheck(str?: string | null): string {
+    if (!str) return ''
+    return str
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/Đ/g, 'D')
+        .toLowerCase()
+        .trim()
+}
+
+function isStorekeeperRole(
+    role?: string | null,
+    mainJob?: string | null,
+    teamNames?: string[]
+): boolean {
+    const r = normalizeRoleCheck(role)
+    const j = normalizeRoleCheck(mainJob)
+    if (r.includes('thu kho') || j.includes('thu kho')) return true
+    if (Array.isArray(teamNames)) {
+        return teamNames.some(t => normalizeRoleCheck(t).includes('thu kho'))
+    }
+    return false
+}
+
 export default function WorkPlanAnalyticsTab({
     systemCode,
     systemName,
@@ -141,8 +183,19 @@ export default function WorkPlanAnalyticsTab({
     })
     const [rangePreset, setRangePreset] = useState<'today' | 'yesterday' | 'week' | 'month' | '7days' | 'custom'>('month')
     const [items, setItems] = useState<WorkPlanItem[]>([])
+    const [memberRolesMap, setMemberRolesMap] = useState<
+        Map<
+            string,
+            { role: string | null; main_job: string | null; team_names: string[]; user_id: string | null }
+        >
+    >(new Map())
+    const [userActionsMap, setUserActionsMap] = useState<
+        Map<string, StorekeeperActionsBreakdown>
+    >(new Map())
     const [loading, setLoading] = useState<boolean>(true)
     const [searchEmployee, setSearchEmployee] = useState<string>('')
+    const [reportMode, setReportMode] = useState<'summary' | 'kpi'>('summary')
+    const [roleGroupFilter, setRoleGroupFilter] = useState<'all' | 'operator' | 'storekeeper'>('all')
     const [selectedEmployee, setSelectedEmployee] = useState<EmployeeStatRow | null>(null)
     const [exportingExcel, setExportingExcel] = useState<boolean>(false)
     const [showExportZaloModal, setShowExportZaloModal] = useState<boolean>(false)
@@ -209,6 +262,162 @@ export default function WorkPlanAnalyticsTab({
     useEffect(() => {
         fetchRangeItems()
     }, [fetchRangeItems])
+
+    // Tải chức vụ (role / main_job / user_id) từ danh sách nhân sự (construction_members) + user_profiles để map user_id
+    useEffect(() => {
+        if (!systemCode) return
+        let cancelled = false
+        const fetchMemberRoles = async () => {
+            try {
+                const [membersRes, profilesRes] = await Promise.all([
+                    (supabase as any)
+                        .from('construction_members')
+                        .select('full_name, role, main_job, user_id, teams:team_id(name)')
+                        .eq('system_code', systemCode),
+                    companyId
+                        ? (supabase as any)
+                              .from('user_profiles')
+                              .select('id, full_name')
+                              .eq('company_id', companyId)
+                        : Promise.resolve({ data: [] }),
+                ])
+                if (cancelled) return
+
+                const profileIdByName = new Map<string, string>()
+                if (Array.isArray(profilesRes?.data)) {
+                    profilesRes.data.forEach((u: any) => {
+                        const k = (u.full_name || '').trim().toLowerCase()
+                        if (k && u.id) profileIdByName.set(k, u.id)
+                    })
+                }
+
+                const map = new Map<
+                    string,
+                    { role: string | null; main_job: string | null; team_names: string[]; user_id: string | null }
+                >()
+                if (Array.isArray(membersRes?.data)) {
+                    membersRes.data.forEach((m: any) => {
+                        const key = (m.full_name || '').trim().toLowerCase()
+                        if (!key) return
+                        const existing = map.get(key)
+                        const nextRole = (m.role || '').trim() || existing?.role || null
+                        const nextJob = (m.main_job || '').trim() || existing?.main_job || null
+                        const teamNameRaw = Array.isArray(m.teams)
+                            ? m.teams[0]?.name
+                            : m.teams?.name
+                        const teamName = (teamNameRaw || '').trim()
+                        const nextTeamNames = Array.from(
+                            new Set([
+                                ...(existing?.team_names || []),
+                                ...(teamName ? [teamName] : []),
+                            ])
+                        )
+                        const nextUserId =
+                            m.user_id || existing?.user_id || profileIdByName.get(key) || null
+                        map.set(key, {
+                            role: nextRole,
+                            main_job: nextJob,
+                            team_names: nextTeamNames,
+                            user_id: nextUserId,
+                        })
+                    })
+                }
+                setMemberRolesMap(map)
+            } catch (err) {
+                console.error('Error loading member roles for analytics:', err)
+            }
+        }
+        fetchMemberRoles()
+        return () => {
+            cancelled = true
+        }
+    }, [systemCode, companyId])
+
+    // Đếm số thao tác thực tế trong database (audit_logs) của các Thủ kho trong khoảng ngày đang chọn
+    useEffect(() => {
+        if (!systemCode || !dateFrom || !dateTo) return
+        const storekeeperUserIds: string[] = []
+        memberRolesMap.forEach(meta => {
+            if (isStorekeeperRole(meta.role, meta.main_job, meta.team_names) && meta.user_id) {
+                storekeeperUserIds.push(meta.user_id)
+            }
+        })
+        const uniqueUserIds = Array.from(new Set(storekeeperUserIds))
+        if (uniqueUserIds.length === 0) {
+            setUserActionsMap(new Map())
+            return
+        }
+
+        let cancelled = false
+        const fetchStorekeeperActions = async () => {
+            try {
+                const startIso = new Date(`${dateFrom}T00:00:00`).toISOString()
+                const endIso = new Date(`${dateTo}T23:59:59.999`).toISOString()
+
+                const allLogs: Array<{ changed_by: string; table_name: string; action: string }> = []
+                const pageSize = 1000
+                let from = 0
+                while (from < 10000) {
+                    const { data, error } = await (supabase as any)
+                        .from('audit_logs')
+                        .select('changed_by, table_name, action')
+                        .or(`system_code.eq.${systemCode},system_code.is.null`)
+                        .in('changed_by', uniqueUserIds)
+                        .gte('created_at', startIso)
+                        .lte('created_at', endIso)
+                        .order('created_at', { ascending: false })
+                        .range(from, from + pageSize - 1)
+
+                    if (error) throw error
+                    const batch = Array.isArray(data) ? data : []
+                    allLogs.push(...batch)
+                    if (batch.length < pageSize) break
+                    from += pageSize
+                }
+
+                if (cancelled) return
+
+                const nextMap = new Map<string, StorekeeperActionsBreakdown>()
+                uniqueUserIds.forEach(uid => {
+                    nextMap.set(uid, { total: 0, lots: 0, positions: 0, orders: 0, other: 0 })
+                })
+
+                allLogs.forEach(log => {
+                    const uid = log.changed_by
+                    if (!uid) return
+                    const entry = nextMap.get(uid) || {
+                        total: 0,
+                        lots: 0,
+                        positions: 0,
+                        orders: 0,
+                        other: 0,
+                    }
+                    entry.total += 1
+                    const tbl = (log.table_name || '').toLowerCase()
+                    // Phân đúng 4 nhóm giống trang /operation-history
+                    if (['inbound_orders', 'outbound_orders', 'delivery_journal'].includes(tbl)) {
+                        entry.orders += 1
+                    } else if (['lots', 'lot_items'].includes(tbl)) {
+                        entry.lots += 1
+                    } else if (['positions', 'locations', 'warehouses', 'export_tasks'].includes(tbl)) {
+                        entry.positions += 1
+                    } else {
+                        entry.other += 1
+                    }
+                    nextMap.set(uid, entry)
+                })
+
+                setUserActionsMap(nextMap)
+            } catch (err) {
+                console.error('Error loading storekeeper audit_logs actions:', err)
+            }
+        }
+
+        fetchStorekeeperActions()
+        return () => {
+            cancelled = true
+        }
+    }, [systemCode, dateFrom, dateTo, memberRolesMap])
 
     // Overall KPIs
     const kpis = useMemo(() => {
@@ -291,9 +500,26 @@ export default function WorkPlanAnalyticsTab({
             }
 
             if (!map.has(normKey)) {
+                const memberMeta = type !== 'team' ? memberRolesMap.get(normKey) : undefined
+                const storekeeperTeam = memberMeta?.team_names?.find(t =>
+                    normalizeRoleCheck(t).includes('thu kho')
+                )
+                const memberRole =
+                    memberMeta?.role || storekeeperTeam || memberMeta?.team_names?.[0] || null
+                const storekeeper =
+                    type !== 'team' &&
+                    isStorekeeperRole(memberMeta?.role, memberMeta?.main_job, memberMeta?.team_names)
+                const memberUserId = memberMeta?.user_id || null
+                const actionsBreakdown =
+                    storekeeper && memberUserId ? userActionsMap.get(memberUserId) || null : null
                 map.set(normKey, {
                     name: keyName.trim(),
                     type,
+                    role: memberRole,
+                    mainJob: memberMeta?.main_job || null,
+                    isStorekeeper: storekeeper,
+                    userId: memberUserId,
+                    systemActions: actionsBreakdown,
                     totalAssigned: 0,
                     completed: 0,
                     partial: 0,
@@ -310,6 +536,10 @@ export default function WorkPlanAnalyticsTab({
                     totalWeightKg: 0,
                     totalContainers: 0,
                     totalDocuments: 0,
+                    totalDataRows: 0,
+                    totalStatPositions: 0,
+                    totalOperations: 0,
+                    linkedOpBreakdown: null,
                     totalPenaltyPoints: 0,
                     totalBonusPoints: 0,
                     safetyPenaltyPoints: 0,
@@ -476,9 +706,37 @@ export default function WorkPlanAnalyticsTab({
             }
 
             if (isStatistics) {
+                const statCounts = getStatisticsDocumentCounts(wl)
                 row.totalDocuments += Math.round(
-                    (getStatisticsDocumentCounts(wl).documents * sharePercent) / 100
+                    (statCounts.documents * sharePercent) / 100
                 )
+                row.totalDataRows += Math.round(
+                    (statCounts.rows * sharePercent) / 100
+                )
+                row.totalStatPositions += Math.round(
+                    (statCounts.positions * sharePercent) / 100
+                )
+                row.totalOperations += Math.round(
+                    (statCounts.operations * sharePercent) / 100
+                )
+                const linkedOpHists = wl?.linked_operation_histories
+                if (Array.isArray(linkedOpHists) && linkedOpHists.length > 0) {
+                    const cur = row.linkedOpBreakdown || {
+                        total: 0,
+                        lots: 0,
+                        positions: 0,
+                        orders: 0,
+                        other: 0,
+                    }
+                    linkedOpHists.forEach(op => {
+                        cur.total += Math.round(((op.operations_count || 0) * sharePercent) / 100)
+                        cur.orders += Math.round(((op.import_export_count || 0) * sharePercent) / 100)
+                        cur.lots += Math.round(((op.lots_count || 0) * sharePercent) / 100)
+                        cur.positions += Math.round(((op.warehouse_count || 0) * sharePercent) / 100)
+                        cur.other += Math.round(((op.others_count || 0) * sharePercent) / 100)
+                    })
+                    row.linkedOpBreakdown = cur
+                }
                 row.statisticsTasksAssigned += 1
                 if (item.status === 'completed') row.statisticsTasksCompleted += 1
             }
@@ -659,8 +917,21 @@ export default function WorkPlanAnalyticsTab({
 
         const q = searchEmployee.trim().toLowerCase()
         if (!q) return rows
-        return rows.filter(r => r.name.toLowerCase().includes(q))
-    }, [items, searchEmployee])
+        return rows.filter(
+            r =>
+                r.name.toLowerCase().includes(q) ||
+                (r.role || '').toLowerCase().includes(q)
+        )
+    }, [items, searchEmployee, memberRolesMap, userActionsMap])
+
+    const storekeeperRows = useMemo(
+        () => employeeStats.filter(r => r.isStorekeeper),
+        [employeeStats]
+    )
+    const operatorRows = useMemo(
+        () => employeeStats.filter(r => !r.isStorekeeper),
+        [employeeStats]
+    )
 
     const handleExportExcel = async () => {
         setExportingExcel(true)
@@ -673,12 +944,13 @@ export default function WorkPlanAnalyticsTab({
             wsEmp.columns = [
                 { header: 'STT', key: 'stt', width: 8 },
                 { header: 'Nhân viên / Tổ đội', key: 'name', width: 28 },
-                { header: 'Phân loại', key: 'type', width: 15 },
+                { header: 'Phân loại / Chức vụ', key: 'type', width: 20 },
+                { header: '⚡ Thao tác Thủ kho (data)', key: 'systemActions', width: 24 },
                 { header: '⭐ Việc chính đã giao', key: 'primaryAssigned', width: 20 },
                 { header: '⭐ Việc chính hoàn thành', key: 'primaryCompleted', width: 22 },
                 { header: '➕ Việc hỗ trợ (xong/giao)', key: 'secondaryTasks', width: 20 },
                 { header: '📊 Việc thống kê', key: 'statisticsTasks', width: 18 },
-                { header: '📄 Số phiếu đã tạo', key: 'documents', width: 18 },
+                { header: '📄 Số phiếu / vị trí', key: 'documents', width: 18 },
                 { header: 'Tổng vị trí cá nhân (vt)', key: 'positions', width: 20 },
                 { header: 'Tổng khối lượng (Kg)', key: 'weightKg', width: 20 },
                 { header: '⏱️ Giờ chuẩn (h)', key: 'regularHours', width: 16 },
@@ -707,7 +979,17 @@ export default function WorkPlanAnalyticsTab({
                 wsEmp.addRow({
                     stt: i + 1,
                     name: emp.name,
-                    type: emp.type === 'team' ? 'Tổ / Đội' : 'Nhân viên',
+                    type: emp.type === 'team' ? 'Tổ / Đội' : emp.role || 'Nhân viên',
+                    systemActions:
+                        emp.isStorekeeper
+                            ? emp.totalOperations > 0
+                                ? emp.linkedOpBreakdown
+                                    ? `${emp.totalOperations} (Nhập/Xuất:${emp.linkedOpBreakdown.orders}, LOT:${emp.linkedOpBreakdown.lots}, Kho:${emp.linkedOpBreakdown.positions})`
+                                    : `${emp.totalOperations}`
+                                : emp.systemActions
+                                ? `${emp.systemActions.total} (Nhập/Xuất:${emp.systemActions.orders}, LOT:${emp.systemActions.lots}, Kho:${emp.systemActions.positions})`
+                                : '-'
+                            : '-',
                     primaryAssigned: emp.primaryTasksAssigned,
                     primaryCompleted: emp.primaryTasksCompleted,
                     secondaryTasks: `${emp.secondaryTasksCompleted} / ${emp.secondaryTasksAssigned}`,
@@ -944,7 +1226,7 @@ export default function WorkPlanAnalyticsTab({
                         Tổng hợp từ số liệu Lệnh xuất kho liên kết
                         {kpis.totalDocuments > 0 && (
                             <span className="block text-sky-700 font-bold mt-0.5">
-                                📄 {kpis.totalDocuments.toLocaleString('vi-VN')} phiếu thống kê đã tạo
+                                📄 {kpis.totalDocuments.toLocaleString('vi-VN')} phiếu / vị trí (thống kê)
                             </span>
                         )}
                     </div>
@@ -964,41 +1246,133 @@ export default function WorkPlanAnalyticsTab({
                 </div>
             </div>
 
-            {/* Employee Performance Leaderboard Table */}
+            {/* Employee Summary / KPI Leaderboard Card */}
             <div className="bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
-                <div className="px-5 py-4 border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
-                            <Award size={20} />
+                <div className="px-4 py-3 border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
+                        <div className="flex items-center gap-2.5">
+                            <div
+                                className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                                    reportMode === 'summary'
+                                        ? 'bg-sky-50 text-sky-600'
+                                        : 'bg-indigo-50 text-indigo-600'
+                                }`}
+                            >
+                                {reportMode === 'summary' ? <BarChart3 size={20} /> : <Award size={20} />}
+                            </div>
+                            <div>
+                                <h3 className="text-sm md:text-base font-bold text-stone-800 flex items-center gap-1.5">
+                                    {reportMode === 'summary'
+                                        ? '📊 Thống Kê Nhân Sự, Công Việc & Số Liệu Thực Tế'
+                                        : '🌸 Bảng Phong Thần Thi Đua Bé Khỏe Bé Ngoan'}
+                                </h3>
+                                <p className="text-xs text-stone-500">
+                                    {reportMode === 'summary'
+                                        ? 'Tổng hợp rõ chức vụ, danh sách công việc đã làm và toàn bộ số liệu thống kê thực tế (không chấm điểm KPI)'
+                                        : 'Đo lường năng suất (Bé Khỏe ⚡) & An toàn, kỷ luật 5S (Bé Ngoan 🛡️)'}
+                                </p>
+                            </div>
                         </div>
-                        <div>
-                            <h3 className="text-sm md:text-base font-bold text-stone-800 flex items-center gap-1.5">
-                                <span>🌸 Bảng Phong Thần Thi Đua Bé Khỏe Bé Ngoan</span>
-                            </h3>
-                            <p className="text-xs text-stone-500">
-                                Đo lường năng suất (Bé Khỏe ⚡) & An toàn, kỷ luật 5S (Bé Ngoan 🛡️)
-                            </p>
+
+                        {/* Chuyển chế độ: Thống kê dữ liệu vs Chấm điểm KPI */}
+                        <div className="inline-flex items-center gap-1 bg-stone-100 p-1 rounded-xl border border-stone-200 text-xs font-extrabold">
+                            <button
+                                type="button"
+                                onClick={() => setReportMode('summary')}
+                                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                                    reportMode === 'summary'
+                                        ? 'bg-sky-600 text-white shadow-2xs'
+                                        : 'text-stone-600 hover:text-stone-900'
+                                }`}
+                            >
+                                📊 Thống Kê &amp; Số Liệu
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setReportMode('kpi')}
+                                className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
+                                    reportMode === 'kpi'
+                                        ? 'bg-indigo-600 text-white shadow-2xs'
+                                        : 'text-stone-600 hover:text-stone-900'
+                                }`}
+                            >
+                                🏆 Xếp Hạng KPI
+                            </button>
                         </div>
+
+                        {reportMode === 'summary' && employeeStats.length > 0 && (
+                            <button
+                                type="button"
+                                onClick={() => setShowExportZaloModal(true)}
+                                className="px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 text-xs font-extrabold flex items-center gap-1.5 transition-all cursor-pointer"
+                                title="Xuất ảnh bảng Thống kê Nhân sự, Công việc & Số liệu gửi Zalo"
+                            >
+                                <Camera size={14} className="text-sky-600" />
+                                <span>Xuất Ảnh Thống Kê</span>
+                            </button>
+                        )}
                     </div>
 
-                    <div className="relative">
-                        <Search
-                            size={14}
-                            className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400"
-                        />
-                        <input
-                            type="text"
-                            value={searchEmployee}
-                            onChange={e => setSearchEmployee(e.target.value)}
-                            placeholder="Tìm tên nhân viên / đội..."
-                            className="pl-8 pr-3 py-1.5 rounded-xl border border-stone-200 text-xs font-medium text-stone-800 outline-hidden focus:border-indigo-500 w-56"
-                        />
+                    <div className="flex flex-wrap items-center gap-2">
+                        {storekeeperRows.length > 0 && (
+                            <div className="inline-flex items-center gap-1 bg-stone-100 p-1 rounded-xl border border-stone-200 text-[11px] font-bold">
+                                <button
+                                    type="button"
+                                    onClick={() => setRoleGroupFilter('all')}
+                                    className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                                        roleGroupFilter === 'all'
+                                            ? 'bg-white text-stone-900 shadow-2xs'
+                                            : 'text-stone-600 hover:text-stone-900'
+                                    }`}
+                                >
+                                    Tất cả ({employeeStats.length})
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setRoleGroupFilter('operator')}
+                                    className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                                        roleGroupFilter === 'operator'
+                                            ? 'bg-indigo-600 text-white shadow-2xs'
+                                            : 'text-stone-600 hover:text-indigo-700'
+                                    }`}
+                                >
+                                    👷 Vận hành ({operatorRows.length})
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setRoleGroupFilter('storekeeper')}
+                                    className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                                        roleGroupFilter === 'storekeeper'
+                                            ? 'bg-amber-600 text-white shadow-2xs'
+                                            : 'text-amber-800 hover:text-amber-950'
+                                    }`}
+                                >
+                                    🔑 Thủ kho ({storekeeperRows.length})
+                                </button>
+                            </div>
+                        )}
+
+                        <div className="relative">
+                            <Search
+                                size={14}
+                                className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400"
+                            />
+                            <input
+                                type="text"
+                                value={searchEmployee}
+                                onChange={e => setSearchEmployee(e.target.value)}
+                                placeholder="Tìm tên nhân viên / chức vụ..."
+                                className="pl-8 pr-3 py-1.5 rounded-xl border border-stone-200 text-xs font-medium text-stone-800 outline-hidden focus:border-indigo-500 w-56"
+                            />
+                        </div>
                     </div>
                 </div>
 
-                <div className="mx-5 mt-3 px-3 py-2 rounded-xl bg-purple-50/80 border border-purple-200 text-[11px] text-purple-900 leading-relaxed">
-                    <b>➕ Điểm hỗ trợ được quản lý riêng:</b> điểm việc phụ / tăng cường được tích lũy theo kỳ đang chọn để đánh giá thi đua <b>tuần / tháng / năm</b>. Điểm này <b>không cộng vào KPI ngày</b> và <b>không kéo hạng</b> thi đua ngày. Nhân sự chỉ làm việc hỗ trợ trong kỳ được xếp riêng theo điểm hỗ trợ.
-                </div>
+                {reportMode === 'kpi' && (
+                    <div className="mx-5 mt-3 px-3 py-2 rounded-xl bg-purple-50/80 border border-purple-200 text-[11px] text-purple-900 leading-relaxed">
+                        <b>➕ Điểm hỗ trợ được quản lý riêng:</b> điểm việc phụ / tăng cường được tích lũy theo kỳ đang chọn để đánh giá thi đua <b>tuần / tháng / năm</b>. Điểm này <b>không cộng vào KPI ngày</b> và <b>không kéo hạng</b> thi đua ngày. Nhân sự chỉ làm việc hỗ trợ trong kỳ được xếp riêng theo điểm hỗ trợ.
+                    </div>
+                )}
 
                 {loading ? (
                     <div className="p-12 text-center text-sm text-stone-500">
@@ -1007,6 +1381,230 @@ export default function WorkPlanAnalyticsTab({
                 ) : employeeStats.length === 0 ? (
                     <div className="p-12 text-center text-sm text-stone-500">
                         Chưa có dữ liệu công việc trong khoảng thời gian đã chọn.
+                    </div>
+                ) : reportMode === 'summary' ? (
+                    /* CHẾ ĐỘ 1: BẢNG THỐNG KÊ NHÂN SỰ, CÔNG VIỆC & SỐ LIỆU THUẦN TÚY (KHÔNG ĐIỂM KPI) */
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                            <thead>
+                                <tr className="bg-stone-50 text-stone-600 text-xs font-bold uppercase border-b border-stone-200">
+                                    <th className="px-3 py-2.5 text-center w-12">STT</th>
+                                    <th className="px-3 py-2.5 text-left min-w-[200px]">Nhân sự &amp; Chức vụ</th>
+                                    <th className="px-3 py-2.5 text-left min-w-[280px]">Công việc thực hiện</th>
+                                    <th className="px-3 py-2.5 text-left min-w-[260px]">Số liệu thống kê thực tế</th>
+                                    <th className="px-3 py-2.5 text-right w-28">Chi tiết</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-stone-100">
+                                {(() => {
+                                    const visibleRows =
+                                        roleGroupFilter === 'storekeeper'
+                                            ? storekeeperRows
+                                            : roleGroupFilter === 'operator'
+                                            ? operatorRows
+                                            : employeeStats
+
+                                    return visibleRows.map((row, idx) => {
+                                        const effectiveOps =
+                                            row.totalOperations > 0
+                                                ? row.totalOperations
+                                                : row.systemActions?.total ?? 0
+                                        const effectiveBreakdown =
+                                            row.totalOperations > 0
+                                                ? row.linkedOpBreakdown
+                                                : row.systemActions
+
+                                        return (
+                                            <tr
+                                                key={row.name}
+                                                className={`transition-colors align-top ${
+                                                    row.isStorekeeper
+                                                        ? 'bg-amber-50/20 hover:bg-amber-50/45'
+                                                        : 'hover:bg-sky-50/30'
+                                                }`}
+                                            >
+                                                <td className="px-3 py-3 text-center font-black text-stone-500">
+                                                    {idx + 1}
+                                                </td>
+                                                <td className="px-3 py-3">
+                                                    <div className="font-bold text-stone-900 flex items-center flex-wrap gap-1.5">
+                                                        <span>{row.name}</span>
+                                                        {row.isStorekeeper ? (
+                                                            <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-extrabold">
+                                                                🔑 {row.role || 'Thủ kho'}
+                                                            </span>
+                                                        ) : row.role ? (
+                                                            <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
+                                                                {row.role}
+                                                            </span>
+                                                        ) : null}
+                                                    </div>
+                                                    <div className="text-[11px] text-stone-500 mt-0.5">
+                                                        {row.type === 'team'
+                                                            ? 'Tổ / Đội vận hành'
+                                                            : row.isStorekeeper
+                                                            ? row.mainJob
+                                                                ? `Công việc chính: ${row.mainJob}`
+                                                                : row.role || 'Thủ kho'
+                                                            : row.mainJob
+                                                            ? `Công việc chính: ${row.mainJob}`
+                                                            : row.role || 'Nhân viên thực hiện'}
+                                                    </div>
+                                                </td>
+                                                <td className="px-3 py-3">
+                                                    <div className="flex items-center gap-2 mb-1">
+                                                        <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-extrabold">
+                                                            {row.completed}/{row.totalAssigned} việc hoàn thành
+                                                        </span>
+                                                        {!row.isStorekeeper && row.statisticsTasksAssigned > 0 && (
+                                                            <span className="px-1.5 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-bold">
+                                                                📊 {row.statisticsTasksAssigned} thống kê
+                                                            </span>
+                                                        )}
+                                                    </div>
+                                                    <ul className="space-y-0.5 text-xs text-stone-700">
+                                                        {row.items.slice(0, 4).map(it => (
+                                                            <li key={it.id} className="flex items-start gap-1.5">
+                                                                <span className="text-stone-400 shrink-0">•</span>
+                                                                <span className="line-clamp-1 font-medium" title={it.content}>
+                                                                    {it.content}
+                                                                </span>
+                                                            </li>
+                                                        ))}
+                                                        {row.items.length > 4 && (
+                                                            <li className="text-[11px] text-indigo-600 font-semibold pl-3">
+                                                                + còn {row.items.length - 4} công việc khác...
+                                                            </li>
+                                                        )}
+                                                    </ul>
+                                                </td>
+                                                <td className="px-3 py-3">
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        {row.isStorekeeper ? (
+                                                            <>
+                                                                <span className="px-2 py-1 rounded-lg bg-orange-50 text-orange-900 border border-orange-300 text-xs font-black">
+                                                                    ⚡ {effectiveOps.toLocaleString('vi-VN')} thao tác
+                                                                </span>
+                                                                {effectiveBreakdown && effectiveBreakdown.total > 0 && (
+                                                                    <span className="text-[11px] text-stone-600 bg-white border border-stone-200 rounded-lg px-2 py-1">
+                                                                        Nhập/Xuất: <b>{effectiveBreakdown.orders}</b> • LOT: <b>{effectiveBreakdown.lots}</b> • Kho: <b>{effectiveBreakdown.positions}</b>
+                                                                        {effectiveBreakdown.other > 0 ? <> • Khác: <b>{effectiveBreakdown.other}</b></> : null}
+                                                                    </span>
+                                                                )}
+                                                                {row.totalStatPositions > 0 && (
+                                                                    <span className="px-2 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 text-xs font-bold">
+                                                                        📍 {row.totalStatPositions.toLocaleString('vi-VN')} vị trí biến động
+                                                                    </span>
+                                                                )}
+                                                                {row.totalDataRows > 0 && (
+                                                                    <span className="px-2 py-1 rounded-lg bg-sky-50 text-sky-900 border border-sky-200 text-xs font-bold">
+                                                                        📋 {row.totalDataRows.toLocaleString('vi-VN')} dòng dữ liệu
+                                                                    </span>
+                                                                )}
+                                                                {row.totalDocuments > 0 && (
+                                                                    <span className="px-2 py-1 rounded-lg bg-sky-50 text-sky-900 border border-sky-200 text-xs font-bold">
+                                                                        📄 {row.totalDocuments.toLocaleString('vi-VN')} phiếu
+                                                                    </span>
+                                                                )}
+                                                            </>
+                                                        ) : (
+                                                            <>
+                                                                {row.totalPositions > 0 && (
+                                                                    <span className="px-2 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 text-xs font-extrabold">
+                                                                        📍 {row.totalPositions.toLocaleString('vi-VN')} vị trí
+                                                                    </span>
+                                                                )}
+                                                                {row.totalWeightKg > 0 && (
+                                                                    <span className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200 text-xs font-extrabold">
+                                                                        ⚖️{' '}
+                                                                        {row.totalWeightKg >= 1000
+                                                                            ? `${(row.totalWeightKg / 1000).toFixed(1)} tấn`
+                                                                            : `${row.totalWeightKg.toLocaleString('vi-VN')} kg`}
+                                                                    </span>
+                                                                )}
+                                                                {row.totalPackages > 0 && (
+                                                                    <span className="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-900 border border-indigo-200 text-xs font-bold">
+                                                                        📦 {Math.round(row.totalPackages).toLocaleString('vi-VN')} thùng/kiện
+                                                                    </span>
+                                                                )}
+                                                                {row.totalContainers > 0 && (
+                                                                    <span className="px-2 py-1 rounded-lg bg-blue-50 text-blue-900 border border-blue-200 text-xs font-bold">
+                                                                        🚢 {row.totalContainers} Cont
+                                                                    </span>
+                                                                )}
+                                                                {row.totalWorkHours > 0 && (
+                                                                    <span className="px-2 py-1 rounded-lg bg-stone-100 text-stone-800 border border-stone-200 text-xs font-bold">
+                                                                        ⏱️ {row.totalWorkHours}h{row.totalOvertimeHours > 0 ? ` (+${row.totalOvertimeHours}h OT)` : ''}
+                                                                    </span>
+                                                                )}
+                                                                {row.totalDocuments > 0 && (
+                                                                    <span className="px-2 py-1 rounded-lg bg-sky-50 text-sky-900 border border-sky-200 text-xs font-bold">
+                                                                        📄 {row.totalDocuments.toLocaleString('vi-VN')} phiếu
+                                                                    </span>
+                                                                )}
+                                                                {row.totalDataRows > 0 && (
+                                                                    <span className="px-2 py-1 rounded-lg bg-sky-50 text-sky-900 border border-sky-200 text-xs font-bold">
+                                                                        📋 {row.totalDataRows.toLocaleString('vi-VN')} dòng dữ liệu
+                                                                    </span>
+                                                                )}
+                                                                {row.totalStatPositions > 0 && (
+                                                                    <span className="px-2 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 text-xs font-bold">
+                                                                        📍 {row.totalStatPositions.toLocaleString('vi-VN')} vị trí biến động
+                                                                    </span>
+                                                                )}
+                                                                {row.totalOperations > 0 && (
+                                                                    <span className="px-2 py-1 rounded-lg bg-orange-50 text-orange-900 border border-orange-200 text-xs font-bold">
+                                                                        ⚡ {row.totalOperations.toLocaleString('vi-VN')} thao tác
+                                                                    </span>
+                                                                )}
+                                                                {row.totalPositions === 0 &&
+                                                                    row.totalWeightKg === 0 &&
+                                                                    row.totalPackages === 0 &&
+                                                                    row.totalDocuments === 0 &&
+                                                                    row.totalDataRows === 0 &&
+                                                                    row.totalStatPositions === 0 &&
+                                                                    row.totalOperations === 0 &&
+                                                                    row.totalWorkHours === 0 && (
+                                                                        row.completed > 0 ? (
+                                                                            <span className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-extrabold">
+                                                                                ✅ Đã hoàn thành
+                                                                                {row.completed < row.totalAssigned
+                                                                                    ? ` (${row.completed}/${row.totalAssigned})`
+                                                                                    : ''}
+                                                                            </span>
+                                                                        ) : (
+                                                                            <span className="text-xs italic text-stone-400">
+                                                                                Đang thực hiện
+                                                                            </span>
+                                                                        )
+                                                                    )}
+                                                            </>
+                                                        )}
+                                                    </div>
+                                                </td>
+                                                <td className="px-3 py-3 text-right">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            setSelectedEmployee(
+                                                                selectedEmployee?.name === row.name
+                                                                    ? null
+                                                                    : row
+                                                            )
+                                                        }
+                                                        className="text-xs font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                                                    >
+                                                        {selectedEmployee?.name === row.name
+                                                            ? 'Đóng ✕'
+                                                            : 'Xem chi tiết ▾'}
+                                                    </button>
+                                                </td>
+                                            </tr>
+                                        )
+                                    })
+                                })()}
+                            </tbody>
+                        </table>
                     </div>
                 ) : (
                     <div className="overflow-x-auto">
@@ -1030,21 +1628,94 @@ export default function WorkPlanAnalyticsTab({
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-stone-100">
-                                {employeeStats.map((row, idx) => (
+                                {(() => {
+                                    const hasSplit = storekeeperRows.length > 0
+                                    const sections: Array<{
+                                        id: string
+                                        title: string
+                                        subtitle: string
+                                        headerClass: string
+                                        rows: EmployeeStatRow[]
+                                    }> = []
+
+                                    if (!hasSplit) {
+                                        sections.push({
+                                            id: 'all',
+                                            title: '',
+                                            subtitle: '',
+                                            headerClass: '',
+                                            rows: employeeStats,
+                                        })
+                                    } else {
+                                        if (
+                                            (roleGroupFilter === 'all' || roleGroupFilter === 'operator') &&
+                                            operatorRows.length > 0
+                                        ) {
+                                            sections.push({
+                                                id: 'operator',
+                                                title: `👷 Khối Nhân Viên Vận Hành & Tổ Đội (${operatorRows.length})`,
+                                                subtitle: 'Xếp hạng độc lập theo sản lượng, an toàn xe nâng & kỷ luật ca',
+                                                headerClass: 'bg-indigo-50/80 text-indigo-950 border-y border-indigo-200/80',
+                                                rows: operatorRows,
+                                            })
+                                        }
+                                        if (
+                                            (roleGroupFilter === 'all' || roleGroupFilter === 'storekeeper') &&
+                                            storekeeperRows.length > 0
+                                        ) {
+                                            sections.push({
+                                                id: 'storekeeper',
+                                                title: `🔑 Khối Thủ Kho / Quản Lý Kho (${storekeeperRows.length})`,
+                                                subtitle: 'Xếp hạng riêng theo chức vụ Thủ kho — không trộn chung bảng thi đua sản lượng bốc xếp',
+                                                headerClass: 'bg-amber-50/90 text-amber-950 border-y border-amber-200/90',
+                                                rows: storekeeperRows,
+                                            })
+                                        }
+                                    }
+
+                                    return sections.map(sec => (
+                                        <React.Fragment key={sec.id}>
+                                            {sec.title && (
+                                                <tr className={sec.headerClass}>
+                                                    <td colSpan={14} className="px-4 py-2">
+                                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                                            <span className="text-xs font-black uppercase tracking-wide">
+                                                                {sec.title}
+                                                            </span>
+                                                            <span className="text-[11px] font-medium opacity-80">
+                                                                {sec.subtitle}
+                                                            </span>
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            )}
+                                            {sec.rows.map((row, idx) => (
                                     <tr
                                         key={row.name}
-                                        className="hover:bg-indigo-50/30 transition-colors"
+                                        className={`transition-colors ${
+                                            row.isStorekeeper
+                                                ? 'bg-amber-50/15 hover:bg-amber-50/45'
+                                                : 'hover:bg-indigo-50/30'
+                                        }`}
                                     >
                                         <td className="px-2 py-3 text-center font-black text-stone-500">
                                             #{idx + 1}
                                         </td>
                                         <td className="px-3 py-3">
-                                            <div className="font-bold text-stone-900 flex items-center gap-1.5">
+                                            <div className="font-bold text-stone-900 flex items-center flex-wrap gap-1.5">
                                                 <span>{row.name}</span>
                                                 {row.hasSevereIncident && (
                                                     <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse inline-block" title="Có lỗi vi phạm an toàn nghiêm trọng" />
                                                 )}
-                                                {row.statisticsTasksAssigned > 0 && (
+                                                {row.isStorekeeper && (
+                                                    <span
+                                                        className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-extrabold"
+                                                        title="Chức vụ Thủ kho (từ danh sách Nhân sự)"
+                                                    >
+                                                        🔑 {row.role || 'Thủ kho'}
+                                                    </span>
+                                                )}
+                                                {!row.isStorekeeper && row.statisticsTasksAssigned > 0 && (
                                                     <span
                                                         className="px-1.5 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-extrabold"
                                                         title="Công việc Thống kê / Ghi chép: chấm độ chính xác & hoàn thành trong ngày, không ghi sản lượng & giờ làm"
@@ -1056,7 +1727,9 @@ export default function WorkPlanAnalyticsTab({
                                             <div className="text-[11px] text-stone-500">
                                                 {row.type === 'team'
                                                     ? 'Tổ / Đội vận hành'
-                                                    : 'Nhân viên thực hiện'}
+                                                    : row.isStorekeeper
+                                                    ? row.role || 'Thủ kho'
+                                                    : row.role || 'Nhân viên thực hiện'}
                                             </div>
                                         </td>
                                         {/* ⭐ Việc chính */}
@@ -1074,47 +1747,94 @@ export default function WorkPlanAnalyticsTab({
                                                 <span className="text-xs text-stone-300">-</span>
                                             )}
                                         </td>
-                                        {/* Sản lượng & Giờ làm / Tốc độ */}
+                                        {/* Sản lượng & Giờ làm / Tốc độ / Thao tác Thủ kho */}
                                         <td className="px-2.5 py-3 text-center">
                                             <div className="flex flex-col items-center gap-0.5">
-                                                {row.totalPositions > 0 && (
-                                                    <span className="px-1.5 py-0.2 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold">
-                                                        📍 {row.totalPositions} vt
-                                                    </span>
-                                                )}
-                                                {row.totalWeightKg > 0 && (
-                                                    <span className="text-[10px] text-stone-500 font-medium">
-                                                        ⚖️ {(row.totalWeightKg / 1000).toFixed(1)} tấn
-                                                    </span>
-                                                )}
-                                                {row.totalWorkHours > 0 && (
-                                                    <span
-                                                        className="text-[10px] text-indigo-700 font-bold bg-indigo-50/70 border border-indigo-100 px-1.5 py-0.2 rounded mt-0.5"
-                                                        title={`Tổng ${row.totalWorkHours}h làm (${row.totalRegularHours}h ca chuẩn + ${row.totalOvertimeHours}h OT)`}
-                                                    >
-                                                        ⏱️ {row.totalWorkHours}h {row.totalOvertimeHours > 0 && `(+${row.totalOvertimeHours}h OT)`}
-                                                    </span>
-                                                )}
-                                                {row.totalPositions === 0 && row.totalWeightKg === 0 && row.totalWorkHours === 0 && (
-                                                    row.statisticsTasksAssigned > 0 ? (
-                                                        <span className="px-1.5 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-bold" title="Công việc thống kê / ghi chép không ghi sản lượng & giờ làm">
-                                                            {row.totalDocuments > 0
-                                                                ? `📄 ${row.totalDocuments.toLocaleString('vi-VN')} phiếu đã tạo`
-                                                                : '📊 Không ghi (thống kê)'}
-                                                        </span>
-                                                    ) : (
-                                                        <span className="text-xs text-stone-300">-</span>
-                                                    )
-                                                )}
-                                                {row.statisticsTasksAssigned > 0 && row.totalDocuments > 0 && (row.totalPositions > 0 || row.totalWeightKg > 0 || row.totalWorkHours > 0) && (
-                                                    <span className="text-[10px] text-sky-700 font-bold" title="Số phiếu / chứng từ đã tạo của việc thống kê">
-                                                        📄 {row.totalDocuments.toLocaleString('vi-VN')} phiếu (thống kê)
-                                                    </span>
-                                                )}
-                                                {row.statisticsTasksAssigned > 0 && (row.totalPositions > 0 || row.totalWeightKg > 0 || row.totalWorkHours > 0) && (
-                                                    <span className="text-[9px] text-sky-700 font-semibold" title="Chỉ tính các việc lao động; việc thống kê không ghi sản lượng/giờ">
-                                                        📊 {row.statisticsTasksAssigned} việc thống kê không tính
-                                                    </span>
+                                                {row.isStorekeeper ? (
+                                                    (() => {
+                                                        const displayOps =
+                                                            row.totalOperations > 0
+                                                                ? row.totalOperations
+                                                                : row.systemActions?.total ?? null
+                                                        const activeBd =
+                                                            row.totalOperations > 0
+                                                                ? row.linkedOpBreakdown
+                                                                : row.systemActions
+                                                        if (displayOps !== null) {
+                                                            const tooltip = activeBd
+                                                                ? `Tổng ${displayOps.toLocaleString('vi-VN')} thao tác của Thủ kho: Nhập/Xuất (${activeBd.orders}) • LOT (${activeBd.lots}) • Kho (${activeBd.positions})${activeBd.other > 0 ? ` • Khác (${activeBd.other})` : ''}`
+                                                                : `Tổng ${displayOps.toLocaleString('vi-VN')} thao tác đã gắn trên công việc`
+                                                            return (
+                                                                <span
+                                                                    className="px-2 py-0.5 rounded-md bg-orange-50 text-orange-900 border border-orange-300 text-[11px] font-black shadow-2xs"
+                                                                    title={tooltip}
+                                                                >
+                                                                    ⚡ {displayOps.toLocaleString('vi-VN')} thao tác
+                                                                </span>
+                                                            )
+                                                        }
+                                                        return (
+                                                            <span
+                                                                className="px-1.5 py-0.5 rounded-md bg-stone-100 text-stone-500 border border-stone-200 text-[10px] font-semibold"
+                                                                title="Chưa gắn tài khoản đăng nhập cho Thủ kho này trong Quản lý Nhân sự và chưa gắn số thao tác"
+                                                            >
+                                                                ⚡ 0 thao tác
+                                                            </span>
+                                                        )
+                                                    })()
+                                                ) : (
+                                                    <>
+                                                        {row.totalPositions > 0 && (
+                                                            <span className="px-1.5 py-0.2 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold">
+                                                                📍 {row.totalPositions} vt
+                                                            </span>
+                                                        )}
+                                                        {row.totalWeightKg > 0 && (
+                                                            <span className="text-[10px] text-stone-500 font-medium">
+                                                                ⚖️ {(row.totalWeightKg / 1000).toFixed(1)} tấn
+                                                            </span>
+                                                        )}
+                                                        {row.totalWorkHours > 0 && (
+                                                            <span
+                                                                className="text-[10px] text-indigo-700 font-bold bg-indigo-50/70 border border-indigo-100 px-1.5 py-0.2 rounded mt-0.5"
+                                                                title={`Tổng ${row.totalWorkHours}h làm (${row.totalRegularHours}h ca chuẩn + ${row.totalOvertimeHours}h OT)`}
+                                                            >
+                                                                ⏱️ {row.totalWorkHours}h {row.totalOvertimeHours > 0 && `(+${row.totalOvertimeHours}h OT)`}
+                                                            </span>
+                                                        )}
+                                                        {row.totalPositions === 0 && row.totalWeightKg === 0 && row.totalWorkHours === 0 && (
+                                                            row.statisticsTasksAssigned > 0 ? (
+                                                                <div className="flex flex-col items-center gap-0.5">
+                                                                    {row.totalOperations > 0 && (
+                                                                        <span className="px-1.5 py-0.5 rounded-md bg-orange-50 text-orange-800 border border-orange-200 text-[10px] font-extrabold">
+                                                                            ⚡ {row.totalOperations.toLocaleString('vi-VN')} thao tác
+                                                                        </span>
+                                                                    )}
+                                                                    {row.totalDocuments > 0 ? (
+                                                                        <span className="px-1.5 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-bold">
+                                                                            📄 {row.totalDocuments.toLocaleString('vi-VN')} phiếu
+                                                                        </span>
+                                                                    ) : row.totalOperations === 0 ? (
+                                                                        <span className="px-1.5 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-bold">
+                                                                            📊 Không ghi (thống kê)
+                                                                        </span>
+                                                                    ) : null}
+                                                                </div>
+                                                            ) : (
+                                                                <span className="text-xs text-stone-300">-</span>
+                                                            )
+                                                        )}
+                                                        {row.statisticsTasksAssigned > 0 && row.totalDocuments > 0 && (row.totalPositions > 0 || row.totalWeightKg > 0 || row.totalWorkHours > 0) && (
+                                                            <span className="text-[10px] text-sky-700 font-bold" title="Số phiếu / chứng từ đã tạo của việc thống kê">
+                                                                📄 {row.totalDocuments.toLocaleString('vi-VN')} phiếu (TK)
+                                                            </span>
+                                                        )}
+                                                        {row.statisticsTasksAssigned > 0 && (row.totalPositions > 0 || row.totalWeightKg > 0 || row.totalWorkHours > 0) && (
+                                                            <span className="text-[9px] text-sky-700 font-semibold" title="Chỉ tính các việc lao động; việc thống kê không ghi sản lượng/giờ">
+                                                                📊 {row.statisticsTasksAssigned} việc thống kê không tính
+                                                            </span>
+                                                        )}
+                                                    </>
                                                 )}
                                             </div>
                                         </td>
@@ -1230,7 +1950,10 @@ export default function WorkPlanAnalyticsTab({
                                             </button>
                                         </td>
                                     </tr>
-                                ))}
+                                            ))}
+                                        </React.Fragment>
+                                    ))
+                                })()}
                             </tbody>
                         </table>
                     </div>
@@ -1255,7 +1978,19 @@ export default function WorkPlanAnalyticsTab({
                                         <span className="text-sky-700 font-semibold">
                                             {' '}• 📊 <b>{selectedEmployee.statisticsTasksCompleted}/{selectedEmployee.statisticsTasksAssigned}</b> việc thống kê
                                             {selectedEmployee.totalDocuments > 0 && (
-                                                <> • 📄 <b>{selectedEmployee.totalDocuments.toLocaleString('vi-VN')}</b> phiếu đã tạo</>
+                                                <> • 📄 <b>{selectedEmployee.totalDocuments.toLocaleString('vi-VN')}</b> phiếu / vị trí</>
+                                            )}
+                                            {selectedEmployee.isStorekeeper && selectedEmployee.systemActions && (
+                                                <>
+                                                    {' '}• ⚡{' '}
+                                                    <b className="text-orange-800">
+                                                        {selectedEmployee.systemActions.total.toLocaleString('vi-VN')} thao tác hệ thống
+                                                    </b>{' '}
+                                                    <span className="text-[11px] text-stone-500">
+                                                        (LOT: {selectedEmployee.systemActions.lots} • Vị trí: {selectedEmployee.systemActions.positions} • Phiếu/Lệnh: {selectedEmployee.systemActions.orders}
+                                                        {selectedEmployee.systemActions.other > 0 ? ` • Khác: ${selectedEmployee.systemActions.other}` : ''})
+                                                    </span>
+                                                </>
                                             )}
                                             {' '}(không ghi sản lượng & giờ làm)
                                         </span>
@@ -1461,8 +2196,8 @@ export default function WorkPlanAnalyticsTab({
                                                 {isStatisticsTask ? (
                                                     <span className="text-sky-700 font-medium bg-sky-50 px-1.5 py-0.2 rounded border border-sky-200">
                                                         {itemDocs > 0
-                                                            ? `📄 ${itemDocs.toLocaleString('vi-VN')} phiếu đã tạo`
-                                                            : '📄 Chưa nhập số phiếu — không ghi sản lượng & giờ làm'}
+                                                            ? `📄 ${itemDocs.toLocaleString('vi-VN')} phiếu / vị trí`
+                                                            : '📄 Chưa nhập số phiếu / vị trí — không ghi sản lượng & giờ làm'}
                                                     </span>
                                                 ) : (
                                                     (userPos > 0 || userKg > 0) && (
@@ -1535,6 +2270,7 @@ export default function WorkPlanAnalyticsTab({
                 dateFrom={dateFrom}
                 dateTo={dateTo}
                 rows={employeeStats}
+                defaultMode={reportMode === 'summary' ? 'data_summary' : 'comprehensive'}
                 kpis={{
                     total: kpis.total,
                     completed: kpis.completed,

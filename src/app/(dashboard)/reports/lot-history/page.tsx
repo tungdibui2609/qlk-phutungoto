@@ -71,6 +71,16 @@ export default function LotHistoryPage() {
     const hasDailyFluctuation = hasModule('report_lot_daily_fluctuation')
     const [activeViewTab, setActiveViewTab] = useState<'lots' | 'fluctuation'>('lots')
 
+    useEffect(() => {
+        if (!hasDailyFluctuation) return
+        if (typeof window !== 'undefined') {
+            const params = new URLSearchParams(window.location.search)
+            if (params.get('tab') === 'fluctuation') {
+                setActiveViewTab('fluctuation')
+            }
+        }
+    }, [hasDailyFluctuation])
+
     const [lots, setLots] = useState<LotWithDetails[]>([])
     const [loading, setLoading] = useState(true)
     const [isExporting, setIsExporting] = useState(false)

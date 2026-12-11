@@ -3,7 +3,7 @@
 import React from 'react'
 import Link from 'next/link'
 import { ExternalLink } from 'lucide-react'
-import { WorkloadMetrics, LinkedExportOrderSummary, LinkedAccountingOrderSummary, LinkedLotDateSummary, LinkedApprovedAssignmentSummary, formatVNDateSlash } from '../types'
+import { WorkloadMetrics, LinkedExportOrderSummary, LinkedAccountingOrderSummary, LinkedLotDateSummary, LinkedApprovedAssignmentSummary, LinkedDailyFluctuationSummary, LinkedOperationHistorySummary, formatVNDateSlash } from '../types'
 
 interface ActiveLinkedProofBadgesProps {
     value: WorkloadMetrics
@@ -12,11 +12,15 @@ interface ActiveLinkedProofBadgesProps {
     outboundCount: number
     lotSummaryCount: number
     assignmentCount: number
+    fluctuationCount: number
+    operationHistoryCount: number
     handleToggleExportOrder: (order: LinkedExportOrderSummary) => void
     handleToggleInboundOrder: (order: LinkedAccountingOrderSummary) => void
     handleToggleOutboundOrder: (order: LinkedAccountingOrderSummary) => void
     handleToggleLotSummary: (summary: LinkedLotDateSummary) => void
     handleToggleApprovedAssignment: (summary: LinkedApprovedAssignmentSummary) => void
+    handleToggleDailyFluctuation: (summary: LinkedDailyFluctuationSummary) => void
+    handleToggleOperationHistory: (summary: LinkedOperationHistorySummary) => void
 }
 
 export function ActiveLinkedProofBadges({
@@ -26,11 +30,15 @@ export function ActiveLinkedProofBadges({
     outboundCount,
     lotSummaryCount,
     assignmentCount,
+    fluctuationCount,
+    operationHistoryCount,
     handleToggleExportOrder,
     handleToggleInboundOrder,
     handleToggleOutboundOrder,
     handleToggleLotSummary,
     handleToggleApprovedAssignment,
+    handleToggleDailyFluctuation,
+    handleToggleOperationHistory,
 }: ActiveLinkedProofBadgesProps) {
     return (
         <>
@@ -38,7 +46,9 @@ export function ActiveLinkedProofBadges({
                 inboundCount > 0 ||
                 outboundCount > 0 ||
                 lotSummaryCount > 0 ||
-                assignmentCount > 0) && (
+                assignmentCount > 0 ||
+                fluctuationCount > 0 ||
+                operationHistoryCount > 0) && (
                 <div className="space-y-1.5 bg-white/80 p-2.5 rounded-xl border border-indigo-100">
                     <div className="text-[10px] font-extrabold text-indigo-950 uppercase tracking-wider">
                         Nguồn số liệu đã gắn chứng minh:
@@ -250,6 +260,102 @@ export function ActiveLinkedProofBadges({
                                 </div>
                             )
                         })}
+                        {/* 6. Linked Daily Fluctuations (/reports/lot-history) */}
+                        {(value.linked_daily_fluctuations || []).map(fluctSum => {
+                            const fluctHref = `/reports/lot-history?tab=fluctuation`
+                            return (
+                                <div
+                                    key={`fluct_${fluctSum.id}`}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-orange-50/90 border border-orange-200 text-xs"
+                                >
+                                    <span className="font-extrabold text-orange-900">
+                                        📈 Biến động ({fluctSum.scope_label}
+                                        {fluctSum.performer_name ? ` • 👤 ${fluctSum.performer_name}` : ''}) —{' '}
+                                        {fluctSum.date_label || formatVNDateSlash(fluctSum.action_date)}
+                                    </span>
+                                    <span className="text-stone-600 font-semibold">
+                                        • <b>{fluctSum.events_count}</b> lượt
+                                        {fluctSum.positions_count > 0 && (
+                                            <>
+                                                {' '}• <b>{fluctSum.positions_count}</b> vị trí
+                                            </>
+                                        )}
+                                        {fluctSum.lots_count > 0 && (
+                                            <>
+                                                {' '}• <b>{fluctSum.lots_count}</b> LOT
+                                            </>
+                                        )}
+                                        {(fluctSum.packages_count ?? 0) > 0 && (
+                                            <>
+                                                {' '}•{' '}
+                                                <b>
+                                                    {fluctSum.packages_count?.toLocaleString('vi-VN')}
+                                                </b>{' '}
+                                                {fluctSum.package_unit || 'Thùng'}
+                                            </>
+                                        )}
+                                        {fluctSum.estimated_weight_kg &&
+                                            fluctSum.estimated_weight_kg > 0 && (
+                                                <>
+                                                    {' '}•{' '}
+                                                    <b>
+                                                        {fluctSum.estimated_weight_kg.toLocaleString(
+                                                            'vi-VN'
+                                                        )}
+                                                    </b>{' '}
+                                                    kg
+                                                </>
+                                            )}
+                                    </span>
+                                    <Link
+                                        href={fluctHref}
+                                        target="_blank"
+                                        className="px-1.5 py-0.5 rounded-md bg-white hover:bg-orange-100 text-orange-700 font-bold inline-flex items-center gap-0.5 border border-orange-200"
+                                    >
+                                        Xem biến động <ExternalLink size={10} />
+                                    </Link>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleToggleDailyFluctuation(fluctSum)}
+                                        className="text-stone-400 hover:text-rose-600 font-bold ml-0.5"
+                                        title="Gỡ liên kết"
+                                    >
+                                        ✕
+                                    </button>
+                                </div>
+                            )
+                        })}
+                        {/* 7. Linked Operation Histories (/operation-history) */}
+                        {(value.linked_operation_histories || []).map(opSum => (
+                            <div
+                                key={`ophist_${opSum.id}`}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-green-50/90 border border-green-200 text-xs"
+                            >
+                                <span className="font-extrabold text-green-900">
+                                    🕒 Thao tác ({opSum.group_label}
+                                    {opSum.performer_name ? ` • 👤 ${opSum.performer_name}` : ''}) —{' '}
+                                    {opSum.date_label || formatVNDateSlash(opSum.action_date)}
+                                </span>
+                                <span className="text-stone-600 font-semibold">
+                                    • <b>{opSum.operations_count.toLocaleString('vi-VN')}</b> thao tác
+                                </span>
+                                <Link
+                                    href="/operation-history"
+                                    target="_blank"
+                                    className="px-1.5 py-0.5 rounded-md bg-white hover:bg-green-100 text-green-700 font-bold inline-flex items-center gap-0.5 border border-green-200"
+                                >
+                                    Xem lịch sử <ExternalLink size={10} />
+                                </Link>
+                                <button
+                                    type="button"
+                                    onClick={() => handleToggleOperationHistory(opSum)}
+                                    className="text-stone-400 hover:text-rose-600 font-bold ml-0.5 cursor-pointer"
+                                    title="Gỡ liên kết"
+                                >
+                                    ✕
+                                </button>
+                            </div>
+                        ))}
                     </div>
                 </div>
             )}

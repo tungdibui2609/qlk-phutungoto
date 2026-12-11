@@ -564,6 +564,24 @@ export const productionLoanService = {
         const inboundOrderCodes: string[] = []
         let syncedCount = 0
 
+        // Lấy order_type_id của loại phiếu "Chuyển đổi" (nếu phân hệ có khai báo) cho phiếu PXK-AUTO / PNK-AUTO
+        let convOrderTypeId: string | null = null
+        if (autoUnbundle || autoBundle) {
+            try {
+                const { data: convTypes } = await (supabase.from('order_types') as any)
+                    .select('id, name, scope, is_active')
+                    .or(`system_code.eq.${systemCode},system_code.is.null`)
+                const matchedConv = (convTypes || []).find(
+                    (t: any) =>
+                        t.is_active !== false &&
+                        ((t.name || '').toLowerCase().includes('chuyển đổi') || t.scope === 'internal')
+                )
+                convOrderTypeId = matchedConv?.id || null
+            } catch {
+                convOrderTypeId = null
+            }
+        }
+
         // 1. Tách các lượt chờ xuất PXK và các lượt chờ hoàn trả PNK (từ phiếu đã chốt trước đó)
         const pendingIssueLoans = loans.filter(isPendingAccountingLoan)
         const pendingReturnLoans = loans.filter(isPendingAccountingReturn)
@@ -685,10 +703,14 @@ export const productionLoanService = {
                                 type: 'Conversion',
                                 status: 'Completed',
                                 warehouse_name: warehouseName,
-                                supplier_name: 'Chuyển đổi nội bộ',
+                                member_name: 'Chuyển đổi nội bộ',
                                 description: `Tự động bẻ ${sourceToBreak} ${it.stockUnit} → ${gainedTargetQty} ${it.unit} cho ${orderCode}`,
                                 system_type: systemCode,
                                 system_code: systemCode
+                            }
+                            if (convOrderTypeId) {
+                                convOutPayload.order_type_id = convOrderTypeId
+                                convInPayload.order_type_id = convOrderTypeId
                             }
                             if (companyId) {
                                 convOutPayload.company_id = companyId
@@ -698,8 +720,11 @@ export const productionLoanService = {
                                 (supabase.from('outbound_orders') as any).insert(convOutPayload).select('id').single(),
                                 (supabase.from('inbound_orders') as any).insert(convInPayload).select('id').single()
                             ])
-                            if (cOutErr) throw cOutErr
-                            if (cInErr) throw cInErr
+                            if (cOutErr || cInErr) {
+                                if (cOut?.id) await (supabase.from('outbound_orders') as any).delete().eq('id', cOut.id)
+                                if (cIn?.id) await (supabase.from('inbound_orders') as any).delete().eq('id', cIn.id)
+                                throw cOutErr || cInErr
+                            }
 
                             const cOutItem: any = {
                                 order_id: cOut.id,
@@ -729,10 +754,12 @@ export const productionLoanService = {
                                 cOutItem.company_id = companyId
                                 cInItem.company_id = companyId
                             }
-                            await Promise.all([
+                            const [{ error: cOutItemErr }, { error: cInItemErr }] = await Promise.all([
                                 (supabase.from('outbound_order_items') as any).insert(cOutItem),
                                 (supabase.from('inbound_order_items') as any).insert(cInItem)
                             ])
+                            if (cOutItemErr) throw cOutItemErr
+                            if (cInItemErr) throw cInItemErr
                         }
                     } else if (it.selectedUnitRate > it.stockUnitRate && autoBundle) {
                         const ratio = it.selectedUnitRate / it.stockUnitRate
@@ -755,10 +782,14 @@ export const productionLoanService = {
                                 type: 'Conversion',
                                 status: 'Completed',
                                 warehouse_name: warehouseName,
-                                supplier_name: 'Chuyển đổi nội bộ',
+                                member_name: 'Chuyển đổi nội bộ',
                                 description: `Tự động gộp ${sourceToConsume} ${it.stockUnit} → ${it.totalQty} ${it.unit} cho ${orderCode}`,
                                 system_type: systemCode,
                                 system_code: systemCode
+                            }
+                            if (convOrderTypeId) {
+                                convOutPayload.order_type_id = convOrderTypeId
+                                convInPayload.order_type_id = convOrderTypeId
                             }
                             if (companyId) {
                                 convOutPayload.company_id = companyId
@@ -768,8 +799,11 @@ export const productionLoanService = {
                                 (supabase.from('outbound_orders') as any).insert(convOutPayload).select('id').single(),
                                 (supabase.from('inbound_orders') as any).insert(convInPayload).select('id').single()
                             ])
-                            if (cOutErr) throw cOutErr
-                            if (cInErr) throw cInErr
+                            if (cOutErr || cInErr) {
+                                if (cOut?.id) await (supabase.from('outbound_orders') as any).delete().eq('id', cOut.id)
+                                if (cIn?.id) await (supabase.from('inbound_orders') as any).delete().eq('id', cIn.id)
+                                throw cOutErr || cInErr
+                            }
 
                             const cOutItem: any = {
                                 order_id: cOut.id,
@@ -799,10 +833,12 @@ export const productionLoanService = {
                                 cOutItem.company_id = companyId
                                 cInItem.company_id = companyId
                             }
-                            await Promise.all([
+                            const [{ error: cOutItemErr }, { error: cInItemErr }] = await Promise.all([
                                 (supabase.from('outbound_order_items') as any).insert(cOutItem),
                                 (supabase.from('inbound_order_items') as any).insert(cInItem)
                             ])
+                            if (cOutItemErr) throw cOutItemErr
+                            if (cInItemErr) throw cInItemErr
                         }
                     }
                 }
@@ -930,7 +966,6 @@ export const productionLoanService = {
                     type: 'Return',
                     status: 'Completed',
                     warehouse_name: warehouseName,
-                    supplier_name: allWorkers.length === 1 ? allWorkers[0] : `Sản xuất (${allWorkers.length} người trả)`,
                     member_name: allWorkers.length > 0 ? allWorkers.join(', ') : null,
                     production_id: allRetProdIds.length === 1 ? allRetProdIds[0] : null,
                     production_code: allRetProdCodes.length > 0 ? allRetProdCodes.join(', ') : null,
@@ -1132,7 +1167,7 @@ export const productionLoanService = {
                     type: 'Return',
                     status: 'Completed',
                     warehouse_name: defaultWarehouse,
-                    supplier_name: workerName,
+                    member_name: workerName,
                     description: `Điều chỉnh giảm cấp phát sản xuất cho ${workerName}`,
                     system_type: systemCode,
                     system_code: systemCode
@@ -1607,7 +1642,7 @@ export const productionLoanService = {
                     type: 'Return',
                     status: 'Completed',
                     warehouse_name: warehouseName,
-                    supplier_name: loan.worker_name,
+                    member_name: loan.worker_name,
                     description: `Hoàn trả do hủy phiếu cấp phát sản xuất (${loan.worker_name})`,
                     system_type: loan.system_code,
                     system_code: loan.system_code

@@ -37,6 +37,8 @@ import {
     ArrowRight,
     BookOpen,
     FileText,
+    List,
+    LayoutGrid,
 } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { useSystem } from '@/contexts/SystemContext'
@@ -79,7 +81,7 @@ import TaskLibraryPickerModal from './TaskLibraryPickerModal'
 import KpiRulesHandbookTab from './KpiRulesHandbookTab'
 import ImageLightbox from '@/components/tasks/ImageLightbox'
 import { QuickAssignForm } from './view/QuickAssignForm'
-import { WorkItemsList } from './view/WorkItemsList'
+import { WorkItemsList, WorkItemsViewMode } from './view/WorkItemsList'
 
 function getLocalTodayStr(): string {
     const now = new Date()
@@ -111,6 +113,7 @@ export default function WorkPlansView() {
     const yesterdayStr = useMemo(() => addDaysStr(todayStr, -1), [todayStr])
 
     const [activeTab, setActiveTab] = useState<WorkPlanTopTab>('dispatch')
+    const [viewMode, setViewMode] = useState<WorkItemsViewMode>('compact')
     const [selectedDate, setSelectedDate] = useState<string>(todayStr)
     const [selectedShift, setSelectedShift] = useState<string>('Cả ngày')
 
@@ -1248,94 +1251,89 @@ export default function WorkPlansView() {
     }, [selectedDate, todayStr, tomorrowStr, datesWithPlans])
 
     return (
-        <div className="p-3 sm:p-5 md:p-6 max-w-7xl mx-auto space-y-5">
-            {/* Top Page Header & 4-Step Workflow Navigation */}
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-stone-200 shadow-xs">
-                <div className="flex items-start sm:items-center gap-3.5">
-                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-600 via-blue-600 to-indigo-800 text-white flex items-center justify-center shadow-md shrink-0">
-                        <ClipboardCheck size={26} />
+        <div className="px-3 sm:px-4 py-2.5 sm:py-3 max-w-[1600px] mx-auto space-y-2.5">
+            {/* Compact Top Header & 5-Tab Navigation */}
+            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 bg-white px-3.5 py-2.5 rounded-xl border border-stone-200 shadow-2xs">
+                <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-600 to-indigo-800 text-white flex items-center justify-center shadow-xs shrink-0">
+                        <ClipboardCheck size={18} />
                     </div>
-                    <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                            <h1 className="text-lg sm:text-xl font-extrabold text-stone-900">
-                                Quản Lý Công Việc & Đánh Giá KPI Nhân Sự
-                            </h1>
-                            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                                {systemName}
-                            </span>
-                        </div>
-                        <p className="text-xs sm:text-sm text-stone-500 mt-0.5">
-                            Quy trình 5 trang chuyên biệt: 1. Thư viện mẫu → 2. Giao việc ca → 3. Đánh giá KPI → 4. Báo cáo & Xếp hạng → 5. Quy chế KPI
-                        </p>
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <h1 className="text-sm sm:text-base font-extrabold text-stone-900 truncate">
+                            Quản Lý Công Việc &amp; Đánh Giá KPI
+                        </h1>
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0">
+                            {systemName}
+                        </span>
                     </div>
                 </div>
 
-                {/* 5 Top-level Tabs Bar */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5 bg-stone-100 p-1.5 rounded-2xl border border-stone-200 self-stretch lg:self-auto">
+                {/* 5 Top-level Tabs Bar (Compact Segmented Pills) */}
+                <div className="flex flex-wrap items-center gap-1 bg-stone-100 p-1 rounded-xl border border-stone-200/80">
                     <button
                         type="button"
                         onClick={() => setActiveTab('library')}
-                        className={`px-3 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 ${
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all flex items-center gap-1 cursor-pointer ${
                             activeTab === 'library'
-                                ? 'bg-indigo-600 text-white shadow-xs'
-                                : 'bg-white/80 text-stone-700 hover:bg-white hover:text-indigo-600'
+                                ? 'bg-indigo-600 text-white shadow-2xs'
+                                : 'text-stone-600 hover:bg-white hover:text-indigo-600'
                         }`}
                     >
-                        <BookmarkPlus size={14} />
-                        <span>1. Thư Viện Mẫu</span>
+                        <BookmarkPlus size={13} />
+                        <span>1. Thư Viện</span>
                     </button>
 
                     <button
                         type="button"
                         onClick={() => setActiveTab('dispatch')}
-                        className={`px-3 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 ${
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all flex items-center gap-1 cursor-pointer ${
                             activeTab === 'dispatch'
-                                ? 'bg-indigo-600 text-white shadow-xs'
-                                : 'bg-white/80 text-stone-700 hover:bg-white hover:text-indigo-600'
+                                ? 'bg-indigo-600 text-white shadow-2xs'
+                                : 'text-stone-600 hover:bg-white hover:text-indigo-600'
                         }`}
                     >
-                        <Calendar size={14} />
-                        <span>2. Giao Việc Ca</span>
+                        <Calendar size={13} />
+                        <span>2. Giao Việc</span>
                     </button>
 
                     <button
                         type="button"
                         onClick={() => setActiveTab('evaluate')}
-                        className={`px-3 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 ${
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all flex items-center gap-1 cursor-pointer ${
                             activeTab === 'evaluate'
-                                ? 'bg-emerald-600 text-white shadow-xs'
-                                : 'bg-white/80 text-stone-700 hover:bg-white hover:text-emerald-700'
+                                ? 'bg-emerald-600 text-white shadow-2xs'
+                                : 'text-stone-600 hover:bg-white hover:text-emerald-700'
                         }`}
                     >
-                        <Star size={14} />
+                        <Star size={13} />
                         <span>3. Đánh Giá KPI</span>
                     </button>
 
                     <button
                         type="button"
                         onClick={() => setActiveTab('reports')}
-                        className={`px-3 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 ${
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all flex items-center gap-1 cursor-pointer ${
                             activeTab === 'reports'
-                                ? 'bg-purple-600 text-white shadow-xs'
-                                : 'bg-white/80 text-stone-700 hover:bg-white hover:text-purple-700'
+                                ? 'bg-purple-600 text-white shadow-2xs'
+                                : 'text-stone-600 hover:bg-white hover:text-purple-700'
                         }`}
                     >
-                        <BarChart3 size={14} />
-                        <span>4. Báo Cáo Xếp Hạng</span>
+                        <BarChart3 size={13} />
+                        <span>4. Báo Cáo</span>
                     </button>
 
                     <button
                         type="button"
                         onClick={() => setActiveTab('rules')}
-                        className={`px-3 py-2 rounded-xl text-xs font-black transition-all flex items-center justify-center gap-1.5 ${
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition-all flex items-center gap-1 cursor-pointer ${
                             activeTab === 'rules'
-                                ? 'bg-amber-600 text-white shadow-xs'
-                                : 'bg-white/80 text-stone-700 hover:bg-white hover:text-amber-700'
+                                ? 'bg-amber-600 text-white shadow-2xs'
+                                : 'text-stone-600 hover:bg-white hover:text-amber-700'
                         }`}
                         title="Xem cẩm nang quy chế chấm điểm, thưởng phạt & xếp loại KPI"
                     >
-                        <BookOpen size={14} />
-                        <span>5. Quy Chế KPI</span>
+                        <BookOpen size={13} />
+                        <span>5. Quy Chế</span>
                     </button>
                 </div>
             </div>
@@ -1370,26 +1368,26 @@ export default function WorkPlansView() {
             {/* TAB 2 & 3: KẾ HOẠCH GIAO VIỆC HOẶC NGHIỆM THU ĐÁNH GIÁ */}
             {(activeTab === 'dispatch' || activeTab === 'evaluate') && (
                 <>
-                    {/* Date Navigator & Shift Strip */}
-                    <div className="bg-white rounded-2xl border border-stone-200 p-3.5 sm:p-4 shadow-xs space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                            {/* Quick Date Shortcuts */}
-                            <div className="flex flex-wrap items-center gap-1.5">
+                    {/* Unified Compact Date Navigator + 7-Day Strip + Inline KPI Summary */}
+                    <div className="bg-white rounded-xl border border-stone-200 shadow-2xs overflow-hidden">
+                        {/* Row 1: Date Controls + 7-Day Mini Strip + Shift + Next Step */}
+                        <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1">
                                 <button
                                     type="button"
                                     onClick={() =>
                                         setSelectedDate(addDaysStr(selectedDate, -1))
                                     }
-                                    className="p-2 rounded-xl border border-stone-200 hover:bg-stone-50 text-stone-600"
+                                    className="p-1.5 rounded-lg border border-stone-200 hover:bg-stone-50 text-stone-600 cursor-pointer"
                                     title="Ngày trước"
                                 >
-                                    <ChevronLeft size={16} />
+                                    <ChevronLeft size={14} />
                                 </button>
 
                                 <button
                                     type="button"
                                     onClick={() => setSelectedDate(yesterdayStr)}
-                                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                                    className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
                                         selectedDate === yesterdayStr
                                             ? 'bg-stone-800 text-white border-stone-800'
                                             : 'bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100'
@@ -1401,9 +1399,9 @@ export default function WorkPlansView() {
                                 <button
                                     type="button"
                                     onClick={() => setSelectedDate(todayStr)}
-                                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all ${
+                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer ${
                                         selectedDate === todayStr
-                                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                            ? 'bg-indigo-600 text-white border-indigo-600'
                                             : 'bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100'
                                     }`}
                                 >
@@ -1413,14 +1411,14 @@ export default function WorkPlansView() {
                                 <button
                                     type="button"
                                     onClick={() => setSelectedDate(tomorrowStr)}
-                                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all flex items-center gap-1 ${
+                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all flex items-center gap-1 cursor-pointer ${
                                         selectedDate === tomorrowStr
-                                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                            ? 'bg-indigo-600 text-white border-indigo-600'
                                             : 'bg-indigo-50/70 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
                                     }`}
                                 >
-                                    <Sparkles size={13} />
-                                    Kế hoạch Ngày mai ({formatVNDate(tomorrowStr).slice(0, 5)})
+                                    <Sparkles size={11} />
+                                    <span>Ngày mai ({formatVNDate(tomorrowStr).slice(0, 5)})</span>
                                 </button>
 
                                 <button
@@ -1428,32 +1426,56 @@ export default function WorkPlansView() {
                                     onClick={() =>
                                         setSelectedDate(addDaysStr(selectedDate, 1))
                                     }
-                                    className="p-2 rounded-xl border border-stone-200 hover:bg-stone-50 text-stone-600"
+                                    className="p-1.5 rounded-lg border border-stone-200 hover:bg-stone-50 text-stone-600 cursor-pointer"
                                     title="Ngày kế tiếp"
                                 >
-                                    <ChevronRight size={16} />
+                                    <ChevronRight size={14} />
                                 </button>
 
-                                {/* Date Input Picker */}
-                                <div className="flex items-center gap-1.5 bg-stone-50 border border-stone-200 rounded-xl px-3 py-1.5 text-xs font-bold text-stone-800">
-                                    <Calendar size={14} className="text-indigo-600" />
+                                <div className="flex items-center gap-1 bg-stone-50 border border-stone-200 rounded-lg px-2 py-1 text-[11px] font-bold text-stone-800">
+                                    <Calendar size={12} className="text-indigo-600 shrink-0" />
                                     <input
                                         type="date"
                                         value={selectedDate}
                                         onChange={e =>
                                             e.target.value && setSelectedDate(e.target.value)
                                         }
-                                        className="bg-transparent outline-hidden cursor-pointer"
+                                        className="bg-transparent outline-hidden cursor-pointer text-[11px]"
                                     />
+                                </div>
+
+                                {/* Inline 7-Day Mini Calendar Strip */}
+                                <div className="hidden 2xl:flex items-center gap-1 pl-1.5 ml-1 border-l border-stone-200">
+                                    {sevenDaysStrip.map(d => {
+                                        const active = d.dateStr === selectedDate
+                                        return (
+                                            <button
+                                                key={d.dateStr}
+                                                type="button"
+                                                onClick={() => setSelectedDate(d.dateStr)}
+                                                className={`px-2 py-0.5 rounded-md border text-center transition-all flex items-center gap-1 cursor-pointer ${
+                                                    active
+                                                        ? 'bg-indigo-50 border-indigo-500 text-indigo-900 font-black'
+                                                        : 'bg-stone-50/60 border-stone-200 text-stone-600 hover:bg-stone-100 font-semibold'
+                                                }`}
+                                            >
+                                                <span className="text-[10px] opacity-70">{d.dow}</span>
+                                                <span className="text-[11px]">{d.dayNum}</span>
+                                                {d.hasPlan && (
+                                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                                )}
+                                            </button>
+                                        )
+                                    })}
                                 </div>
                             </div>
 
-                            {/* Shift Selector & Workflow Quick Navigation */}
-                            <div className="flex flex-wrap items-center gap-2">
+                            {/* Shift Selector & Quick Step Navigation */}
+                            <div className="flex flex-wrap items-center gap-1.5">
                                 <select
                                     value={selectedShift}
                                     onChange={e => setSelectedShift(e.target.value)}
-                                    className="px-3 py-1.5 rounded-xl border border-stone-200 bg-stone-50 text-xs font-bold text-stone-700 outline-hidden"
+                                    className="px-2.5 py-1 rounded-lg border border-stone-200 bg-stone-50 text-[11px] font-bold text-stone-700 outline-hidden"
                                 >
                                     {WORK_SHIFTS.map(s => (
                                         <option key={s} value={s}>
@@ -1466,17 +1488,17 @@ export default function WorkPlansView() {
                                     <button
                                         type="button"
                                         onClick={() => setActiveTab('evaluate')}
-                                        className="px-3.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-extrabold flex items-center gap-1.5 transition-all shadow-2xs"
+                                        className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-extrabold flex items-center gap-1 transition-all cursor-pointer"
                                         title="Chuyển sang bước nghiệm thu và chấm điểm cuối ca"
                                     >
-                                        <span>Sang Bước 3: Đánh giá KPI</span>
-                                        <ArrowRight size={13} />
+                                        <span>Sang Đánh giá KPI</span>
+                                        <ArrowRight size={12} />
                                     </button>
                                 ) : (
                                     <button
                                         type="button"
                                         onClick={() => setActiveTab('dispatch')}
-                                        className="px-3.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-extrabold flex items-center gap-1.5 transition-all shadow-2xs"
+                                        className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-extrabold flex items-center gap-1 transition-all cursor-pointer"
                                         title="Quay lại phân công và giao việc"
                                     >
                                         <span>← Quay lại Giao việc</span>
@@ -1485,138 +1507,148 @@ export default function WorkPlansView() {
                             </div>
                         </div>
 
-                        {/* 7-Day Mini Calendar Strip */}
-                        <div className="grid grid-cols-7 gap-1.5 pt-1">
-                            {sevenDaysStrip.map(d => {
-                                const active = d.dateStr === selectedDate
-                                return (
-                                    <button
-                                        key={d.dateStr}
-                                        type="button"
-                                        onClick={() => setSelectedDate(d.dateStr)}
-                                        className={`py-1.5 px-2 rounded-xl border text-center transition-all flex flex-col items-center justify-center relative ${
-                                            active
-                                                ? 'bg-indigo-50 border-indigo-500 text-indigo-900 ring-1 ring-indigo-500'
-                                                : 'bg-stone-50/60 border-stone-200 text-stone-600 hover:bg-stone-100'
-                                        }`}
-                                    >
-                                        <span className="text-[10px] font-bold uppercase opacity-75">
-                                            {d.dow}
+                        {/* Row 2: Compact Inline KPI Summary Bar */}
+                        <div className="px-3 py-1.5 bg-stone-50/80 border-t border-stone-100 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                                <div className="flex items-center gap-1.5">
+                                    <span className="text-[11px] font-semibold text-stone-500">Đầu việc:</span>
+                                    <span className="text-xs font-black text-stone-900">{dailyStats.total}</span>
+                                    <span className="text-[11px] text-indigo-600 font-semibold">
+                                        ({getDayOfWeekVN(selectedDate)})
+                                    </span>
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                    <span className="text-[11px] font-semibold text-stone-500">Tiến độ:</span>
+                                    <span className="text-xs font-black text-emerald-600">
+                                        {dailyStats.avgProgress}%
+                                    </span>
+                                    <div className="w-16 h-1.5 bg-stone-200 rounded-full overflow-hidden">
+                                        <div
+                                            className="h-full bg-emerald-500 rounded-full transition-all"
+                                            style={{ width: `${dailyStats.avgProgress}%` }}
+                                        />
+                                    </div>
+                                    <span className="text-[11px] text-stone-500">
+                                        (Xong <b className="text-stone-700">{dailyStats.completed}</b>/{dailyStats.total})
+                                    </span>
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                    <span className="text-[11px] font-semibold text-stone-500">Chất lượng:</span>
+                                    <span className="text-xs font-black text-amber-600">
+                                        {dailyStats.avgStars ? `${dailyStats.avgStars} ⭐` : 'Chưa chấm'}
+                                    </span>
+                                </div>
+
+                                <div className="flex items-center gap-1.5">
+                                    <span className="text-[11px] font-semibold text-stone-500">Nhân sự:</span>
+                                    <span className="text-xs font-black text-indigo-700">
+                                        {dailyStats.uniqueAssignees || 'Toàn đội'}
+                                    </span>
+                                    {dailyStats.uncompleted > 0 && (
+                                        <span className="px-1.5 py-0 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">
+                                            {dailyStats.uncompleted} chưa xong
                                         </span>
-                                        <span className="text-xs font-black">{d.dayNum}</span>
-                                        {d.hasPlan && (
-                                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mt-0.5" />
-                                        )}
-                                    </button>
-                                )
-                            })}
-                        </div>
-                    </div>
+                                    )}
+                                </div>
+                            </div>
 
-                    {/* Daily KPI Cards */}
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                        <div className="bg-white rounded-2xl border border-stone-200 p-4 shadow-xs">
-                            <div className="text-xs font-bold text-stone-500 uppercase">
-                                Đầu Việc Ngày {formatVNDate(selectedDate).slice(0, 5)}
-                            </div>
-                            <div className="flex items-baseline justify-between mt-1.5">
-                                <span className="text-2xl font-black text-stone-900">
-                                    {dailyStats.total}
-                                </span>
-                                <span className="text-xs font-semibold text-indigo-600">
-                                    {getDayOfWeekVN(selectedDate)}
-                                </span>
-                            </div>
-                        </div>
-
-                        <div className="bg-white rounded-2xl border border-stone-200 p-4 shadow-xs">
-                            <div className="text-xs font-bold text-stone-500 uppercase">
-                                Tiến Độ Hoàn Thành
-                            </div>
-                            <div className="flex items-baseline justify-between mt-1.5">
-                                <span className="text-2xl font-black text-emerald-600">
-                                    {dailyStats.avgProgress}%
-                                </span>
-                                <span className="text-xs text-stone-500 font-medium">
-                                    Xong: <b>{dailyStats.completed}</b>/{dailyStats.total}
-                                </span>
-                            </div>
-                            <div className="w-full h-1.5 bg-stone-100 rounded-full overflow-hidden mt-2">
-                                <div
-                                    className="h-full bg-emerald-500 rounded-full transition-all"
-                                    style={{ width: `${dailyStats.avgProgress}%` }}
-                                />
-                            </div>
-                        </div>
-
-                        <div className="bg-white rounded-2xl border border-stone-200 p-4 shadow-xs">
-                            <div className="text-xs font-bold text-stone-500 uppercase">
-                                Đánh Giá Chất Lượng
-                            </div>
-                            <div className="flex items-baseline justify-between mt-1.5">
-                                <span className="text-2xl font-black text-amber-500">
-                                    {dailyStats.avgStars
-                                        ? `${dailyStats.avgStars} ⭐`
-                                        : 'Chưa chấm'}
-                                </span>
-                                <span className="text-xs text-stone-500">Thang 5 sao</span>
-                            </div>
-                        </div>
-
-                        <div className="bg-white rounded-2xl border border-stone-200 p-4 shadow-xs">
-                            <div className="text-xs font-bold text-stone-500 uppercase">
-                                Nhân Sự Phân Công
-                            </div>
-                            <div className="flex items-baseline justify-between mt-1.5">
-                                <span className="text-2xl font-black text-indigo-700">
-                                    {dailyStats.uniqueAssignees || 'Toàn đội'}
-                                </span>
-                                <span className="text-xs text-stone-500">
-                                    {dailyStats.uncompleted > 0
-                                        ? `${dailyStats.uncompleted} việc chưa xong`
-                                        : 'Đang theo dõi'}
-                                </span>
+                            {/* 7-day strip on smaller screens (< 2xl) */}
+                            <div className="flex 2xl:hidden items-center gap-1">
+                                {sevenDaysStrip.map(d => {
+                                    const active = d.dateStr === selectedDate
+                                    return (
+                                        <button
+                                            key={d.dateStr}
+                                            type="button"
+                                            onClick={() => setSelectedDate(d.dateStr)}
+                                            className={`px-1.5 py-0.5 rounded border text-[10px] transition-all flex items-center gap-0.5 cursor-pointer ${
+                                                active
+                                                    ? 'bg-indigo-600 border-indigo-600 text-white font-black'
+                                                    : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-100 font-semibold'
+                                            }`}
+                                            title={`${d.dow} ${d.dayNum}`}
+                                        >
+                                            <span>{d.dayNum}</span>
+                                            {d.hasPlan && (
+                                                <span
+                                                    className={`w-1 h-1 rounded-full ${
+                                                        active ? 'bg-emerald-300' : 'bg-emerald-500'
+                                                    }`}
+                                                />
+                                            )}
+                                        </button>
+                                    )
+                                })}
                             </div>
                         </div>
                     </div>
 
                     {/* Main Plan Sheet Card */}
-                    <div className="bg-white rounded-2xl border border-stone-200 shadow-xs overflow-hidden">
-                        {/* Sheet Title & Action Buttons Header */}
-                        <div className="px-4 sm:px-6 py-4 bg-gradient-to-r from-stone-900 via-stone-800 to-stone-900 text-white flex flex-col md:flex-row md:items-center justify-between gap-3">
-                            <div className="flex items-center gap-3">
-                                <div className="px-2.5 py-1 rounded-lg bg-white/15 border border-white/20 text-xs font-black tracking-wider uppercase">
+                    <div className="bg-white rounded-xl border border-stone-200 shadow-2xs overflow-hidden">
+                        {/* Compact Sheet Title & Action Buttons Header */}
+                        <div className="px-3.5 py-2 bg-gradient-to-r from-stone-900 via-stone-800 to-stone-900 text-white flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                                <span className="px-1.5 py-0.5 rounded bg-white/15 border border-white/20 text-[10px] font-black tracking-wider uppercase shrink-0">
                                     HD
-                                </div>
-                                <div>
-                                    <h2 className="text-base sm:text-xl font-black tracking-tight">
-                                        Kế hoạch làm việc kho ngày {formatVNDate(selectedDate)}
-                                    </h2>
-                                    <p className="text-xs text-stone-300">
-                                        {getDayOfWeekVN(selectedDate)} • Ca: {selectedShift} • Phân hệ:{' '}
-                                        {systemName}
-                                    </p>
-                                </div>
+                                </span>
+                                <h2 className="text-xs sm:text-sm font-black tracking-tight truncate">
+                                    Kế hoạch ngày {formatVNDate(selectedDate)}
+                                </h2>
+                                <span className="hidden sm:inline text-[11px] text-stone-300 truncate">
+                                    • {getDayOfWeekVN(selectedDate)} • Ca: {selectedShift}
+                                </span>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                {/* View Mode Toggle: Toàn cảnh vs Chi tiết */}
+                                <div className="inline-flex rounded-lg bg-white/10 p-0.5 border border-white/15">
+                                    <button
+                                        type="button"
+                                        onClick={() => setViewMode('compact')}
+                                        className={`px-2 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                                            viewMode === 'compact'
+                                                ? 'bg-white text-stone-900 shadow-2xs'
+                                                : 'text-stone-300 hover:text-white'
+                                        }`}
+                                        title="Chế độ Toàn cảnh (gọn, xem nhiều công việc cùng lúc)"
+                                    >
+                                        <List size={12} />
+                                        <span className="hidden sm:inline">Toàn cảnh</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setViewMode('detail')}
+                                        className={`px-2 py-1 rounded-md text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                                            viewMode === 'detail'
+                                                ? 'bg-white text-stone-900 shadow-2xs'
+                                                : 'text-stone-300 hover:text-white'
+                                        }`}
+                                        title="Chế độ Chi tiết (thẻ mở rộng)"
+                                    >
+                                        <LayoutGrid size={12} />
+                                        <span className="hidden sm:inline">Chi tiết</span>
+                                    </button>
+                                </div>
+
                                 {activeTab === 'dispatch' && (
                                     <>
                                         <button
                                             type="button"
                                             onClick={() => setShowLibraryPicker(true)}
-                                            className="px-3.5 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-black shadow-xs flex items-center gap-1.5 transition-all"
+                                            className="px-2.5 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-[11px] font-black flex items-center gap-1 transition-all cursor-pointer"
                                         >
-                                            <BookmarkPlus size={15} />
-                                            📋 Chọn từ Thư viện mẫu
+                                            <BookmarkPlus size={13} />
+                                            <span>Thư viện mẫu</span>
                                         </button>
                                         <button
                                             type="button"
                                             onClick={() => setShowBulkModal(true)}
-                                            className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all"
+                                            className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer"
                                         >
-                                            <ClipboardPaste size={15} />
-                                            Nhập nhanh nhiều dòng
+                                            <ClipboardPaste size={13} />
+                                            <span>Nhập nhiều dòng</span>
                                         </button>
                                     </>
                                 )}
@@ -1626,21 +1658,21 @@ export default function WorkPlansView() {
                                         <button
                                             type="button"
                                             onClick={handleCompleteAllItems}
-                                            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all"
+                                            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer"
                                             title="Đánh giá nhanh hoàn thành 100% cho tất cả việc đang chờ"
                                         >
-                                            <CheckCircle2 size={15} />
-                                            Chấm Hoàn Thành Tất Cả
+                                            <CheckCircle2 size={13} />
+                                            <span>Xong tất cả</span>
                                         </button>
 
                                         <button
                                             type="button"
                                             onClick={handleCarryAllIncomplete}
-                                            className="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/30 text-xs font-bold flex items-center gap-1.5 transition-all"
+                                            className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/30 text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer"
                                             title="Chuyển các công việc chưa xong sang ngày kế tiếp"
                                         >
-                                            <ArrowRightCircle size={15} />
-                                            Chuyển việc tồn sang mai
+                                            <ArrowRightCircle size={13} />
+                                            <span>Chuyển tồn sang mai</span>
                                         </button>
                                     </>
                                 )}
@@ -1656,10 +1688,10 @@ export default function WorkPlansView() {
                                             )
                                             setShowExportModal(true)
                                         }}
-                                        className="px-3.5 py-2 rounded-xl bg-white text-stone-900 hover:bg-stone-100 text-xs font-extrabold shadow-xs flex items-center gap-1.5 transition-all"
+                                        className="px-2.5 py-1.5 rounded-lg bg-white text-stone-900 hover:bg-stone-100 text-[11px] font-extrabold flex items-center gap-1 transition-all cursor-pointer"
                                     >
-                                        <FileImage size={15} className="text-indigo-600" />
-                                        Xuất Phiếu Zalo
+                                        <FileImage size={13} className="text-indigo-600" />
+                                        <span>Xuất Zalo</span>
                                     </button>
                                 )}
                             </div>
@@ -1688,26 +1720,27 @@ export default function WorkPlansView() {
                         />
 
 
-                        {/* MODE 2: Banner Nghiệm thu (Chỉ hiện khi ở Tab 3: Đánh Giá KPI) */}
+                        {/* MODE 2: Banner Nghiệm thu (Compact) */}
                         {activeTab === 'evaluate' && (
-                            <div className="p-3.5 bg-emerald-50/70 border-b border-emerald-100 flex flex-wrap items-center justify-between gap-2 text-xs">
-                                <div className="flex items-center gap-2 text-emerald-950 font-bold">
-                                    <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
-                                    <span>Chế độ Nghiệm Thu Cuối Ca: Chấm sao chất lượng, tiến độ %, chia sản lượng & ghi nhận lỗi vi phạm xét KPI</span>
+                            <div className="px-3.5 py-1.5 bg-emerald-50/70 border-b border-emerald-100 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                <div className="flex items-center gap-1.5 text-emerald-950 font-bold">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
+                                    <span>Chế độ Nghiệm Thu Cuối Ca: Chấm sao, tiến độ %, chia sản lượng &amp; xét KPI</span>
                                 </div>
                                 <button
                                     type="button"
                                     onClick={() => setActiveTab('reports')}
-                                    className="text-xs font-black text-emerald-700 hover:text-emerald-900 underline flex items-center gap-1"
+                                    className="text-[11px] font-black text-emerald-700 hover:text-emerald-900 underline flex items-center gap-1 cursor-pointer"
                                 >
                                     <span>Xem Bảng Xếp Hạng KPI</span>
-                                    <ArrowRight size={12} />
+                                    <ArrowRight size={11} />
                                 </button>
                             </div>
                         )}
 
                         <WorkItemsList
                             activeTab={activeTab}
+                            viewMode={viewMode}
                             loading={loading}
                             plan={plan}
                             items={items}
@@ -1742,47 +1775,47 @@ export default function WorkPlansView() {
                             setShowLightbox={setShowLightbox}
                         />
 
-                        {/* Step Transition Action Bars */}
+                        {/* Step Transition Action Bars (Compact) */}
                         {activeTab === 'dispatch' && (
-                            <div className="p-4 bg-indigo-50/60 border-t border-indigo-100 flex flex-col sm:flex-row items-center justify-between gap-3">
-                                <div className="text-xs text-stone-600">
-                                    Đang ở <b>Bước 2: Kế hoạch & Giao việc</b> ({items.length} việc). Khi hoàn tất phân công, chuyển sang bước Nghiệm thu & Chấm điểm.
+                            <div className="px-3.5 py-2 bg-indigo-50/50 border-t border-indigo-100 flex flex-wrap items-center justify-between gap-2">
+                                <div className="text-[11px] text-stone-600">
+                                    Đang ở <b>Bước 2: Giao việc</b> ({items.length} việc). Hoàn tất phân công → chuyển sang Nghiệm thu &amp; Chấm điểm.
                                 </div>
                                 <button
                                     type="button"
                                     onClick={() => setActiveTab('evaluate')}
-                                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-xs font-black shadow-sm flex items-center gap-2 transition-all cursor-pointer"
+                                    className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-[11px] font-black shadow-2xs flex items-center gap-1.5 transition-all cursor-pointer"
                                 >
-                                    <span>Chuyển sang Bước 3: Đánh Giá & Chấm Điểm Cuối Ca</span>
-                                    <ArrowRight size={15} />
+                                    <span>Sang Bước 3: Đánh Giá &amp; Chấm Điểm</span>
+                                    <ArrowRight size={13} />
                                 </button>
                             </div>
                         )}
 
                         {activeTab === 'evaluate' && (
-                            <div className="p-4 bg-purple-50/60 border-t border-purple-100 flex flex-col sm:flex-row items-center justify-between gap-3">
-                                <div className="text-xs text-stone-600">
-                                    Đã hoàn tất nghiệm thu ca làm việc. Bấm để xem Báo cáo tổng hợp và Bảng xếp hạng KPI thi đua.
+                            <div className="px-3.5 py-2 bg-purple-50/50 border-t border-purple-100 flex flex-wrap items-center justify-between gap-2">
+                                <div className="text-[11px] text-stone-600">
+                                    Hoàn tất nghiệm thu ca → xem Báo cáo tổng hợp &amp; Bảng xếp hạng KPI.
                                 </div>
                                 <button
                                     type="button"
                                     onClick={() => setActiveTab('reports')}
-                                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white text-xs font-black shadow-sm flex items-center gap-2 transition-all cursor-pointer"
+                                    className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white text-[11px] font-black shadow-2xs flex items-center gap-1.5 transition-all cursor-pointer"
                                 >
-                                    <span>Xem Bước 4: Báo Cáo Tổng Hợp & Bảng Xếp Hạng KPI</span>
-                                    <ArrowRight size={15} />
+                                    <span>Xem Bước 4: Báo Cáo &amp; Xếp Hạng KPI</span>
+                                    <ArrowRight size={13} />
                                 </button>
                             </div>
                         )}
 
-                        {/* Plan Footer: General Note & End-of-Day Manager Summary */}
-                        <div className="p-4 sm:p-5 bg-stone-50 border-t border-stone-200">
+                        {/* Plan Footer: General Note & End-of-Day Manager Summary (Compact) */}
+                        <div className="px-3.5 py-2.5 bg-stone-50 border-t border-stone-200">
                             {editingHeaderNote ? (
-                                <div className="space-y-3">
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                <div className="space-y-2">
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                                         <div>
-                                            <label className="text-xs font-bold text-stone-600 block mb-1">
-                                                📌 Ghi chú điều phối đầu ngày (Hiển thị trên phiếu Kế hoạch)
+                                            <label className="text-[11px] font-bold text-stone-600 block mb-1">
+                                                📌 Ghi chú điều phối đầu ngày
                                             </label>
                                             <textarea
                                                 value={generalNoteDraft}
@@ -1791,11 +1824,11 @@ export default function WorkPlansView() {
                                                 }
                                                 rows={2}
                                                 placeholder="VD: Anh em lưu ý kiểm tra kỹ càng xe nâng trước khi vào kho lạnh..."
-                                                className="w-full rounded-xl border border-stone-300 bg-white p-2.5 text-xs text-stone-800 outline-hidden focus:border-indigo-500"
+                                                className="w-full rounded-lg border border-stone-300 bg-white p-2 text-xs text-stone-800 outline-hidden focus:border-indigo-500"
                                             />
                                         </div>
                                         <div>
-                                            <label className="text-xs font-bold text-stone-600 block mb-1">
+                                            <label className="text-[11px] font-bold text-stone-600 block mb-1">
                                                 📝 Nhận xét tổng kết cuối ngày của Quản lý
                                             </label>
                                             <textarea
@@ -1803,61 +1836,52 @@ export default function WorkPlansView() {
                                                 onChange={e => setEodSummaryDraft(e.target.value)}
                                                 rows={2}
                                                 placeholder="VD: Hoàn thành tốt tiến độ xuất cont, kho bao bì mới đã dọn sạch 100%..."
-                                                className="w-full rounded-xl border border-stone-300 bg-white p-2.5 text-xs text-stone-800 outline-hidden focus:border-emerald-500"
+                                                className="w-full rounded-lg border border-stone-300 bg-white p-2 text-xs text-stone-800 outline-hidden focus:border-emerald-500"
                                             />
                                         </div>
                                     </div>
-                                    <div className="flex justify-end gap-2">
+                                    <div className="flex justify-end gap-1.5">
                                         <button
                                             type="button"
                                             onClick={() => setEditingHeaderNote(false)}
-                                            className="px-3 py-1.5 rounded-lg border border-stone-300 bg-white text-xs font-bold text-stone-600"
+                                            className="px-2.5 py-1 rounded-lg border border-stone-300 bg-white text-xs font-bold text-stone-600 cursor-pointer"
                                         >
                                             Hủy
                                         </button>
                                         <button
                                             type="button"
                                             onClick={handleSavePlanNotes}
-                                            className="px-4 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold"
+                                            className="px-3 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold cursor-pointer"
                                         >
-                                            Lưu ghi chú & tổng kết
+                                            Lưu ghi chú
                                         </button>
                                     </div>
                                 </div>
                             ) : (
-                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                                    <div className="space-y-1 text-xs text-stone-600">
-                                        <div className="text-amber-900 font-bold flex items-center gap-1.5">
-                                            <span className="text-amber-600">📌</span>
-                                            <span>* Ghi chú: Kế hoạch có thể thay đổi theo công việc phát sinh.</span>
-                                        </div>
-                                        <div>
-                                            <b className="text-stone-800">
-                                                💬 Lưu ý điều phối thêm:{' '}
-                                            </b>
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[11px] text-stone-600">
+                                        <span className="text-amber-800 font-semibold">
+                                            📌 * Kế hoạch có thể thay đổi theo phát sinh.
+                                        </span>
+                                        <span>
+                                            <b className="text-stone-800">Lưu ý: </b>
                                             {plan?.general_note || (
-                                                <span className="italic text-stone-400">
-                                                    Chưa có ghi chú riêng
-                                                </span>
+                                                <span className="italic text-stone-400">Chưa có</span>
                                             )}
-                                        </div>
-                                        <div>
-                                            <b className="text-stone-800">
-                                                📝 Tổng kết cuối ngày:{' '}
-                                            </b>
+                                        </span>
+                                        <span>
+                                            <b className="text-stone-800">Tổng kết: </b>
                                             {plan?.end_of_day_summary || (
-                                                <span className="italic text-stone-400">
-                                                    Chưa có nhận xét tổng kết cuối ngày
-                                                </span>
+                                                <span className="italic text-stone-400">Chưa có</span>
                                             )}
-                                        </div>
+                                        </span>
                                     </div>
                                     <button
                                         type="button"
                                         onClick={() => setEditingHeaderNote(true)}
-                                        className="px-3 py-1.5 rounded-xl border border-stone-300 bg-white hover:bg-stone-100 text-xs font-bold text-stone-700 self-start sm:self-center shrink-0"
+                                        className="px-2.5 py-1 rounded-lg border border-stone-300 bg-white hover:bg-stone-100 text-[11px] font-bold text-stone-700 self-start sm:self-center shrink-0 cursor-pointer"
                                     >
-                                        ✎ Sửa ghi chú & Tổng kết ngày
+                                        ✎ Sửa ghi chú
                                     </button>
                                 </div>
                             )}

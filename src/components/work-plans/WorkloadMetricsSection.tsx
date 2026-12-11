@@ -26,8 +26,10 @@ import {
     Database,
     Pencil,
     FileText,
+    Activity,
 } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
+import { fetchDailyFluctuation, type FluctuationEvent, type FluctuationPerformer } from '@/lib/lotDailyFluctuation'
 import {
     WorkloadMetrics,
     WorkloadDifficulty,
@@ -35,6 +37,10 @@ import {
     LinkedAccountingOrderSummary,
     LinkedLotDateSummary,
     LinkedApprovedAssignmentSummary,
+    DailyFluctuationScope,
+    LinkedDailyFluctuationSummary,
+    OperationHistoryGroup,
+    LinkedOperationHistorySummary,
     WorkPlanWorkNature,
     DIFFICULTY_CONFIG,
     getStatisticsProductivityByDifficulty,
@@ -83,7 +89,9 @@ export default function WorkloadMetricsSection({
     const isStatistics = workNature === 'statistics'
     const [isExpanded, setIsExpanded] = useState<boolean>(!defaultCollapsed)
     const getInitialSourceTab = (): ProofSourceTab => {
+        if ((value.linked_operation_histories?.length || 0) > 0) return 'operation_history'
         if ((value.linked_approved_assignments?.length || 0) > 0) return 'approved_assignments'
+        if ((value.linked_daily_fluctuations?.length || 0) > 0) return 'daily_fluctuation'
         if ((value.linked_export_orders?.length || 0) > 0) return 'export_order'
         if ((value.linked_lot_summaries?.length || 0) > 0) return 'lots_by_date'
         if ((value.linked_inbound_orders?.length || 0) > 0) return 'inbound'
@@ -120,32 +128,73 @@ export default function WorkloadMetricsSection({
     const [assignSummaries, setAssignSummaries] = useState<LinkedApprovedAssignmentSummary[]>([])
     const [loadingAssignSummaries, setLoadingAssignSummaries] = useState<boolean>(false)
 
+    // 6. Daily Fluctuation (/reports/lot-history) - supports selecting arbitrary dates, scope & performer
+    const [fluctDates, setFluctDates] = useState<string[]>([planDate])
+    const [fluctDateInput, setFluctDateInput] = useState<string>(planDate)
+    const [fluctScope, setFluctScope] = useState<DailyFluctuationScope>('all')
+    const [fluctPerformerId, setFluctPerformerId] = useState<string>('all')
+    const [fluctRawEvents, setFluctRawEvents] = useState<FluctuationEvent[]>([])
+    const [fluctPerformers, setFluctPerformers] = useState<
+        Array<FluctuationPerformer & { eventsCount: number }>
+    >([])
+    const [loadingFluctSummaries, setLoadingFluctSummaries] = useState<boolean>(false)
+
+    // 7. Operation History (/operation-history) - audit_logs theo ngày, nhóm 4 cột & người thao tác
+    const [opHistDates, setOpHistDates] = useState<string[]>([planDate])
+    const [opHistDateInput, setOpHistDateInput] = useState<string>(planDate)
+    const [opHistGroup, setOpHistGroup] = useState<OperationHistoryGroup>('all')
+    const [opHistPerformerId, setOpHistPerformerId] = useState<string>('all')
+    const [opHistRawLogs, setOpHistRawLogs] = useState<
+        Array<{ id: string; created_at: string; table_name: string; changed_by: string | null }>
+    >([])
+    const [opHistPerformers, setOpHistPerformers] = useState<
+        Array<{ id: string; name: string; email: string; count: number }>
+    >([])
+    const [loadingOpHistSummaries, setLoadingOpHistSummaries] = useState<boolean>(false)
+
     useEffect(() => {
         if (planDate) {
             setLotDates(prev => (prev.length === 0 ? [planDate] : prev.includes(planDate) ? prev : [planDate]))
             setLotDateInput(planDate)
             setAssignDates(prev => (prev.length === 0 ? [planDate] : prev.includes(planDate) ? prev : [planDate]))
             setAssignDateInput(planDate)
+            setFluctDates(prev => (prev.length === 0 ? [planDate] : prev.includes(planDate) ? prev : [planDate]))
+            setFluctDateInput(planDate)
+            setOpHistDates(prev => (prev.length === 0 ? [planDate] : prev.includes(planDate) ? prev : [planDate]))
+            setOpHistDateInput(planDate)
         }
     }, [planDate])
 
-    // Công việc Thống kê: đã gắn phiếu nhập/xuất kế toán thì tự điền số phiếu & số dòng dữ liệu khi ô còn trống
+    // Công việc Thống kê: tự điền số phiếu (nhập/xuất), số dòng dữ liệu (dòng phiếu + dòng biến động ngày) và số thao tác (chỉ từ Lịch sử thao tác)
     useEffect(() => {
         if (!isStatistics) return
         const inbound = value.linked_inbound_orders || []
         const outbound = value.linked_outbound_orders || []
-        const autoDocs = inbound.length + outbound.length
-        const autoRows = [...inbound, ...outbound].reduce(
-            (s, o) => s + (o.items_count || 0),
+        const fluctuations = value.linked_daily_fluctuations || []
+        const opHistories = value.linked_operation_histories || []
+        const fluctRows = fluctuations.reduce(
+            (s, f) => s + (Number(f.events_count) || 0),
             0
         )
+        const opHistOps = opHistories.reduce(
+            (s, op) => s + (Number(op.operations_count) || 0),
+            0
+        )
+        const autoDocs = inbound.length + outbound.length
+        const autoRows =
+            [...inbound, ...outbound].reduce(
+                (s, o) => s + (o.items_count || 0),
+                0
+            ) + fluctRows
         const needsDocs = autoDocs > 0 && !(Number(value.documents_count) > 0)
         const needsRows = autoRows > 0 && !(Number(value.data_rows_count) > 0)
-        if (needsDocs || needsRows) {
+        const needsOps = opHistOps > 0 && !(Number(value.operations_count) > 0)
+        if (needsDocs || needsRows || needsOps) {
             onChange({
                 ...value,
                 documents_count: needsDocs ? autoDocs : value.documents_count ?? null,
                 data_rows_count: needsRows ? autoRows : value.data_rows_count ?? null,
+                operations_count: needsOps ? opHistOps : value.operations_count ?? null,
             })
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -153,8 +202,11 @@ export default function WorkloadMetricsSection({
         isStatistics,
         value.linked_inbound_orders?.length,
         value.linked_outbound_orders?.length,
+        value.linked_daily_fluctuations?.length,
+        value.linked_operation_histories?.length,
         value.documents_count,
         value.data_rows_count,
+        value.operations_count,
     ])
 
     const quickDatePills = useMemo(() => {
@@ -228,6 +280,56 @@ export default function WorkloadMetricsSection({
 
     const handleRemoveLotDate = (dateStr: string) => {
         setLotDates(prev => {
+            if (prev.length <= 1) return prev
+            return prev.filter(d => d !== dateStr)
+        })
+    }
+
+    const handleToggleFluctDate = (dateStr: string) => {
+        setFluctDates(prev => {
+            if (prev.includes(dateStr)) {
+                if (prev.length <= 1) return prev
+                return prev.filter(d => d !== dateStr)
+            }
+            return [...prev, dateStr].sort()
+        })
+    }
+
+    const handleAddFluctDate = (dateStr: string) => {
+        if (!dateStr) return
+        setFluctDates(prev => {
+            if (prev.includes(dateStr)) return prev
+            return [...prev, dateStr].sort()
+        })
+    }
+
+    const handleRemoveFluctDate = (dateStr: string) => {
+        setFluctDates(prev => {
+            if (prev.length <= 1) return prev
+            return prev.filter(d => d !== dateStr)
+        })
+    }
+
+    const handleToggleOpHistDate = (dateStr: string) => {
+        setOpHistDates(prev => {
+            if (prev.includes(dateStr)) {
+                if (prev.length <= 1) return prev
+                return prev.filter(d => d !== dateStr)
+            }
+            return [...prev, dateStr].sort()
+        })
+    }
+
+    const handleAddOpHistDate = (dateStr: string) => {
+        if (!dateStr) return
+        setOpHistDates(prev => {
+            if (prev.includes(dateStr)) return prev
+            return [...prev, dateStr].sort()
+        })
+    }
+
+    const handleRemoveOpHistDate = (dateStr: string) => {
+        setOpHistDates(prev => {
             if (prev.length <= 1) return prev
             return prev.filter(d => d !== dateStr)
         })
@@ -967,6 +1069,432 @@ export default function WorkloadMetricsSection({
         }
     }, [systemCode, activeSourceTab, assignDates])
 
+    // Fetch Daily Fluctuation (/reports/lot-history) for selected arbitrary dates
+    useEffect(() => {
+        if (!systemCode || activeSourceTab !== 'daily_fluctuation' || fluctDates.length === 0)
+            return
+        let cancelled = false
+
+        const fetchFluctuations = async () => {
+            setLoadingFluctSummaries(true)
+            try {
+                const sorted = [...fluctDates].sort()
+                const minDate = sorted[0]
+                const maxDate = sorted[sorted.length - 1]
+                const allowedSet = new Set(sorted)
+
+                const res = await fetchDailyFluctuation({
+                    supabase,
+                    systemCode,
+                    dateFrom: minDate,
+                    dateTo: maxDate,
+                })
+
+                if (cancelled) return
+
+                // Lọc đúng các ngày người dùng đã chọn (trong trường hợp chọn các ngày không liên tiếp)
+                const filtered = (res.events || []).filter(ev => {
+                    const d = new Date(ev.timestamp)
+                    if (isNaN(d.getTime())) return false
+                    return allowedSet.has(toDateStr(d))
+                })
+                setFluctRawEvents(filtered)
+
+                // Đếm số lượt theo từng người thao tác trong các ngày đã chọn
+                const perfCounts = new Map<string, number>()
+                const perfMeta = new Map<string, FluctuationPerformer>()
+                ;(res.performers || []).forEach(p => perfMeta.set(p.id, p))
+                filtered.forEach(ev => {
+                    if (ev.performedBy?.id) {
+                        const pid = ev.performedBy.id
+                        perfCounts.set(pid, (perfCounts.get(pid) || 0) + 1)
+                        if (!perfMeta.has(pid)) perfMeta.set(pid, ev.performedBy)
+                    }
+                })
+                const performerList = Array.from(perfCounts.entries())
+                    .map(([pid, count]) => ({
+                        ...(perfMeta.get(pid) || { id: pid, name: 'Nhân sự', email: '' }),
+                        eventsCount: count,
+                    }))
+                    .sort((a, b) => b.eventsCount - a.eventsCount)
+                setFluctPerformers(performerList)
+                setFluctPerformerId(prev =>
+                    prev === 'all' || performerList.some(p => p.id === prev) ? prev : 'all'
+                )
+            } catch (err) {
+                console.error('Error loading daily fluctuation for workload:', err)
+                if (!cancelled) {
+                    setFluctRawEvents([])
+                    setFluctPerformers([])
+                }
+            } finally {
+                if (!cancelled) setLoadingFluctSummaries(false)
+            }
+        }
+
+        fetchFluctuations()
+        return () => {
+            cancelled = true
+        }
+    }, [systemCode, activeSourceTab, fluctDates])
+
+    // Tổng hợp số liệu biến động theo ngày + theo nhóm biến động (scope)
+    const fluctSummaries = useMemo<LinkedDailyFluctuationSummary[]>(() => {
+        if (fluctRawEvents.length === 0 || fluctDates.length === 0) return []
+
+        const SCOPE_LABELS: Record<DailyFluctuationScope, string> = {
+            all: 'Mọi biến động',
+            increase: 'Tăng / Nhập',
+            decrease: 'Giảm / Xuất / Xóa',
+            position: 'Thay đổi vị trí',
+        }
+
+        const matchesScope = (ev: FluctuationEvent, scope: DailyFluctuationScope): boolean => {
+            if (scope === 'all') return true
+            if (scope === 'increase') {
+                return ev.category === 'create' || ev.category === 'adjust_up' || ev.category === 'adjust_mixed'
+            }
+            if (scope === 'decrease') {
+                return (
+                    ev.category === 'adjust_down' ||
+                    ev.category === 'export' ||
+                    ev.category === 'delete' ||
+                    ev.category === 'adjust_mixed'
+                )
+            }
+            if (scope === 'position') {
+                return (
+                    ev.category === 'position_assign' ||
+                    ev.category === 'position_unassign' ||
+                    ev.category === 'position_replace'
+                )
+            }
+            return true
+        }
+
+        const selectedPerformer =
+            fluctPerformerId !== 'all'
+                ? fluctPerformers.find(p => p.id === fluctPerformerId) || null
+                : null
+
+        const scopedEvents = fluctRawEvents.filter(ev => {
+            if (!matchesScope(ev, fluctScope)) return false
+            if (fluctPerformerId !== 'all') {
+                return ev.performedBy?.id === fluctPerformerId
+            }
+            return true
+        })
+        if (scopedEvents.length === 0) return []
+
+        const buildFluctSummary = (
+            subset: FluctuationEvent[],
+            dateKey: string,
+            dateLabel: string
+        ): LinkedDailyFluctuationSummary => {
+            const touchedPositions = new Set<string>()
+            const touchedLots = new Set<string>()
+            let packageQty = 0
+            let kgQty = 0
+            let totalWeightKg = 0
+            const packageUnitCounts: Record<string, number> = {}
+
+            subset.forEach(ev => {
+                if (ev.lotId || ev.lotCode) touchedLots.add(ev.lotId || ev.lotCode)
+                if (Array.isArray(ev.positions)) {
+                    ev.positions.forEach(p => p && touchedPositions.add(p))
+                }
+                if (ev.positionDetail?.positionCode) {
+                    touchedPositions.add(ev.positionDetail.positionCode)
+                }
+
+                if (Array.isArray(ev.deltas)) {
+                    ev.deltas.forEach(d => {
+                        if (fluctScope === 'increase' && d.deltaQty < 0) return
+                        if (fluctScope === 'decrease' && d.deltaQty > 0) return
+                        const q = Math.abs(Number(d.deltaQty) || 0)
+                        if (q <= 0) return
+                        const u = (d.unit || 'Thùng').trim()
+                        if (isKgUnit(u)) {
+                            kgQty += q
+                            totalWeightKg += q
+                        } else {
+                            packageQty += q
+                            const cleanU = u.replace(/\s*\([^)]*\)/g, '').trim() || 'Thùng'
+                            packageUnitCounts[cleanU] = (packageUnitCounts[cleanU] || 0) + q
+                            const w = parseUnitWeightKg(u)
+                            if (w) totalWeightKg += q * w
+                        }
+                    })
+                }
+            })
+
+            const dominantPackageUnit =
+                Object.entries(packageUnitCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || 'Thùng'
+            const dominantUnit = packageQty > 0 ? dominantPackageUnit : 'Kg'
+            const totalQty = packageQty > 0 ? packageQty : kgQty
+
+            return {
+                id: `${dateKey}_${fluctScope}_${fluctPerformerId}`,
+                action_date: dateKey,
+                date_label: dateLabel,
+                scope: fluctScope,
+                scope_label: SCOPE_LABELS[fluctScope],
+                performer_id: selectedPerformer?.id || null,
+                performer_name: selectedPerformer?.name || null,
+                events_count: subset.length,
+                positions_count: touchedPositions.size,
+                lots_count: touchedLots.size,
+                total_quantity: Math.round(totalQty * 100) / 100,
+                packages_count: packageQty > 0 ? Math.round(packageQty * 100) / 100 : 0,
+                package_unit: packageQty > 0 ? dominantPackageUnit : null,
+                kg_quantity: kgQty > 0 ? Math.round(kgQty * 100) / 100 : null,
+                unit: dominantUnit,
+                estimated_weight_kg: totalWeightKg > 0 ? Math.round(totalWeightKg) : null,
+            }
+        }
+
+        const results: LinkedDailyFluctuationSummary[] = []
+        if (fluctDates.length > 1) {
+            const sortedDates = [...fluctDates].sort()
+            const combinedKey = sortedDates.join(',')
+            const combinedLabel =
+                sortedDates.map(d => formatVNDateSlash(d).slice(0, 5)).join(' & ') +
+                '/' +
+                sortedDates[0].slice(0, 4)
+            results.push(buildFluctSummary(scopedEvents, combinedKey, combinedLabel))
+
+            const byDateMap = new Map<string, FluctuationEvent[]>()
+            scopedEvents.forEach(ev => {
+                const d = new Date(ev.timestamp)
+                const dStr = !isNaN(d.getTime()) ? toDateStr(d) : fluctDates[0]
+                const arr = byDateMap.get(dStr) || []
+                arr.push(ev)
+                byDateMap.set(dStr, arr)
+            })
+
+            Array.from(byDateMap.keys())
+                .sort((a, b) => b.localeCompare(a))
+                .forEach(dStr => {
+                    const sub = byDateMap.get(dStr) || []
+                    if (sub.length > 0) {
+                        results.push(buildFluctSummary(sub, dStr, formatVNDateSlash(dStr)))
+                    }
+                })
+        } else {
+            results.push(
+                buildFluctSummary(scopedEvents, fluctDates[0], formatVNDateSlash(fluctDates[0]))
+            )
+        }
+
+        return results
+    }, [fluctRawEvents, fluctDates, fluctScope, fluctPerformerId, fluctPerformers])
+
+    // Fetch Operation History (/operation-history) directly from audit_logs (matching getGlobalAuditLogs)
+    useEffect(() => {
+        if (!systemCode || activeSourceTab !== 'operation_history' || opHistDates.length === 0)
+            return
+        let cancelled = false
+
+        const fetchOperationHistory = async () => {
+            setLoadingOpHistSummaries(true)
+            try {
+                const sorted = [...opHistDates].sort()
+                const minDate = sorted[0]
+                const maxDate = sorted[sorted.length - 1]
+                const allowedSet = new Set(sorted)
+                const startIso = new Date(`${minDate}T00:00:00`).toISOString()
+                const endIso = new Date(`${maxDate}T23:59:59.999`).toISOString()
+
+                const allLogs: Array<{
+                    id: string
+                    created_at: string
+                    table_name: string
+                    changed_by: string | null
+                }> = []
+                const pageSize = 1000
+                let from = 0
+                while (from < 10000) {
+                    const { data, error } = await (supabase as any)
+                        .from('audit_logs')
+                        .select('id, created_at, table_name, changed_by')
+                        .or(`system_code.eq.${systemCode},system_code.is.null`)
+                        .gte('created_at', startIso)
+                        .lte('created_at', endIso)
+                        .order('created_at', { ascending: false })
+                        .range(from, from + pageSize - 1)
+
+                    if (error) throw error
+                    const batch = Array.isArray(data) ? data : []
+                    allLogs.push(...batch)
+                    if (batch.length < pageSize) break
+                    from += pageSize
+                }
+
+                if (cancelled) return
+
+                const filtered = allLogs.filter(log => {
+                    const d = new Date(log.created_at)
+                    if (isNaN(d.getTime())) return false
+                    return allowedSet.has(toDateStr(d))
+                })
+                setOpHistRawLogs(filtered)
+
+                const counts = new Map<string, number>()
+                filtered.forEach(log => {
+                    if (log.changed_by) {
+                        counts.set(log.changed_by, (counts.get(log.changed_by) || 0) + 1)
+                    }
+                })
+                const userIds = Array.from(counts.keys())
+                const profileMap = new Map<string, { full_name?: string; email?: string }>()
+                if (userIds.length > 0) {
+                    const { data: profiles } = await (supabase as any)
+                        .from('user_profiles')
+                        .select('id, full_name, email')
+                        .in('id', userIds)
+                    if (Array.isArray(profiles)) {
+                        profiles.forEach((p: any) => profileMap.set(p.id, p))
+                    }
+                }
+
+                if (cancelled) return
+
+                const perfList = userIds
+                    .map(uid => {
+                        const prof = profileMap.get(uid)
+                        return {
+                            id: uid,
+                            name: prof?.full_name || prof?.email || 'Nhân sự',
+                            email: prof?.email || '',
+                            count: counts.get(uid) || 0,
+                        }
+                    })
+                    .sort((a, b) => b.count - a.count)
+
+                setOpHistPerformers(perfList)
+                setOpHistPerformerId(prev =>
+                    prev === 'all' || perfList.some(p => p.id === prev) ? prev : 'all'
+                )
+            } catch (err) {
+                console.error('Error loading operation history for workload:', err)
+                if (!cancelled) {
+                    setOpHistRawLogs([])
+                    setOpHistPerformers([])
+                }
+            } finally {
+                if (!cancelled) setLoadingOpHistSummaries(false)
+            }
+        }
+
+        fetchOperationHistory()
+        return () => {
+            cancelled = true
+        }
+    }, [systemCode, activeSourceTab, opHistDates])
+
+    const opHistSummaries = useMemo<LinkedOperationHistorySummary[]>(() => {
+        if (opHistRawLogs.length === 0 || opHistDates.length === 0) return []
+
+        const GROUP_LABELS: Record<OperationHistoryGroup, string> = {
+            all: 'Tất cả thao tác',
+            importExport: 'Nhập/Xuất tạm',
+            lots: 'LOT (Nhập/Xuất)',
+            warehouse: 'Thao tác trong kho',
+            others: 'Công việc / Khác',
+        }
+
+        const classifyTable = (tableName: string): Exclude<OperationHistoryGroup, 'all'> => {
+            if (['inbound_orders', 'outbound_orders', 'delivery_journal'].includes(tableName)) {
+                return 'importExport'
+            }
+            if (['lots', 'lot_items'].includes(tableName)) {
+                return 'lots'
+            }
+            if (['positions', 'locations', 'warehouses', 'export_tasks'].includes(tableName)) {
+                return 'warehouse'
+            }
+            return 'others'
+        }
+
+        const selectedPerformer =
+            opHistPerformerId !== 'all'
+                ? opHistPerformers.find(p => p.id === opHistPerformerId) || null
+                : null
+
+        const scopedLogs = opHistRawLogs.filter(log => {
+            if (opHistPerformerId !== 'all' && log.changed_by !== opHistPerformerId) return false
+            if (opHistGroup !== 'all' && classifyTable(log.table_name) !== opHistGroup) return false
+            return true
+        })
+
+        if (scopedLogs.length === 0) return []
+
+        const buildOpSummary = (
+            subset: typeof scopedLogs,
+            dateKey: string,
+            dateLabel: string
+        ): LinkedOperationHistorySummary => {
+            let importExportCount = 0
+            let lotsCount = 0
+            let warehouseCount = 0
+            let othersCount = 0
+            subset.forEach(log => {
+                const g = classifyTable(log.table_name)
+                if (g === 'importExport') importExportCount++
+                else if (g === 'lots') lotsCount++
+                else if (g === 'warehouse') warehouseCount++
+                else othersCount++
+            })
+            return {
+                id: `${dateKey}_${opHistGroup}_${opHistPerformerId}`,
+                action_date: dateKey,
+                date_label: dateLabel,
+                group: opHistGroup,
+                group_label: GROUP_LABELS[opHistGroup],
+                performer_id: selectedPerformer?.id || null,
+                performer_name: selectedPerformer?.name || null,
+                operations_count: subset.length,
+                import_export_count: importExportCount,
+                lots_count: lotsCount,
+                warehouse_count: warehouseCount,
+                others_count: othersCount,
+            }
+        }
+
+        const results: LinkedOperationHistorySummary[] = []
+        if (opHistDates.length > 1) {
+            const sortedDates = [...opHistDates].sort()
+            const combinedKey = sortedDates.join(',')
+            const combinedLabel =
+                sortedDates.map(d => formatVNDateSlash(d).slice(0, 5)).join(' & ') +
+                '/' +
+                sortedDates[0].slice(0, 4)
+            results.push(buildOpSummary(scopedLogs, combinedKey, combinedLabel))
+
+            const byDateMap = new Map<string, typeof scopedLogs>()
+            scopedLogs.forEach(log => {
+                const d = new Date(log.created_at)
+                const dStr = !isNaN(d.getTime()) ? toDateStr(d) : opHistDates[0]
+                const arr = byDateMap.get(dStr) || []
+                arr.push(log)
+                byDateMap.set(dStr, arr)
+            })
+            Array.from(byDateMap.keys())
+                .sort((a, b) => b.localeCompare(a))
+                .forEach(dStr => {
+                    const sub = byDateMap.get(dStr) || []
+                    if (sub.length > 0) {
+                        results.push(buildOpSummary(sub, dStr, formatVNDateSlash(dStr)))
+                    }
+                })
+        } else {
+            results.push(
+                buildOpSummary(scopedLogs, opHistDates[0], formatVNDateSlash(opHistDates[0]))
+            )
+        }
+        return results
+    }, [opHistRawLogs, opHistDates, opHistGroup, opHistPerformerId, opHistPerformers])
+
     // Filtered lists
     const filteredExportOrders = useMemo(() => {
         const q = searchExportOrder.trim().toLowerCase()
@@ -996,18 +1524,24 @@ export default function WorkloadMetricsSection({
         )
     }, [outboundOrders, searchOutbound])
 
-    // Công việc Thống kê: số phiếu & số dòng dữ liệu lấy trực tiếp từ phiếu nhập + phiếu xuất kế toán đã gắn
+    // Công việc Thống kê: số phiếu lấy từ nhập/xuất; số dòng dữ liệu = dòng phiếu + dòng biến động ngày; số thao tác chỉ lấy từ Lịch sử thao tác
     const syncStatisticsDocuments = (metrics: WorkloadMetrics): WorkloadMetrics => {
         if (!isStatistics) return metrics
         const inbound = metrics.linked_inbound_orders || []
         const outbound = metrics.linked_outbound_orders || []
+        const fluctuations = metrics.linked_daily_fluctuations || []
+        const fluctRows = fluctuations.reduce(
+            (s, f) => s + (Number(f.events_count) || 0),
+            0
+        )
         return {
             ...metrics,
             documents_count: inbound.length + outbound.length,
-            data_rows_count: [...inbound, ...outbound].reduce(
-                (s, o) => s + (o.items_count || 0),
-                0
-            ),
+            data_rows_count:
+                [...inbound, ...outbound].reduce(
+                    (s, o) => s + (o.items_count || 0),
+                    0
+                ) + fluctRows,
         }
     }
 
@@ -1090,6 +1624,38 @@ export default function WorkloadMetricsSection({
             linked_approved_assignments: nextLinked,
         })
         onChange(nextMetrics)
+    }
+
+    const handleToggleDailyFluctuation = (summary: LinkedDailyFluctuationSummary) => {
+        const current = Array.isArray(value.linked_daily_fluctuations)
+            ? value.linked_daily_fluctuations
+            : []
+        const exists = current.some(s => s.id === summary.id)
+        const nextLinked = exists
+            ? current.filter(s => s.id !== summary.id)
+            : [...current, summary]
+
+        const nextMetrics = recalculateWorkloadFromLinkedSources({
+            ...value,
+            linked_daily_fluctuations: nextLinked,
+        })
+        onChange(syncStatisticsDocuments(nextMetrics))
+    }
+
+    const handleToggleOperationHistory = (summary: LinkedOperationHistorySummary) => {
+        const current = Array.isArray(value.linked_operation_histories)
+            ? value.linked_operation_histories
+            : []
+        const exists = current.some(s => s.id === summary.id)
+        const nextLinked = exists
+            ? current.filter(s => s.id !== summary.id)
+            : [...current, summary]
+
+        const nextMetrics = recalculateWorkloadFromLinkedSources({
+            ...value,
+            linked_operation_histories: nextLinked,
+        })
+        onChange(syncStatisticsDocuments(nextMetrics))
     }
 
     const updateNumericField = (
@@ -1178,12 +1744,27 @@ export default function WorkloadMetricsSection({
     const outboundCount = value.linked_outbound_orders?.length || 0
     const lotSummaryCount = value.linked_lot_summaries?.length || 0
     const assignmentCount = value.linked_approved_assignments?.length || 0
+    const fluctuationCount = value.linked_daily_fluctuations?.length || 0
+    const operationHistoryCount = value.linked_operation_histories?.length || 0
 
-    // Tổng số dòng dữ liệu của các phiếu nhập/xuất kế toán đã gắn
-    const autoRowsCount = [
+    // Tổng số dòng dữ liệu (dòng phiếu + dòng biến động ngày) và số thao tác (chỉ từ Lịch sử thao tác)
+    const autoOrderRowsCount = [
         ...(value.linked_inbound_orders || []),
         ...(value.linked_outbound_orders || []),
     ].reduce((s, o) => s + (o.items_count || 0), 0)
+    const autoFluctPositionsCount = (value.linked_daily_fluctuations || []).reduce(
+        (s, f) => s + (Number(f.positions_count) || 0),
+        0
+    )
+    const autoFluctRowsCount = (value.linked_daily_fluctuations || []).reduce(
+        (s, f) => s + (Number(f.events_count) || 0),
+        0
+    )
+    const autoOpHistOpsCount = (value.linked_operation_histories || []).reduce(
+        (s, op) => s + (Number(op.operations_count) || 0),
+        0
+    )
+    const autoRowsCount = autoOrderRowsCount + autoFluctRowsCount
 
     const manualHasData =
         (Number(value.positions_count) || 0) > 0 ||
@@ -1193,14 +1774,17 @@ export default function WorkloadMetricsSection({
         (Number(value.containers_count) || 0) > 0 ||
         (Number(value.hours_spent) || 0) > 0 ||
         (Number(value.documents_count) || 0) > 0 ||
-        (Number(value.data_rows_count) || 0) > 0
+        (Number(value.data_rows_count) || 0) > 0 ||
+        (Number(value.operations_count) || 0) > 0
 
     const distinctSourcesCount =
         (exportCount > 0 ? 1 : 0) +
         (inboundCount > 0 ? 1 : 0) +
         (outboundCount > 0 ? 1 : 0) +
         (lotSummaryCount > 0 ? 1 : 0) +
-        (assignmentCount > 0 ? 1 : 0)
+        (assignmentCount > 0 ? 1 : 0) +
+        (fluctuationCount > 0 ? 1 : 0) +
+        (operationHistoryCount > 0 ? 1 : 0)
 
     const hasAnyLinked = distinctSourcesCount > 0
 
@@ -1266,6 +1850,30 @@ export default function WorkloadMetricsSection({
             badgeInactiveColor: 'bg-blue-600 text-white',
         },
         {
+            id: 'daily_fluctuation' as const,
+            title: 'Biến động theo ngày',
+            sub: '/reports/lot-history',
+            icon: Activity,
+            iconColor: 'text-orange-600',
+            activeClass:
+                'bg-orange-600 text-white border-orange-600 shadow-md ring-2 ring-orange-200',
+            badgeCount: fluctuationCount,
+            badgeActiveColor: 'bg-white text-orange-700',
+            badgeInactiveColor: 'bg-orange-600 text-white',
+        },
+        {
+            id: 'operation_history' as const,
+            title: 'Lịch sử thao tác',
+            sub: '/operation-history',
+            icon: Clock,
+            iconColor: 'text-green-600',
+            activeClass:
+                'bg-green-600 text-white border-green-600 shadow-md ring-2 ring-green-200',
+            badgeCount: operationHistoryCount,
+            badgeActiveColor: 'bg-white text-green-700',
+            badgeInactiveColor: 'bg-green-600 text-white',
+        },
+        {
             id: 'manual_entry' as const,
             title: 'Nhập tay',
             sub: 'Không cần nguồn dữ liệu',
@@ -1284,13 +1892,15 @@ export default function WorkloadMetricsSection({
     const kg = Number(value.weight_kg) || 0
     const pkgs = Number(value.packages_count) || 0
     const docs = Number(value.documents_count) || 0
+    const ops = Number(value.operations_count) || 0
 
     const hasSummaryData =
         pos > 0 ||
         conts > 0 ||
         kg > 0 ||
         pkgs > 0 ||
-        (Number(value.documents_count) || 0) > 0 ||
+        docs > 0 ||
+        ops > 0 ||
         (Number(value.data_rows_count) || 0) > 0 ||
         !!value.difficulty ||
         hasAnyLinked
@@ -1317,11 +1927,11 @@ export default function WorkloadMetricsSection({
                         />
                         {inboundCount + outboundCount > 0 ? (
                             <div className="text-[10px] font-semibold text-sky-700 mt-0.5 leading-snug">
-                                Tự động: {inboundCount} phiếu nhập + {outboundCount} phiếu xuất
+                                Tự động: {inboundCount} nhập + {outboundCount} xuất
                             </div>
                         ) : (
                             <div className="text-[10px] font-medium text-stone-500 mt-0.5 leading-snug">
-                                Đếm phiếu đã hoàn thành trong ca
+                                Đếm phiếu nhập / xuất kế toán
                             </div>
                         )}
                     </div>
@@ -1345,6 +1955,10 @@ export default function WorkloadMetricsSection({
                             <div className="text-[10px] font-semibold text-indigo-600 mt-0.5">
                                 Gốc: {value.base_positions_count} ({value.quantity_factor_label})
                             </div>
+                        ) : autoFluctRowsCount > 0 ? (
+                            <div className="text-[10px] font-semibold text-orange-700 mt-0.5">
+                                Biến động: {autoFluctRowsCount.toLocaleString('vi-VN')} dòng
+                            </div>
                         ) : null}
                     </div>
                 )}
@@ -1367,12 +1981,21 @@ export default function WorkloadMetricsSection({
                         />
                         {autoRowsCount > 0 ? (
                             <div className="text-[10px] font-semibold text-sky-700 mt-0.5 leading-snug">
-                                Tự động: {autoRowsCount.toLocaleString('vi-VN')} dòng trong{' '}
-                                {inboundCount + outboundCount} phiếu
+                                Tự động:{' '}
+                                {[
+                                    autoOrderRowsCount > 0
+                                        ? `${autoOrderRowsCount.toLocaleString('vi-VN')} dòng (${inboundCount + outboundCount} phiếu)`
+                                        : null,
+                                    autoFluctRowsCount > 0
+                                        ? `${autoFluctRowsCount.toLocaleString('vi-VN')} dòng biến động`
+                                        : null,
+                                ]
+                                    .filter(Boolean)
+                                    .join(' + ')}
                             </div>
                         ) : (
                             <div className="text-[10px] font-medium text-stone-500 mt-0.5 leading-snug">
-                                Tổng dòng trong các phiếu đã nhập
+                                Tổng dòng phiếu / biến động ngày
                             </div>
                         )}
                     </div>
@@ -1446,39 +2069,95 @@ export default function WorkloadMetricsSection({
                     ) : null}
                 </div>
 
-                <div className="bg-white p-2.5 rounded-xl border border-stone-200">
-                    <label className="text-[10px] font-bold uppercase text-stone-500 flex items-center gap-1">
-                        <Truck size={11} className="text-rose-600" />
-                        Số Cont Xuất/Nhập
-                    </label>
-                    <input
-                        type="number"
-                        min={0}
-                        step="0.5"
-                        value={value.containers_count ?? ''}
-                        onChange={e => updateNumericField('containers_count', e.target.value)}
-                        placeholder="VD: 1"
-                        className="w-full mt-1 text-sm font-black text-stone-900 outline-hidden border-b border-transparent focus:border-indigo-500"
-                    />
-                </div>
+                {isStatistics ? (
+                    <div className="bg-white p-2.5 rounded-xl border border-orange-300 ring-1 ring-orange-100">
+                        <label className="text-[10px] font-bold uppercase text-orange-700 flex items-center gap-1">
+                            <Activity size={11} className="text-orange-600" />
+                            Số Thao Tác (Lượt)
+                        </label>
+                        <input
+                            type="number"
+                            min={0}
+                            value={value.operations_count ?? ''}
+                            onChange={e =>
+                                updateNumericField('operations_count', e.target.value, false)
+                            }
+                            placeholder="VD: 114"
+                            className="w-full mt-1 text-sm font-black text-orange-950 outline-hidden border-b border-transparent focus:border-orange-500"
+                        />
+                        {autoOpHistOpsCount > 0 ? (
+                            <div className="text-[10px] font-semibold text-orange-700 mt-0.5 leading-snug">
+                                Tự động: {autoOpHistOpsCount.toLocaleString('vi-VN')} thao tác (/operation-history)
+                            </div>
+                        ) : (
+                            <div className="text-[10px] font-medium text-stone-500 mt-0.5 leading-snug">
+                                Lấy từ Lịch sử thao tác (/operation-history)
+                            </div>
+                        )}
+                    </div>
+                ) : (
+                    <div className="bg-white p-2.5 rounded-xl border border-stone-200">
+                        <label className="text-[10px] font-bold uppercase text-stone-500 flex items-center gap-1">
+                            <Truck size={11} className="text-rose-600" />
+                            Số Cont Xuất/Nhập
+                        </label>
+                        <input
+                            type="number"
+                            min={0}
+                            step="0.5"
+                            value={value.containers_count ?? ''}
+                            onChange={e => updateNumericField('containers_count', e.target.value)}
+                            placeholder="VD: 1"
+                            className="w-full mt-1 text-sm font-black text-stone-900 outline-hidden border-b border-transparent focus:border-indigo-500"
+                        />
+                    </div>
+                )}
 
-                <div className="bg-white p-2.5 rounded-xl border border-stone-200">
-                    <label className="text-[10px] font-bold uppercase text-stone-500 flex items-center gap-1">
-                        <Clock size={11} className="text-purple-600" />
-                        Số Giờ Thực Hiện
-                    </label>
-                    <input
-                        type="number"
-                        min={0}
-                        step="0.5"
-                        value={value.hours_spent ?? ''}
-                        onChange={e =>
-                            updateNumericField('hours_spent', e.target.value, false)
-                        }
-                        placeholder="VD: 3.5"
-                        className="w-full mt-1 text-sm font-black text-stone-900 outline-hidden border-b border-transparent focus:border-indigo-500"
-                    />
-                </div>
+                {isStatistics ? (
+                    <div className="bg-white p-2.5 rounded-xl border border-amber-300 ring-1 ring-amber-100">
+                        <label className="text-[10px] font-bold uppercase text-amber-700 flex items-center gap-1">
+                            <MapPin size={11} className="text-amber-600" />
+                            Số Vị Trí Biến Động
+                        </label>
+                        <input
+                            type="number"
+                            min={0}
+                            value={value.positions_count ?? ''}
+                            onChange={e =>
+                                updateNumericField('positions_count', e.target.value, false)
+                            }
+                            placeholder="VD: 56"
+                            className="w-full mt-1 text-sm font-black text-amber-950 outline-hidden border-b border-transparent focus:border-amber-500"
+                        />
+                        {autoFluctPositionsCount > 0 ? (
+                            <div className="text-[10px] font-semibold text-amber-700 mt-0.5 leading-snug">
+                                Tự động: {autoFluctPositionsCount.toLocaleString('vi-VN')} vị trí biến động
+                            </div>
+                        ) : (
+                            <div className="text-[10px] font-medium text-stone-500 mt-0.5 leading-snug">
+                                Số vị trí chạm tới trong ca
+                            </div>
+                        )}
+                    </div>
+                ) : (
+                    <div className="bg-white p-2.5 rounded-xl border border-stone-200">
+                        <label className="text-[10px] font-bold uppercase text-stone-500 flex items-center gap-1">
+                            <Clock size={11} className="text-purple-600" />
+                            Số Giờ Thực Hiện
+                        </label>
+                        <input
+                            type="number"
+                            min={0}
+                            step="0.5"
+                            value={value.hours_spent ?? ''}
+                            onChange={e =>
+                                updateNumericField('hours_spent', e.target.value, false)
+                            }
+                            placeholder="VD: 3.5"
+                            className="w-full mt-1 text-sm font-black text-stone-900 outline-hidden border-b border-transparent focus:border-indigo-500"
+                        />
+                    </div>
+                )}
             </div>
 
             {/* Quantity Multiplier / Fraction Adjustment Bar (1/3, 1/2, 2/3, x1, x1.5, x2, x3) + Clear Explanation Note */}
@@ -1593,7 +2272,7 @@ export default function WorkloadMetricsSection({
                         </div>
                         {isExpanded ? (
                             <p className="text-[11px] text-stone-500 line-clamp-1">
-                                Gắn số liệu thực tế từ Lệnh xuất kho, Nhập/Xuất kế toán, Số LOT tạo, Duyệt gán vị trí xe nâng hoặc tự nhập tay
+                                Gắn số liệu thực tế từ Lệnh xuất kho, Nhập/Xuất kế toán, Số LOT tạo, Duyệt gán vị trí, Biến động theo ngày hoặc tự nhập tay
                             </p>
                         ) : (
                             <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px]">
@@ -1610,6 +2289,9 @@ export default function WorkloadMetricsSection({
                                             )}
                                             {pkgs > 0 && (
                                                 <span>• <b>{pkgs} {value.package_unit || 'Thùng'}</b></span>
+                                            )}
+                                            {ops > 0 && (
+                                                <span>• <b className="text-orange-700">⚡ {ops.toLocaleString('vi-VN')} thao tác</b></span>
                                             )}
                                             {docs > 0 && (
                                                 <span>• <b className="text-sky-700">📄 {docs.toLocaleString('vi-VN')} phiếu</b></span>
@@ -1769,7 +2451,7 @@ export default function WorkloadMetricsSection({
                 {/* CỘT PHẢI (md:col-span-8 lg:col-span-9): CHI TIẾT & BẢNG CHỌN NGUỒN ĐANG ACTIVE */}
                 <div className="md:col-span-8 lg:col-span-9 space-y-3 min-w-0">
 
-            {/* Active Linked Proof Badges (All 5 Sources) */}
+            {/* Active Linked Proof Badges (All 7 Sources) */}
             <ActiveLinkedProofBadges
                 value={value}
                 exportCount={exportCount}
@@ -1777,11 +2459,15 @@ export default function WorkloadMetricsSection({
                 outboundCount={outboundCount}
                 lotSummaryCount={lotSummaryCount}
                 assignmentCount={assignmentCount}
+                fluctuationCount={fluctuationCount}
+                operationHistoryCount={operationHistoryCount}
                 handleToggleExportOrder={handleToggleExportOrder}
                 handleToggleInboundOrder={handleToggleInboundOrder}
                 handleToggleOutboundOrder={handleToggleOutboundOrder}
                 handleToggleLotSummary={handleToggleLotSummary}
                 handleToggleApprovedAssignment={handleToggleApprovedAssignment}
+                handleToggleDailyFluctuation={handleToggleDailyFluctuation}
+                handleToggleOperationHistory={handleToggleOperationHistory}
             />
 
             <ProofSourceOrderPickers
@@ -1828,6 +2514,34 @@ export default function WorkloadMetricsSection({
                 loadingAssignSummaries={loadingAssignSummaries}
                 assignSummaries={assignSummaries}
                 handleToggleApprovedAssignment={handleToggleApprovedAssignment}
+                fluctDates={fluctDates}
+                fluctDateInput={fluctDateInput}
+                setFluctDateInput={setFluctDateInput}
+                fluctScope={fluctScope}
+                setFluctScope={setFluctScope}
+                fluctPerformerId={fluctPerformerId}
+                setFluctPerformerId={setFluctPerformerId}
+                fluctPerformers={fluctPerformers}
+                handleToggleFluctDate={handleToggleFluctDate}
+                handleAddFluctDate={handleAddFluctDate}
+                handleRemoveFluctDate={handleRemoveFluctDate}
+                loadingFluctSummaries={loadingFluctSummaries}
+                fluctSummaries={fluctSummaries}
+                handleToggleDailyFluctuation={handleToggleDailyFluctuation}
+                opHistDates={opHistDates}
+                opHistDateInput={opHistDateInput}
+                setOpHistDateInput={setOpHistDateInput}
+                opHistGroup={opHistGroup}
+                setOpHistGroup={setOpHistGroup}
+                opHistPerformerId={opHistPerformerId}
+                setOpHistPerformerId={setOpHistPerformerId}
+                opHistPerformers={opHistPerformers}
+                handleToggleOpHistDate={handleToggleOpHistDate}
+                handleAddOpHistDate={handleAddOpHistDate}
+                handleRemoveOpHistDate={handleRemoveOpHistDate}
+                loadingOpHistSummaries={loadingOpHistSummaries}
+                opHistSummaries={opHistSummaries}
+                handleToggleOperationHistory={handleToggleOperationHistory}
                 manualMetricInputs={manualMetricInputs}
             />
                 </div>

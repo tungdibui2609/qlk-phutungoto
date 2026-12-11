@@ -1,10 +1,16 @@
-import { fetchAffixTagSet, resolveDisplayProductName } from '@/lib/productNameResolver'
+import { resolveDisplayProductName } from '@/lib/productNameResolver'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { supabase } from '@/lib/supabaseClient'
 import { Database } from '@/lib/database.types'
 import { useSystem } from '@/contexts/SystemContext'
 import { useToast } from '@/components/ui/ToastProvider'
 import { extractProductCategories } from '@/lib/productCategory'
+import {
+    readWarehouseMapCache,
+    writeWarehouseMapCache,
+    patchWarehouseMapBoxLabelsCache,
+    type WarehouseMapSnapshot
+} from '@/lib/warehouseMapCache'
 
 type Position = Database['public']['Tables']['positions']['Row']
 type Zone = Database['public']['Tables']['zones']['Row']
@@ -77,6 +83,7 @@ function normalizeLightBoxLabel(bl: any) {
 export function useWarehouseData() {
     const { systemType } = useSystem()
     const { showToast } = useToast()
+    void showToast
 
     const [positions, setPositions] = useState<PositionWithZone[]>([])
     const [zones, setZones] = useState<Zone[]>([])
@@ -93,6 +100,7 @@ export function useWarehouseData() {
 
     const [session, setSession] = useState<any>(null)
     const lastUserIdRef = useRef<string | null>(null)
+    const lastSystemTypeRef = useRef<string | null>(null)
     const affixTagSetRef = useRef<Set<string>>(new Set())
 
     // Auth Session Check
@@ -220,10 +228,270 @@ export function useWarehouseData() {
     const hasInitializedCollapsedRef = useRef(false)
     const isFetchingRef = useRef(false)
     const pendingRefetchRef = useRef(false)
+    const activeSystemRef = useRef<string | null>(systemType)
+    activeSystemRef.current = systemType
+    const boxLabelsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const boxLabelsAbortRef = useRef<AbortController | null>(null)
+
+    const positionsRef = useRef<PositionWithZone[]>([])
+    positionsRef.current = positions
+
+    const lotInfoRef = useRef<Record<string, any>>({})
+    lotInfoRef.current = lotInfo
 
     useEffect(() => {
         hasInitializedCollapsedRef.current = false
+        if (boxLabelsTimerRef.current) {
+            clearTimeout(boxLabelsTimerRef.current)
+            boxLabelsTimerRef.current = null
+        }
+        if (boxLabelsAbortRef.current) {
+            boxLabelsAbortRef.current.abort()
+            boxLabelsAbortRef.current = null
+        }
     }, [systemType])
+
+    useEffect(() => {
+        return () => {
+            if (boxLabelsTimerRef.current) clearTimeout(boxLabelsTimerRef.current)
+            if (boxLabelsAbortRef.current) boxLabelsAbortRef.current.abort()
+        }
+    }, [])
+
+    const applyMapSnapshot = useCallback((
+        payload: {
+            positions: PositionWithZone[]
+            zones: Zone[]
+            layouts: ZoneLayout[]
+            lots: any[]
+            productsById: Record<string, any>
+            productionsById: Record<string, any>
+            pendingExportItems: Array<{ position_id: string | null; lot_id: string | null }>
+            boxLabelsByLotId?: Record<string, any[]>
+        }
+    ) => {
+        const posWithZone = payload.positions || []
+        const zoneData = payload.zones || []
+        const layoutData = payload.layouts || []
+        const lotsData = payload.lots || []
+        const productsById = payload.productsById || {}
+        const productionsById = payload.productionsById || {}
+        const incomingBoxLabels = payload.boxLabelsByLotId
+        const existingLotInfo = lotInfoRef.current
+
+        const lotInfoMap: Record<string, any> = {}
+        lotsData.forEach((rawLot: any) => {
+            const directProduct = rawLot.products || (rawLot.product_id ? productsById[rawLot.product_id] : null)
+            const rawLotItems = Array.isArray(rawLot.lot_items) ? rawLot.lot_items : []
+            const hydratedLotItems = rawLotItems.map((item: any) => ({
+                ...item,
+                products: item.products || (item.product_id ? productsById[item.product_id] : null)
+            }))
+            const hydratedProduction = rawLot.productions || (rawLot.production_id ? productionsById[rawLot.production_id] : null)
+            const l = {
+                ...rawLot,
+                products: directProduct,
+                lot_items: hydratedLotItems,
+                productions: hydratedProduction
+            }
+
+            const lotItems = l.lot_items || []
+            const allTags = l.lot_tags || []
+            let items: any[] = []
+            let accumulatedTags: string[] = []
+
+            if (lotItems.length > 0) {
+                items = lotItems.map((item: any) => {
+                    const itemTags = allTags
+                        .filter((t: any) => t.lot_item_id === item.id)
+                        .map((t: any) => t.tag.replace(/@/g, item.products?.sku || ''))
+                        .filter((t: string) => !t.startsWith('MERGED_FROM:') && !t.startsWith('MERGED_DATA:'))
+                    accumulatedTags.push(...itemTags)
+                    const catInfo = extractProductCategories(item.products, item.category_id)
+
+                    return {
+                        product_name: resolveDisplayProductName(item.products?.name, itemTags.length > 0 ? itemTags : allTags.map((t: any) => t.tag), affixTagSetRef.current),
+                        sku: item.products?.sku,
+                        internal_code: item.products?.internal_code,
+                        internal_name: item.products?.internal_name,
+                        aliases: item.products?.aliases || '',
+                        unit: item.unit || item.products?.unit,
+                        quantity: item.quantity,
+                        tags: itemTags,
+                        categoryNames: catInfo.categoryNames,
+                        category_ids: catInfo.categoryIds,
+                        primary_category_id: catInfo.primary_category_id,
+                        primary_category_name: catInfo.primary_category_name
+                    } as any
+                })
+            } else if (l.products) {
+                const itemTags = allTags
+                    .map((t: any) => t.tag.replace(/@/g, l.products?.sku || ''))
+                    .filter((t: string) => !t.startsWith('MERGED_FROM:') && !t.startsWith('MERGED_DATA:'))
+                accumulatedTags.push(...itemTags)
+                const catInfo = extractProductCategories(l.products)
+
+                items = [{
+                    product_name: resolveDisplayProductName(l.products.name, itemTags.length > 0 ? itemTags : allTags.map((t: any) => t.tag), affixTagSetRef.current),
+                    sku: l.products.sku,
+                    internal_code: l.products.internal_code,
+                    internal_name: l.products.internal_name,
+                    aliases: l.products.aliases || '',
+                    unit: l.products.unit,
+                    quantity: l.quantity,
+                    tags: itemTags,
+                    categoryNames: catInfo.categoryNames,
+                    category_ids: catInfo.categoryIds,
+                    primary_category_id: catInfo.primary_category_id,
+                    primary_category_name: catInfo.primary_category_name
+                } as any]
+            }
+
+            const prodData = Array.isArray(l.productions) ? l.productions[0] : l.productions
+            const lotProdLotId = l.production_lot_id
+
+            // Lấy mã lot sản xuất trực tiếp từ FK production_lot_id trước để tối ưu hóa hiệu năng
+            let allProdLots: string[] = []
+            if (l.production_lots) {
+                const pl = l.production_lots
+                allProdLots = Array.isArray(pl)
+                    ? pl.map((x: any) => x.lot_code).filter(Boolean)
+                    : [pl.lot_code].filter(Boolean)
+            } else if (prodData?.production_lots) {
+                allProdLots = prodData.production_lots
+                    .filter((pl: any) => {
+                        if (lotProdLotId) return pl.id === lotProdLotId
+                        const lotProductIds = new Set<string>()
+                        if (lotItems.length > 0) {
+                            lotItems.forEach((item: any) => { if (item.product_id) lotProductIds.add(item.product_id) })
+                        } else if (l.product_id) {
+                            lotProductIds.add(l.product_id)
+                        }
+                        return lotProductIds.size === 0 || lotProductIds.has(pl.product_id)
+                    })
+                    .map((pl: any) => pl.lot_code)
+                    .filter(Boolean)
+            }
+
+            const preservedBoxLabels = incomingBoxLabels
+                ? (incomingBoxLabels[l.id] || [])
+                : (existingLotInfo[l.id]?.box_labels || [])
+
+            lotInfoMap[l.id] = {
+                ...l,
+                box_labels: preservedBoxLabels,
+                items,
+                tags: accumulatedTags,
+                qc_name: l.qc_info?.name,
+                supplier_name: l.suppliers?.name,
+                productions: prodData,
+                production_lot_codes: allProdLots
+            }
+        })
+
+        setPositions(posWithZone)
+        setZones(zoneData)
+        setLayouts(layoutData)
+        setLotInfo(lotInfoMap)
+
+        // Auto collapse ONLY Root Zones (Warehouses) on initial load
+        // This prevents massive DOM rendering while preserving user's expanded zones on subsequent data refreshes
+        if (!hasInitializedCollapsedRef.current) {
+            const parentZoneIds = new Set<string>()
+            zoneData.forEach((z: any) => {
+                if (!z.parent_id) {
+                    parentZoneIds.add(z.id)
+                }
+            })
+            setCollapsedZones(parentZoneIds)
+            hasInitializedCollapsedRef.current = true
+        }
+
+        const occupied = new Set<string>()
+        posWithZone.forEach(pos => {
+            if (pos.lot_id) {
+                const lot = lotInfoMap[pos.lot_id]
+                if (lot) {
+                    const totalQty = lot.items.reduce((sum: number, item: any) => sum + (item.quantity || 0), 0)
+                    if (totalQty > 0) {
+                        occupied.add(pos.id)
+                    }
+                } else {
+                    occupied.add(pos.id)
+                }
+            }
+        })
+        setOccupiedIds(occupied)
+
+        // Resolve pending export positions
+        const pendingPos = new Set<string>()
+        const pendingItems = payload.pendingExportItems || []
+        if (pendingItems.length > 0) {
+            const posIdsByLotId = new Map<string, string[]>()
+            posWithZone.forEach(p => {
+                if (p.lot_id) {
+                    const arr = posIdsByLotId.get(p.lot_id)
+                    if (arr) arr.push(p.id)
+                    else posIdsByLotId.set(p.lot_id, [p.id])
+                }
+            })
+            pendingItems.forEach((item) => {
+                if (item.position_id) {
+                    pendingPos.add(item.position_id)
+                } else if (item.lot_id) {
+                    const matched = posIdsByLotId.get(item.lot_id)
+                    if (matched) matched.forEach(id => pendingPos.add(id))
+                }
+            })
+        }
+        setPendingExportPosIds(pendingPos)
+    }, [])
+
+    const fetchBoxLabelsBackground = useCallback((targetSystem: string, userId?: string | null) => {
+        if (boxLabelsTimerRef.current) {
+            clearTimeout(boxLabelsTimerRef.current)
+            boxLabelsTimerRef.current = null
+        }
+        if (boxLabelsAbortRef.current) {
+            boxLabelsAbortRef.current.abort()
+            boxLabelsAbortRef.current = null
+        }
+
+        boxLabelsTimerRef.current = setTimeout(async () => {
+            if (activeSystemRef.current !== targetSystem) return
+            const controller = new AbortController()
+            boxLabelsAbortRef.current = controller
+            try {
+                const res = await fetch(
+                    `/api/warehouses/map-box-labels?systemCode=${encodeURIComponent(targetSystem)}`,
+                    { signal: controller.signal, cache: 'no-store' }
+                )
+                if (!res.ok) return
+                const data = await res.json()
+                if (activeSystemRef.current !== targetSystem) return
+                const boxLabelsByLotId: Record<string, any[]> = data?.boxLabelsByLotId || {}
+
+                setLotInfo(prev => {
+                    const next: Record<string, any> = {}
+                    for (const [lotId, info] of Object.entries(prev)) {
+                        next[lotId] = {
+                            ...info,
+                            box_labels: boxLabelsByLotId[lotId] || []
+                        }
+                    }
+                    return next
+                })
+
+                if (userId) {
+                    patchWarehouseMapBoxLabelsCache(userId, targetSystem, boxLabelsByLotId).catch(() => {})
+                }
+            } catch (err: any) {
+                if (err?.name !== 'AbortError') {
+                    console.warn('[Warehouse Map] Background box_labels fetch failed:', err)
+                }
+            }
+        }, 150)
+    }, [])
 
     const fetchData = useCallback(async () => {
         if (!accessToken || !systemType) return
@@ -232,241 +500,66 @@ export function useWarehouseData() {
             return
         }
         isFetchingRef.current = true
-        if (!hasInitializedCollapsedRef.current) {
+        const currentSystemCode = systemType
+        const currentUserId = session?.user?.id || null
+
+        // 1. Stale-While-Revalidate: hiển thị ngay từ IndexedDB cache nếu có
+        let hydratedFromCache = false
+        if (!hasInitializedCollapsedRef.current && currentUserId) {
+            try {
+                const cached: WarehouseMapSnapshot | null = await readWarehouseMapCache(currentUserId, currentSystemCode)
+                if (cached && activeSystemRef.current === currentSystemCode && cached.positions?.length > 0) {
+                    applyMapSnapshot(cached)
+                    setLoading(false)
+                    hydratedFromCache = true
+                }
+            } catch {
+                // Bỏ qua lỗi đọc cache
+            }
+        }
+
+        if (!hasInitializedCollapsedRef.current && !hydratedFromCache) {
             setLoading(true)
         }
         setErrorMsg(null)
 
-        async function fetchAll(table: string, filter?: (query: any) => any, customSelect = '*', limit = 5000) {
-            let allRecs: any[] = []
-            let from = 0
-            while (true) {
-                let query = supabase.from(table as any).select(customSelect).range(from, from + limit - 1)
-                if (filter) query = filter(query)
-                const { data, error } = await query
-
-                if (error) throw error
-                if (!data || data.length === 0) break
-
-                allRecs = [...allRecs, ...data]
-                if (data.length < limit) break
-                from += limit
-            }
-            return allRecs
-        }
-
-        async function fetchAllZonesPos(limit = 5000) {
-            let allRecs: any[] = []
-            let from = 0
-            while (true) {
-                const { data, error } = await supabase
-                    .from('zone_positions')
-                    .select('zone_id, position_id, positions!inner()')
-                    .eq('positions.system_type', systemType)
-                    .order('zone_id', { ascending: true })
-                    .order('position_id', { ascending: true })
-                    .range(from, from + limit - 1)
-
-                if (error) throw error
-                if (!data || data.length === 0) break
-
-                allRecs = [...allRecs, ...data]
-                if (data.length < limit) break
-                from += limit
-            }
-            return allRecs
-        }
-
         try {
-            const [posData, zoneData, zpData, layoutData, lotsData, boxLabelsData, pendingExportData] = await Promise.all([
-                fetchAll('positions', q => q.eq('system_type', systemType).order('code').order('id'), '*', 5000),
-                fetchAll('zones', q => q.eq('system_type', systemType).order('level').order('code').order('id'), '*', 5000),
-                fetchAllZonesPos(5000),
-                fetchAll('zone_layouts', q => q.order('id'), '*', 5000),
-                fetchAll('lots', q => q.eq('system_code', systemType).not('status', 'in', '("exported","Archived","archived","Đã xuất hết cho công trình")'), 'id, code, status, quantity, inbound_date, created_at, daily_seq, peeling_date, packaging_date, raw_material_date, is_locked, system_code, production_lot_id, metadata, products(id, name, sku, internal_code, internal_name, aliases, category_id, categories(id, name), product_category_rel(category_id, is_primary, categories(id, name))), lot_items(id, product_id, quantity, unit, category_id, products(id, name, sku, internal_code, internal_name, aliases, category_id, categories(id, name), product_category_rel(category_id, is_primary, categories(id, name)))), lot_tags(tag, lot_item_id), productions(code, name, production_lots(id, lot_code, product_id))', 5000) as Promise<any[]>,
-                fetchAll(
-                    'box_labels',
-                    q => q
-                        .not('lot_id', 'is', null)
-                        .eq('lots.system_code', systemType)
-                        .not('lots.status', 'in', '("exported","Archived","archived","Đã xuất hết cho công trình")')
-                        .order('id', { ascending: true }),
-                    `${BOX_LABELS_LIGHT_SELECT}, lots!inner()`,
-                    5000
-                ) as Promise<any[]>,
-                supabase.from('export_task_items').select('position_id, lot_id, export_tasks!inner(status, system_code)').eq('export_tasks.system_code', systemType).in('export_tasks.status', ['Pending', 'Processing'])
-            ])
+            // 2. Gọi 1 request same-origin duy nhất (Server gọi 127.0.0.1:64321 + loại trùng + nén gzip)
+            const res = await fetch(
+                `/api/warehouses/map-data?systemCode=${encodeURIComponent(currentSystemCode)}`,
+                { cache: 'no-store' }
+            )
 
-            // Group light box_labels by lot_id
-            const boxLabelsByLotId = new Map<string, any[]>()
-            ;(boxLabelsData || []).forEach((bl: any) => {
-                if (!bl?.lot_id) return
-                let list = boxLabelsByLotId.get(bl.lot_id)
-                if (!list) {
-                    list = []
-                    boxLabelsByLotId.set(bl.lot_id, list)
+            if (!res.ok) {
+                const errBody = await res.json().catch(() => ({}))
+                if (res.status === 401) {
+                    setErrorMsg(errBody?.error || 'Phiên đăng nhập hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.')
+                    return
                 }
-                list.push(normalizeLightBoxLabel(bl))
-            })
-
-            // Create lookup map for positions -> zone_id
-            const zpLookup: Record<string, string> = {}
-            zpData.forEach((zp: any) => {
-                if (zp.position_id && zp.zone_id) zpLookup[zp.position_id] = zp.zone_id
-            })
-
-            const posWithZone: PositionWithZone[] = (posData as any[]).map(pos => ({
-                ...pos,
-                zone_id: zpLookup[pos.id] || null
-            }))
-
-            const lotInfoMap: Record<string, any> = {};
-            (lotsData as any[]).forEach((l: any) => {
-                const lotItems = l.lot_items || []
-                const allTags = l.lot_tags || []
-                let items: any[] = []
-                let accumulatedTags: string[] = []
-
-                if (lotItems.length > 0) {
-                    items = lotItems.map((item: any) => {
-                        const itemTags = allTags
-                            .filter((t: any) => t.lot_item_id === item.id)
-                            .map((t: any) => t.tag.replace(/@/g, item.products?.sku || ''))
-                            .filter((t: string) => !t.startsWith('MERGED_FROM:') && !t.startsWith('MERGED_DATA:'))
-                        accumulatedTags.push(...itemTags)
-                        const catInfo = extractProductCategories(item.products, item.category_id)
-
-                        return {
-                            product_name: resolveDisplayProductName(item.products?.name, itemTags.length > 0 ? itemTags : allTags.map((t: any) => t.tag), affixTagSetRef.current),
-                            sku: item.products?.sku,
-                            internal_code: item.products?.internal_code,
-                            internal_name: item.products?.internal_name,
-                            aliases: item.products?.aliases || '',
-                            unit: item.unit || item.products?.unit,
-                            quantity: item.quantity,
-                            tags: itemTags,
-                            categoryNames: catInfo.categoryNames,
-                            category_ids: catInfo.categoryIds,
-                            primary_category_id: catInfo.primary_category_id,
-                            primary_category_name: catInfo.primary_category_name
-                        } as any
-                    })
-                } else if (l.products) {
-                    const itemTags = allTags
-                        .map((t: any) => t.tag.replace(/@/g, l.products?.sku || ''))
-                        .filter((t: string) => !t.startsWith('MERGED_FROM:') && !t.startsWith('MERGED_DATA:'))
-                    accumulatedTags.push(...itemTags)
-                    const catInfo = extractProductCategories(l.products)
-
-                    items = [{
-                        product_name: resolveDisplayProductName(l.products.name, itemTags.length > 0 ? itemTags : allTags.map((t: any) => t.tag), affixTagSetRef.current),
-                        sku: l.products.sku,
-                        internal_code: l.products.internal_code,
-                        internal_name: l.products.internal_name,
-                        aliases: l.products.aliases || '',
-                        unit: l.products.unit,
-                        quantity: l.quantity,
-                        tags: itemTags,
-                        categoryNames: catInfo.categoryNames,
-                        category_ids: catInfo.categoryIds,
-                        primary_category_id: catInfo.primary_category_id,
-                        primary_category_name: catInfo.primary_category_name
-                    } as any]
-                }
-
-                const prodData = Array.isArray(l.productions) ? l.productions[0] : l.productions
-                const lotProdLotId = l.production_lot_id
-
-                // Lấy mã lot sản xuất trực tiếp từ FK production_lot_id trước để tối ưu hóa hiệu năng
-                let allProdLots: string[] = []
-                if (l.production_lots) {
-                    const pl = l.production_lots
-                    allProdLots = Array.isArray(pl)
-                        ? pl.map((x: any) => x.lot_code).filter(Boolean)
-                        : [pl.lot_code].filter(Boolean)
-                } else if (prodData?.production_lots) {
-                    // Fallback cho dữ liệu legacy
-                    allProdLots = prodData.production_lots
-                        .filter((pl: any) => {
-                            if (lotProdLotId) return pl.id === lotProdLotId
-                            const lotProductIds = new Set<string>()
-                            if (lotItems.length > 0) {
-                                lotItems.forEach((item: any) => { if (item.product_id) lotProductIds.add(item.product_id) })
-                            } else if (l.product_id) {
-                                lotProductIds.add(l.product_id)
-                            }
-                            return lotProductIds.size === 0 || lotProductIds.has(pl.product_id)
-                        })
-                        .map((pl: any) => pl.lot_code)
-                        .filter(Boolean)
-                }
-
-                lotInfoMap[l.id] = {
-                    ...l,
-                    box_labels: boxLabelsByLotId.get(l.id) || [],
-                    items,
-                    tags: accumulatedTags,
-                    qc_name: l.qc_info?.name,
-                    supplier_name: l.suppliers?.name,
-                    productions: prodData,
-                    production_lot_codes: allProdLots
-                }
-            })
-
-            setPositions(posWithZone)
-            setZones(zoneData)
-            setLayouts(layoutData)
-            setLotInfo(lotInfoMap)
-
-            // Auto collapse ONLY Root Zones (Warehouses) on initial load
-            // This prevents massive DOM rendering while preserving user's expanded zones on subsequent data refreshes
-            if (!hasInitializedCollapsedRef.current) {
-                const parentZoneIds = new Set<string>()
-                zoneData.forEach((z: any) => {
-                    if (!z.parent_id) {
-                        parentZoneIds.add(z.id)
-                    }
-                })
-                setCollapsedZones(parentZoneIds)
-                hasInitializedCollapsedRef.current = true
+                throw new Error(errBody?.error || `HTTP ${res.status}`)
             }
 
-            const occupied = new Set<string>()
-            posWithZone.forEach(pos => {
-                // If it has a lot_id, it's occupied (we've cleaned orphans, but let's be safe)
-                if (pos.lot_id) {
-                    const lot = lotInfoMap[pos.lot_id]
-                    if (lot) {
-                        const totalQty = lot.items.reduce((sum: number, item: any) => sum + (item.quantity || 0), 0)
-                        if (totalQty > 0) {
-                            occupied.add(pos.id)
-                        }
-                    } else {
-                        // It has a lot_id but no lot info found? Might be orphan or still loading.
-                        // For map purposes, if it has a lot_id, let's treat it as occupied to be safe 
-                        // and show it's not available for new assignments.
-                        occupied.add(pos.id)
-                    }
-                }
-            })
-            setOccupiedIds(occupied)
+            const payload = await res.json()
+            if (activeSystemRef.current !== currentSystemCode) return
 
-            // Resolve pending export positions
-            const pendingPos = new Set<string>()
-            if (pendingExportData.data) {
-                pendingExportData.data.forEach((item: any) => {
-                    if (item.position_id) {
-                        pendingPos.add(item.position_id)
-                    } else if (item.lot_id) {
-                        posWithZone.forEach(p => {
-                            if (p.lot_id === item.lot_id) {
-                                pendingPos.add(p.id)
-                            }
-                        })
-                    }
-                })
+            applyMapSnapshot(payload)
+            setLoading(false)
+
+            // 3. Lưu cache vào IndexedDB cho lần mở sau
+            if (currentUserId) {
+                writeWarehouseMapCache(currentUserId, currentSystemCode, {
+                    positions: payload.positions || [],
+                    zones: payload.zones || [],
+                    layouts: payload.layouts || [],
+                    lots: payload.lots || [],
+                    productsById: payload.productsById || {},
+                    productionsById: payload.productionsById || {},
+                    pendingExportItems: payload.pendingExportItems || []
+                }).catch(() => {})
             }
-            setPendingExportPosIds(pendingPos)
+
+            // 4. Tải ngầm box_labels sau khi sơ đồ kho đã hiển thị (không chặn first render)
+            fetchBoxLabelsBackground(currentSystemCode, currentUserId)
 
         } catch (error: any) {
             const msg = String(error?.message || error || '')
@@ -483,7 +576,7 @@ export function useWarehouseData() {
                 console.error('Error fetching warehouse data:', error)
                 if (error?.code === 'PGRST301' || msg.includes('JWT')) {
                     setErrorMsg("Phiên đăng nhập hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.")
-                } else {
+                } else if (!hydratedFromCache) {
                     setErrorMsg(error?.message || "Lỗi không xác định khi tải dữ liệu.")
                 }
             }
@@ -497,13 +590,7 @@ export function useWarehouseData() {
                 }, 150)
             }
         }
-    }, [accessToken, systemType])
-
-    const positionsRef = useRef<PositionWithZone[]>([])
-    positionsRef.current = positions
-
-    const lotInfoRef = useRef<Record<string, any>>({})
-    lotInfoRef.current = lotInfo
+    }, [accessToken, systemType, session?.user?.id, applyMapSnapshot, fetchBoxLabelsBackground])
 
     const refreshPendingExports = useCallback(async () => {
         if (!systemType || !accessToken) return
@@ -539,12 +626,15 @@ export function useWarehouseData() {
     const hasFetchedRef = useRef(false)
     useEffect(() => {
         const currentUserId = session?.user?.id
-        if (systemType && (lastUserIdRef.current !== currentUserId)) {
+        const userChanged = lastUserIdRef.current !== currentUserId
+        const systemChanged = lastSystemTypeRef.current !== systemType
+
+        if (systemType && currentUserId && (userChanged || systemChanged)) {
             lastUserIdRef.current = currentUserId
-            if (currentUserId) {
-                hasFetchedRef.current = false
-                fetchData().then(() => { hasFetchedRef.current = true })
-            }
+            lastSystemTypeRef.current = systemType
+            hasFetchedRef.current = false
+            fetchData().then(() => { hasFetchedRef.current = true })
+            return
         }
         if (systemType && accessToken && positions.length === 0 && !loading && !hasFetchedRef.current) {
             fetchData().then(() => { hasFetchedRef.current = true })
@@ -767,4 +857,3 @@ export function useWarehouseData() {
         pendingExportPosIds // export pending state
     }
 }
-

@@ -243,6 +243,7 @@ export async function GET(request: Request) {
             unitsData,
             prodUnitsData,
             categoriesData,
+            prodCatRelsData,
             activeLotsData,
             baseSnapshotsData,
             affixTagSet
@@ -253,6 +254,7 @@ export async function GET(request: Request) {
             fetchAllWithPagination('units'),
             fetchAllWithPagination('product_units'),
             fetchAllWithPagination('categories'),
+            fetchAllWithPagination('product_category_rel', 'id, product_id, category_id, is_primary'),
             fetchActiveLots(),
             fetchBaseSnapshots(),
             fetchAffixTagSet(supabase, normalizedSystemType)
@@ -327,6 +329,29 @@ export async function GET(request: Request) {
         const categoryMap = new Map<string, string>() // ID -> Name
         ; (categoriesData as any[])?.forEach(c => categoryMap.set(c.id, c.name))
 
+        // Map toàn bộ danh mục của sản phẩm (gồm products.category_id + product_category_rel)
+        const relsByProduct = new Map<string, Array<{ category_id: string; is_primary?: boolean | null }>>()
+        ; (prodCatRelsData as any[])?.forEach(r => {
+            if (!r.product_id || !r.category_id) return
+            if (!relsByProduct.has(r.product_id)) relsByProduct.set(r.product_id, [])
+            relsByProduct.get(r.product_id)!.push(r)
+        })
+
+        const productCategoryIdsMap = new Map<string, string[]>()
+        const productPrimaryCategoryMap = new Map<string, string | null>()
+        ; (productsData as any[])?.forEach(p => {
+            const ids: string[] = []
+            const push = (id?: string | null) => {
+                if (id && !ids.includes(id)) ids.push(id)
+            }
+            push(p.category_id)
+            const rels = relsByProduct.get(p.id) || []
+            rels.filter(r => r.is_primary === true).forEach(r => push(r.category_id))
+            rels.filter(r => r.is_primary !== true).forEach(r => push(r.category_id))
+            productCategoryIdsMap.set(p.id, ids)
+            productPrimaryCategoryMap.set(p.id, ids[0] || null)
+        })
+
         const unitNameMap = new Map<string, string>() // Canonical Name -> ID
         const unitIdMap = new Map<string, string>()   // ID -> Name
         ; (unitsData as any[])?.forEach(u => {
@@ -379,7 +404,7 @@ export async function GET(request: Request) {
 
             const prod = productMap.get(pid)
             const baseUnitName = prod?.unit || null
-            const cid = item.category_id || prod?.category_id || null
+            const cid = item.category_id || productPrimaryCategoryMap.get(pid) || prod?.category_id || null
             const cName = cid ? categoryMap.get(cid) || null : null
 
             // Determine if convertible
@@ -512,7 +537,7 @@ export async function GET(request: Request) {
                 const uName = snap.unit || ''
                 const prod = productMap.get(pid)
                 const baseUnitName = prod?.unit || null
-                const cid = snap.category_id || prod?.category_id || null
+                const cid = snap.category_id || productPrimaryCategoryMap.get(pid) || prod?.category_id || null
                 const cName = snap.category_name || (cid ? categoryMap.get(cid) || null : null)
 
                 const isTargetKg = targetUnit && isKg(targetUnit.name)
@@ -791,11 +816,29 @@ export async function GET(request: Request) {
             })
         }
 
+        // Helper xác định danh sách đầy đủ categoryId dùng cho tìm kiếm & lọc danh mục:
+        // - Nếu dòng phiếu/snapshot không có categoryId hoặc trùng danh mục chính mặc định của sản phẩm,
+        //   bao gồm cả các danh mục phụ trong product_category_rel.
+        // - Nếu dòng phiếu/snapshot bị ghi đè sang một danh mục khác biệt, giữ đúng danh mục ghi đè đó.
+        const getItemCategoryIds = (item: InventoryItem): string[] => {
+            const prodCatIds = productCategoryIdsMap.get(item.productId) || []
+            const prodPrimaryCid = productPrimaryCategoryMap.get(item.productId) || null
+            if (!item.categoryId) return prodCatIds
+            if (!prodPrimaryCid || item.categoryId === prodPrimaryCid) {
+                return [item.categoryId, ...prodCatIds.filter(id => id !== item.categoryId)]
+            }
+            return [item.categoryId]
+        }
+
         if (q) {
             result = result.filter(i => {
                 const prod = productMap.get(i.productId)
-                // Ưu tiên danh mục đã lưu trên dòng phiếu (cùng nguồn với bộ lọc categoryIds bên dưới)
-                const categoryName = i.categoryName || (prod?.category_id ? categoryMap.get(prod.category_id) || '' : '')
+                // Kiểm tra cả danh mục chính trên dòng phiếu lẫn các danh mục phụ của sản phẩm
+                const itemCatIds = getItemCategoryIds(i)
+                const itemCategoryNames = Array.from(new Set([
+                    ...(i.categoryName ? [i.categoryName] : []),
+                    ...itemCatIds.map(cid => categoryMap.get(cid) || '').filter(Boolean)
+                ]))
                 
                 // Find lots for this product in this warehouse to check tags/positions
                 const relatedLots = (lotsData as any[]).filter(l => l.product_id === i.productId && l.warehouse_name === i.warehouse)
@@ -809,7 +852,7 @@ export async function GET(request: Request) {
                 ) : false
                 const checkName = matchSearch(i.productName, q) || matchSearch(i.internalName, q) || checkAlias
                 const checkCode = matchSearch(i.productCode, q) || matchSearch(i.internalCode, q) || relatedLots.some(l => matchSearch(l.code, q)) || (i.lotBreakdown || []).some(lb => matchSearch(lb.lotCode, q))
-                const checkCategory = matchSearch(categoryName, q)
+                const checkCategory = itemCategoryNames.some(cn => matchSearch(cn, q))
                 const checkTag = matchSearch(i.tag, q) || tags.some(t => matchSearch(t, q)) || (i.lotBreakdown || []).some(lb => matchSearch(lb.lotCode, q))
                 const checkPos = positions.some(p => matchSearch(p.code, q))
 
@@ -829,7 +872,8 @@ export async function GET(request: Request) {
             const selectedCategoryIds = new Set(categoryIdsParam.split(',').filter(Boolean))
             if (selectedCategoryIds.size > 0) {
                 result = result.filter(i => {
-                    return i.categoryId && selectedCategoryIds.has(i.categoryId)
+                    const itemCatIds = getItemCategoryIds(i)
+                    return itemCatIds.some(cid => selectedCategoryIds.has(cid))
                 })
             }
         }

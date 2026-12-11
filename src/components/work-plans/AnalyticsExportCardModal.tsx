@@ -36,6 +36,16 @@ import { EmployeeIncidentItem } from './WorkPlanAnalyticsTab'
 export interface EmployeeStatExportRow {
     name: string
     type: 'member' | 'team' | string
+    role?: string | null
+    mainJob?: string | null
+    isStorekeeper?: boolean
+    systemActions?: {
+        total: number
+        lots: number
+        positions: number
+        orders: number
+        other: number
+    } | null
     totalAssigned: number
     completed: number
     partial?: number
@@ -58,9 +68,20 @@ export interface EmployeeStatExportRow {
     qualityMax?: number
     disciplineMax?: number
     totalPositions: number
+    totalPackages?: number
     totalWeightKg: number
     totalContainers: number
     totalDocuments?: number
+    totalDataRows?: number
+    totalStatPositions?: number
+    totalOperations?: number
+    linkedOpBreakdown?: {
+        total: number
+        lots: number
+        positions: number
+        orders: number
+        other: number
+    } | null
     totalPenaltyPoints?: number
     totalBonusPoints?: number
     incidentsCount?: number
@@ -85,6 +106,7 @@ interface AnalyticsExportCardModalProps {
     dateFrom: string
     dateTo: string
     rows: EmployeeStatExportRow[]
+    defaultMode?: ExportCardMode
     kpis: {
         total: number
         completed: number
@@ -93,11 +115,19 @@ interface AnalyticsExportCardModalProps {
         avgProgress: number
         totalPositions: number
         totalDocuments?: number
+    totalOperations?: number
+    linkedOpBreakdown?: {
+        total: number
+        lots: number
+        positions: number
+        orders: number
+        other: number
+    } | null
         avgStars: string | number | null
     }
 }
 
-export type ExportCardMode = 'comprehensive' | 'ranking' | 'detail'
+export type ExportCardMode = 'data_summary' | 'comprehensive' | 'ranking' | 'detail'
 
 export default function AnalyticsExportCardModal({
     isOpen,
@@ -107,15 +137,22 @@ export default function AnalyticsExportCardModal({
     dateFrom,
     dateTo,
     rows,
+    defaultMode = 'data_summary',
     kpis,
 }: AnalyticsExportCardModalProps) {
     const { showToast } = useToast()
-    const [exportMode, setExportMode] = useState<ExportCardMode>('comprehensive')
+    const [exportMode, setExportMode] = useState<ExportCardMode>(defaultMode)
     const [exporting, setExporting] = useState<boolean>(false)
     const [copiedImg, setCopiedImg] = useState<boolean>(false)
     const [copiedText, setCopiedText] = useState<boolean>(false)
 
     const cardRef = useRef<HTMLDivElement>(null)
+
+    React.useEffect(() => {
+        if (isOpen && defaultMode) {
+            setExportMode(defaultMode)
+        }
+    }, [isOpen, defaultMode])
 
     if (!isOpen) return null
 
@@ -201,6 +238,61 @@ export default function AnalyticsExportCardModal({
     }
 
     const handleCopyZaloText = async () => {
+        if (exportMode === 'data_summary') {
+            const lines: string[] = []
+            lines.push(`📊 *BÁO CÁO THỐNG KÊ CÔNG VIỆC & SỐ LIỆU - ${systemName.toUpperCase()}*`)
+            lines.push(`📅 Thời gian: ${dateTitle}`)
+            lines.push(`✅ Tổng đầu việc: ${kpis.completed}/${kpis.total} hoàn thành (${kpis.avgProgress}%)`)
+            lines.push(`━━━━━━━━━━━━━━━━━━━━`)
+            rows.forEach((r, idx) => {
+                const roleTag = r.isStorekeeper
+                    ? ` [🔑 ${r.role || 'Thủ kho'}]`
+                    : r.role
+                    ? ` [${r.role}]`
+                    : r.mainJob
+                    ? ` [${r.mainJob}]`
+                    : ''
+                lines.push(`${idx + 1}. *${r.name}*${roleTag} (${r.completed}/${r.totalAssigned} việc xong)`)
+                const empItems = r.items || []
+                if (empItems.length > 0) {
+                    empItems.forEach(it => lines.push(`   • ${it.content}`))
+                }
+                const statParts: string[] = []
+                if (r.isStorekeeper) {
+                    const ops = (r.totalOperations || 0) > 0 ? r.totalOperations || 0 : r.systemActions?.total || 0
+                    statParts.push(`⚡ ${ops.toLocaleString('vi-VN')} thao tác`)
+                }
+                if (!r.isStorekeeper && r.totalPositions > 0) statParts.push(`📍 ${r.totalPositions} vị trí`)
+                if (!r.isStorekeeper && r.totalWeightKg > 0) {
+                    statParts.push(
+                        r.totalWeightKg >= 1000
+                            ? `⚖️ ${(r.totalWeightKg / 1000).toFixed(1)} tấn`
+                            : `⚖️ ${r.totalWeightKg.toLocaleString('vi-VN')} kg`
+                    )
+                }
+                if (!r.isStorekeeper && (r.totalPackages || 0) > 0) statParts.push(`📦 ${Math.round(r.totalPackages || 0).toLocaleString('vi-VN')} thùng/kiện`)
+                if (!r.isStorekeeper && r.totalContainers > 0) statParts.push(`🚢 ${r.totalContainers} Cont`)
+                if (!r.isStorekeeper && (r.totalWorkHours || 0) > 0) statParts.push(`⏱️ ${r.totalWorkHours}h`)
+                if ((r.totalDocuments || 0) > 0) statParts.push(`📄 ${r.totalDocuments} phiếu`)
+                if ((r.totalDataRows || 0) > 0) statParts.push(`📋 ${r.totalDataRows} dòng dữ liệu`)
+                if ((r.totalStatPositions || 0) > 0) statParts.push(`📍 ${r.totalStatPositions} vị trí biến động`)
+                if (!r.isStorekeeper && (r.totalOperations || 0) > 0) statParts.push(`⚡ ${r.totalOperations} thao tác`)
+                if (statParts.length === 0 && r.completed > 0) statParts.push('✅ Đã hoàn thành')
+                if (statParts.length > 0) {
+                    lines.push(`   └ Số liệu: ${statParts.join(' • ')}`)
+                }
+            })
+            try {
+                await navigator.clipboard.writeText(lines.join('\n'))
+                setCopiedText(true)
+                showToast('Đã sao chép báo cáo thống kê Zalo!', 'success')
+                setTimeout(() => setCopiedText(false), 3000)
+            } catch {
+                showToast('Không thể sao chép văn bản', 'error')
+            }
+            return
+        }
+
         const lines: string[] = []
         lines.push(`🏆 *BÁO CÁO HIỆU SUẤT & XẾP HẠNG KPI NHÂN SỰ*`)
         lines.push(`🏢 Phân hệ: ${systemName}${companyName ? ` • ${companyName}` : ''}`)
@@ -219,13 +311,23 @@ export default function AnalyticsExportCardModal({
             const otH = r.totalOvertimeHours || 0
             const hourStr = totalH > 0 ? ` • ⏱️ ${totalH}h${otH > 0 ? ` (+${otH}h OT)` : ''}` : ''
             const statsOnly = (r.statisticsTasksAssigned || 0) > 0 && r.totalPositions === 0 && r.totalWeightKg === 0 && totalH === 0
-            const prodStr = statsOnly
-                ? ((r.totalDocuments || 0) > 0 ? `📄 ${r.totalDocuments} phiếu đã tạo (thống kê)` : `📊 Không ghi sản lượng/giờ (thống kê)`)
+            const storekeeperOps = r.isStorekeeper
+                ? ((r.totalOperations || 0) > 0 ? r.totalOperations || 0 : r.systemActions?.total || 0)
+                : 0
+            const prodStr = r.isStorekeeper
+                ? `⚡ ${storekeeperOps.toLocaleString('vi-VN')} thao tác hệ thống`
+                : statsOnly
+                ? ((r.totalOperations || 0) > 0
+                    ? `⚡ ${r.totalOperations} thao tác${(r.totalDocuments || 0) > 0 ? ` • 📄 ${r.totalDocuments} phiếu` : ''}`
+                    : (r.totalDocuments || 0) > 0
+                    ? `📄 ${r.totalDocuments} phiếu (thống kê)`
+                    : `📊 Không ghi sản lượng/giờ (thống kê)`)
                 : `${r.totalPositions} vt • ${(r.totalWeightKg / 1000).toFixed(1)} tấn${hourStr}${(r.statisticsTasksAssigned || 0) > 0 && (r.totalDocuments || 0) > 0 ? ` • 📄 ${r.totalDocuments} phiếu (TK)` : ''}`
             const scoreStr = r.hasPrimaryTasks === false
                 ? `*${r.supportPoints}đ hỗ trợ*`
                 : `*${r.primaryKpiScore}đ*`
-            lines.push(`${medal} *${r.name}*: ${scoreStr} (${r.gradeLabel})`)
+            const roleTag = r.isStorekeeper ? ` [🔑 ${r.role || 'Thủ kho'}]` : r.role ? ` [${r.role}]` : ''
+            lines.push(`${medal} *${r.name}*${roleTag}: ${scoreStr} (${r.gradeLabel})`)
             lines.push(`   ├ ${taskStr} • SL: ${prodStr}`)
             const safetyStr = r.safetyMax === 0 ? '' : ` 🛡️${r.safetyScore}`
             lines.push(`   └ Điểm nhóm việc chính: ${r.primaryKpiScore}/100đ (⚡${r.productivityScore} ⭐${r.qualityScore}${safetyStr} 📋${r.disciplineScore})${r.supportPoints > 0 ? ` • ➕ Điểm hỗ trợ kỳ: +${r.supportPoints}đ` : ''}`)
@@ -333,6 +435,19 @@ export default function AnalyticsExportCardModal({
 
                     {/* Mode Selector Tabs */}
                     <div className="flex items-center bg-stone-100 p-1 rounded-xl border border-stone-200 text-xs">
+                        <button
+                            type="button"
+                            onClick={() => setExportMode('data_summary')}
+                            className={`px-3 py-1.5 rounded-lg font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                                exportMode === 'data_summary'
+                                    ? 'bg-sky-600 text-white shadow-xs'
+                                    : 'text-stone-600 hover:text-stone-900'
+                            }`}
+                            title="Bảng thống kê nhân sự, công việc đã làm và số liệu thực tế (không chấm điểm KPI)"
+                        >
+                            <Layers size={13} />
+                            Thống Kê &amp; Số Liệu
+                        </button>
                         <button
                             type="button"
                             onClick={() => setExportMode('comprehensive')}
@@ -510,6 +625,204 @@ export default function AnalyticsExportCardModal({
                             </div>
                         </div>
 
+                        {/* 3.0. CHẾ ĐỘ THỐNG KÊ NHÂN SỰ, CÔNG VIỆC & SỐ LIỆU THỰC TẾ (KHÔNG ĐIỂM KPI) */}
+                        {exportMode === 'data_summary' && (
+                            <div className="space-y-3">
+                                <div className="flex items-center justify-between">
+                                    <h2 className="text-xs font-black uppercase text-sky-900 tracking-wider flex items-center gap-1.5">
+                                        <Layers size={14} className="text-sky-600" />
+                                        <span>📊 THỐNG KÊ NHÂN SỰ, CÔNG VIỆC &amp; SỐ LIỆU THỰC TẾ</span>
+                                    </h2>
+                                    <span className="text-[10px] text-stone-500 font-semibold">
+                                        {rows.length} nhân sự / tổ đội • Không tính điểm KPI
+                                    </span>
+                                </div>
+
+                                <div className="overflow-hidden rounded-2xl border border-stone-200 shadow-2xs">
+                                    <table className="w-full text-left text-xs border-collapse">
+                                        <thead className="bg-stone-100/90 text-stone-600 border-b border-stone-200 text-[10px] font-black uppercase tracking-wider">
+                                            <tr>
+                                                <th className="w-[46px] px-3 py-2.5 text-center">STT</th>
+                                                <th className="w-[230px] px-3.5 py-2.5">Nhân sự &amp; Chức vụ</th>
+                                                <th className="w-[380px] px-3.5 py-2.5">Công việc thực hiện</th>
+                                                <th className="px-3.5 py-2.5">Số liệu thống kê thực tế</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-stone-100">
+                                            {rows.map((r, idx) => {
+                                                const effectiveOps =
+                                                    (r.totalOperations || 0) > 0
+                                                        ? r.totalOperations || 0
+                                                        : r.systemActions?.total ?? 0
+                                                const effectiveBreakdown =
+                                                    (r.totalOperations || 0) > 0
+                                                        ? r.linkedOpBreakdown
+                                                        : r.systemActions
+                                                const empItems = r.items || []
+                                                return (
+                                                    <tr
+                                                        key={r.name}
+                                                        className={`align-top ${
+                                                            r.isStorekeeper
+                                                                ? 'bg-amber-50/35'
+                                                                : idx % 2 === 1
+                                                                ? 'bg-stone-50/40'
+                                                                : 'bg-white'
+                                                        }`}
+                                                    >
+                                                        <td className="px-3 py-3 text-center font-black text-stone-500">
+                                                            {idx + 1}
+                                                        </td>
+                                                        <td className="px-3.5 py-3">
+                                                            <div className="font-extrabold text-stone-900 flex items-center flex-wrap gap-1.5">
+                                                                <span className="whitespace-nowrap">{r.name}</span>
+                                                                {r.isStorekeeper ? (
+                                                                    <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black leading-none">
+                                                                        🔑 {r.role || 'Thủ kho'}
+                                                                    </span>
+                                                                ) : r.role ? (
+                                                                    <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold leading-none">
+                                                                        {r.role}
+                                                                    </span>
+                                                                ) : null}
+                                                            </div>
+                                                            <div className="text-[10px] text-stone-500 mt-0.5 leading-snug">
+                                                                {r.type === 'team'
+                                                                    ? 'Tổ / Đội vận hành'
+                                                                    : r.isStorekeeper
+                                                                    ? r.mainJob
+                                                                        ? `Công việc chính: ${r.mainJob}`
+                                                                        : r.role || 'Thủ kho'
+                                                                    : r.mainJob
+                                                                    ? `Công việc chính: ${r.mainJob}`
+                                                                    : r.role || 'Nhân viên thực hiện'}
+                                                            </div>
+                                                        </td>
+                                                        <td className="px-3.5 py-3">
+                                                            <div className="flex items-center gap-1.5 mb-1">
+                                                                <span className="inline-flex items-center whitespace-nowrap px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-extrabold">
+                                                                    {r.completed}/{r.totalAssigned} việc hoàn thành
+                                                                </span>
+                                                                {!r.isStorekeeper && (r.statisticsTasksAssigned || 0) > 0 && (
+                                                                    <span className="inline-flex items-center whitespace-nowrap px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 text-[9px] font-bold">
+                                                                        📊 {r.statisticsTasksAssigned} thống kê
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                            <ul className="space-y-0.5 text-[11px] text-stone-700">
+                                                                {empItems.map(it => (
+                                                                    <li key={it.id} className="flex items-start gap-1">
+                                                                        <span className="text-stone-400 shrink-0">•</span>
+                                                                        <span className="font-medium leading-snug">{it.content}</span>
+                                                                    </li>
+                                                                ))}
+                                                            </ul>
+                                                        </td>
+                                                        <td className="px-3.5 py-3">
+                                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                                {r.isStorekeeper ? (
+                                                                    <>
+                                                                        <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg bg-orange-50 text-orange-900 border border-orange-300 text-[11px] font-black leading-none">
+                                                                            ⚡ {effectiveOps.toLocaleString('vi-VN')} thao tác
+                                                                        </span>
+                                                                        {effectiveBreakdown && effectiveBreakdown.total > 0 && (
+                                                                            <span className="inline-flex items-center whitespace-nowrap shrink-0 text-[10px] text-stone-600 bg-white border border-stone-200 rounded-lg px-2 py-1 leading-none">
+                                                                                Nhập/Xuất: {effectiveBreakdown.orders} • LOT: {effectiveBreakdown.lots} • Kho: {effectiveBreakdown.positions}
+                                                                                {effectiveBreakdown.other > 0 ? ` • Khác: ${effectiveBreakdown.other}` : ''}
+                                                                            </span>
+                                                                        )}
+                                                                        {(r.totalStatPositions || 0) > 0 && (
+                                                                            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 text-[11px] font-bold leading-none">
+                                                                                📍 {(r.totalStatPositions || 0).toLocaleString('vi-VN')} vị trí biến động
+                                                                            </span>
+                                                                        )}
+                                                                        {(r.totalDataRows || 0) > 0 && (
+                                                                            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg bg-sky-50 text-sky-900 border border-sky-200 text-[11px] font-bold leading-none">
+                                                                                📋 {(r.totalDataRows || 0).toLocaleString('vi-VN')} dòng dữ liệu
+                                                                            </span>
+                                                                        )}
+                                                                        {(r.totalDocuments || 0) > 0 && (
+                                                                            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg bg-sky-50 text-sky-900 border border-sky-200 text-[11px] font-bold leading-none">
+                                                                                📄 {(r.totalDocuments || 0).toLocaleString('vi-VN')} phiếu
+                                                                            </span>
+                                                                        )}
+                                                                    </>
+                                                                ) : (
+                                                                    <>
+                                                                        {r.totalPositions > 0 && (
+                                                                            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 text-[11px] font-extrabold leading-none">
+                                                                                📍 {r.totalPositions.toLocaleString('vi-VN')} vị trí
+                                                                            </span>
+                                                                        )}
+                                                                        {r.totalWeightKg > 0 && (
+                                                                            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-200 text-[11px] font-extrabold leading-none">
+                                                                                ⚖️{' '}
+                                                                                {r.totalWeightKg >= 1000
+                                                                                    ? `${(r.totalWeightKg / 1000).toFixed(1)} tấn`
+                                                                                    : `${r.totalWeightKg.toLocaleString('vi-VN')} kg`}
+                                                                            </span>
+                                                                        )}
+                                                                        {(r.totalPackages || 0) > 0 && (
+                                                                            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-900 border border-indigo-200 text-[11px] font-bold leading-none">
+                                                                                📦 {Math.round(r.totalPackages || 0).toLocaleString('vi-VN')} thùng/kiện
+                                                                            </span>
+                                                                        )}
+                                                                        {r.totalContainers > 0 && (
+                                                                            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-900 border border-blue-200 text-[11px] font-bold leading-none">
+                                                                                🚢 {r.totalContainers} Cont
+                                                                            </span>
+                                                                        )}
+                                                                        {(r.totalWorkHours || 0) > 0 && (
+                                                                            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg bg-stone-100 text-stone-800 border border-stone-200 text-[11px] font-bold leading-none">
+                                                                                ⏱️ {r.totalWorkHours}h{(r.totalOvertimeHours || 0) > 0 ? ` (+${r.totalOvertimeHours}h OT)` : ''}
+                                                                            </span>
+                                                                        )}
+                                                                        {(r.totalDocuments || 0) > 0 && (
+                                                                            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg bg-sky-50 text-sky-900 border border-sky-200 text-[11px] font-bold leading-none">
+                                                                                📄 {(r.totalDocuments || 0).toLocaleString('vi-VN')} phiếu
+                                                                            </span>
+                                                                        )}
+                                                                        {(r.totalDataRows || 0) > 0 && (
+                                                                            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg bg-sky-50 text-sky-900 border border-sky-200 text-[11px] font-bold leading-none">
+                                                                                📋 {(r.totalDataRows || 0).toLocaleString('vi-VN')} dòng dữ liệu
+                                                                            </span>
+                                                                        )}
+                                                                        {(r.totalStatPositions || 0) > 0 && (
+                                                                            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-200 text-[11px] font-bold leading-none">
+                                                                                📍 {(r.totalStatPositions || 0).toLocaleString('vi-VN')} vị trí biến động
+                                                                            </span>
+                                                                        )}
+                                                                        {(r.totalOperations || 0) > 0 && (
+                                                                            <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg bg-orange-50 text-orange-900 border border-orange-200 text-[11px] font-bold leading-none">
+                                                                                ⚡ {(r.totalOperations || 0).toLocaleString('vi-VN')} thao tác
+                                                                            </span>
+                                                                        )}
+                                                                        {r.totalPositions === 0 &&
+                                                                            r.totalWeightKg === 0 &&
+                                                                            !(r.totalPackages || 0) &&
+                                                                            !(r.totalDocuments || 0) &&
+                                                                            !(r.totalDataRows || 0) &&
+                                                                            !(r.totalStatPositions || 0) &&
+                                                                            !(r.totalOperations || 0) &&
+                                                                            !(r.totalWorkHours || 0) &&
+                                                                            r.completed > 0 && (
+                                                                                <span className="inline-flex items-center whitespace-nowrap shrink-0 px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-extrabold leading-none">
+                                                                                    ✅ Đã hoàn thành
+                                                                                </span>
+                                                                            )}
+                                                                    </>
+                                                                )}
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                )
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        )}
+
                         {/* 3. PHẦN A: BẢNG XẾP HẠNG TOP THI ĐUA (HIỂN THỊ ĐẦY ĐỦ 100% NHÂN VIÊN) */}
                         {(exportMode === 'comprehensive' || exportMode === 'ranking') && (
                             <div className="space-y-2">
@@ -598,11 +911,22 @@ export default function AnalyticsExportCardModal({
 
                                                         {/* Sản lượng & Giờ làm / Tốc độ */}
                                                         <td className="w-[125px] px-3 py-2.5 text-right font-extrabold text-amber-800 text-[11px] whitespace-nowrap">
-                                                            {(r.statisticsTasksAssigned || 0) > 0 && r.totalPositions === 0 && r.totalWeightKg === 0 && (r.totalWorkHours || 0) === 0 ? (
+                                                            {r.isStorekeeper ? (
+                                                                <div className="text-orange-700 text-[10px] font-black">
+                                                                    ⚡ {(((r.totalOperations || 0) > 0 ? r.totalOperations : r.systemActions?.total) || 0).toLocaleString('vi-VN')} thao tác
+                                                                </div>
+                                                            ) : (r.statisticsTasksAssigned || 0) > 0 && r.totalPositions === 0 && r.totalWeightKg === 0 && (r.totalWorkHours || 0) === 0 ? (
                                                                 <div className="text-sky-700 text-[10px]">
+                                                                    {(r.totalOperations || 0) > 0 && (
+                                                                        <div className="text-orange-700 font-black">
+                                                                            ⚡ {(r.totalOperations || 0).toLocaleString('vi-VN')} thao tác
+                                                                        </div>
+                                                                    )}
                                                                     {(r.totalDocuments || 0) > 0
-                                                                        ? `📄 ${(r.totalDocuments || 0).toLocaleString('vi-VN')} phiếu đã tạo`
-                                                                        : '📊 Không ghi (thống kê)'}
+                                                                        ? `📄 ${(r.totalDocuments || 0).toLocaleString('vi-VN')} phiếu`
+                                                                        : !(r.totalOperations || 0)
+                                                                        ? '📊 Không ghi (thống kê)'
+                                                                        : null}
                                                                 </div>
                                                             ) : (
                                                                 <>
@@ -754,7 +1078,7 @@ export default function AnalyticsExportCardModal({
                                                                 {(emp.statisticsTasksAssigned || 0) > 0 && emp.totalPositions === 0 && emp.totalWeightKg === 0 && (emp.totalWorkHours || 0) === 0 ? (
                                                                     <span className="text-sky-700 font-bold">
                                                                         {(emp.totalDocuments || 0) > 0
-                                                                            ? `📄 ${(emp.totalDocuments || 0).toLocaleString('vi-VN')} phiếu đã tạo (thống kê)`
+                                                                            ? `📄 ${(emp.totalDocuments || 0).toLocaleString('vi-VN')} phiếu / vị trí (thống kê)`
                                                                             : '📊 Việc thống kê — không ghi sản lượng & giờ làm'}
                                                                     </span>
                                                                 ) : (

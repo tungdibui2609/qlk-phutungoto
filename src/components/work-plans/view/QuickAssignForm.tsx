@@ -53,11 +53,11 @@ export function QuickAssignForm({
             {activeTab === 'dispatch' && (
                 <form
                     onSubmit={handleAddSingleItem}
-                    className="p-4 bg-stone-50 border-b border-stone-200 space-y-3"
+                    className="px-3 py-2 bg-stone-50/90 border-b border-stone-200 space-y-1.5"
                 >
-                    <div className="flex flex-col md:flex-row gap-2.5">
-                        <div className="flex items-center gap-2 flex-1">
-                            <span className="w-8 h-9 rounded-xl bg-indigo-100 text-indigo-700 font-black text-xs flex items-center justify-center shrink-0">
+                    <div className="flex flex-col lg:flex-row gap-1.5 items-stretch lg:items-center">
+                        <div className="flex items-center gap-1.5 flex-1 min-w-0">
+                            <span className="w-7 h-8 rounded-lg bg-indigo-100 text-indigo-700 font-black text-[11px] flex items-center justify-center shrink-0">
                                 #{items.length + 1}
                             </span>
                             <input
@@ -65,15 +65,15 @@ export function QuickAssignForm({
                                 value={newContent}
                                 onChange={e => setNewContent(e.target.value)}
                                 placeholder="Nhập nội dung công việc mới (VD: Hạ hàng, đưa hàng ra đai hàng C hạt chuẩn bị xuất cont)..."
-                                className="flex-1 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm font-medium text-stone-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-hidden"
+                                className="flex-1 min-w-0 h-8 rounded-lg border border-stone-300 bg-white px-2.5 text-xs font-medium text-stone-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-hidden"
                             />
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                             <select
                                 value={newCategory}
                                 onChange={e => setNewCategory(e.target.value)}
-                                className="rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-xs font-semibold text-stone-700 outline-hidden"
+                                className="h-8 rounded-lg border border-stone-300 bg-white px-2 text-[11px] font-semibold text-stone-700 outline-hidden"
                             >
                                 {WORK_CATEGORIES.map(c => (
                                     <option key={c} value={c}>
@@ -87,16 +87,16 @@ export function QuickAssignForm({
                                 onChange={e =>
                                     setNewPriority(e.target.value as WorkPlanPriority)
                                 }
-                                className="rounded-xl border border-stone-300 bg-white px-2.5 py-2 text-xs font-semibold text-stone-700 outline-hidden"
+                                className="h-8 rounded-lg border border-stone-300 bg-white px-2 text-[11px] font-semibold text-stone-700 outline-hidden"
                             >
-                                <option value="normal">Ưu tiên: Thường</option>
-                                <option value="important">Ưu tiên: Quan trọng</option>
-                                <option value="urgent">Ưu tiên: Khẩn cấp</option>
+                                <option value="normal">Thường</option>
+                                <option value="important">Quan trọng</option>
+                                <option value="urgent">Khẩn cấp</option>
                             </select>
 
                             {/* Bản chất công việc: Lao động tay chân vs Thống kê / Ghi chép */}
                             <div
-                                className="inline-flex rounded-xl border border-stone-300 bg-white overflow-hidden text-xs font-bold"
+                                className="inline-flex h-8 rounded-lg border border-stone-300 bg-white overflow-hidden text-[11px] font-bold"
                                 title="Thống kê / Ghi chép: không có tay chân, chấm độ chính xác & hoàn thành trong ngày; bước Báo cáo không ghi sản lượng & giờ làm"
                             >
                                 {(['labor', 'statistics'] as WorkPlanWorkNature[]).map(nature => {
@@ -107,7 +107,7 @@ export function QuickAssignForm({
                                             key={nature}
                                             type="button"
                                             onClick={() => setNewWorkNature(nature)}
-                                            className={`px-2.5 py-2 transition-colors ${
+                                            className={`px-2 transition-colors flex items-center gap-1 ${
                                                 active
                                                     ? nature === 'statistics'
                                                         ? 'bg-sky-600 text-white'
@@ -115,7 +115,8 @@ export function QuickAssignForm({
                                                     : 'text-stone-600 hover:bg-stone-100'
                                             }`}
                                         >
-                                            {cfg.badgeEmoji} {cfg.shortLabel}
+                                            <span>{cfg.badgeEmoji}</span>
+                                            <span>{cfg.shortLabel}</span>
                                         </button>
                                     )
                                 })}
@@ -124,18 +125,18 @@ export function QuickAssignForm({
                             <button
                                 type="submit"
                                 disabled={!newContent.trim() || addingItem}
-                                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs flex items-center gap-1.5 transition-all"
+                                className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold shadow-2xs flex items-center gap-1 transition-all cursor-pointer"
                             >
-                                <Plus size={16} />
-                                Thêm việc
+                                <Plus size={14} />
+                                <span>Thêm</span>
                             </button>
                         </div>
                     </div>
 
                     {/* Quick Assignee Selector for New Item */}
-                    <div className="flex flex-wrap items-center gap-2 pl-10">
-                        <span className="text-xs font-semibold text-stone-500 flex items-center gap-1">
-                            <Users size={13} className="text-indigo-600" />
+                    <div className="flex flex-wrap items-center gap-1.5 pl-8">
+                        <span className="text-[11px] font-semibold text-stone-500 flex items-center gap-1">
+                            <Users size={12} className="text-indigo-600" />
                             Giao cho:
                         </span>
 
@@ -144,20 +145,20 @@ export function QuickAssignForm({
                             return (
                                 <span
                                     key={a.name}
-                                    className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-0.5 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                    className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
                                 >
                                     <span>{a.name}</span>
                                     <button
                                         type="button"
                                         onClick={() => handleToggleNewAssigneeTaskType(a.name)}
-                                        className={`px-1.5 py-0.2 rounded text-[10px] font-black border transition-colors cursor-pointer ${
+                                        className={`px-1 rounded text-[10px] font-black border transition-colors cursor-pointer ${
                                             isSec
                                                 ? 'bg-purple-100 text-purple-800 border-purple-300 hover:bg-purple-200'
                                                 : 'bg-emerald-100 text-emerald-800 border-emerald-300 hover:bg-emerald-200'
                                         }`}
                                         title="Bấm để đổi giữa ⭐ Việc chính (chấm điểm ngày, chuẩn 100đ) và ➕ Việc hỗ trợ (tích lũy điểm hỗ trợ theo kỳ, không cộng vào điểm ngày) cho người này"
                                     >
-                                        {isSec ? '➕ Việc hỗ trợ' : '⭐ Việc chính'}
+                                        {isSec ? '➕ Hỗ trợ' : '⭐ Chính'}
                                     </button>
                                     <button
                                         type="button"
@@ -168,7 +169,7 @@ export function QuickAssignForm({
                                         }
                                         className="hover:text-rose-600"
                                     >
-                                        <X size={12} />
+                                        <X size={11} />
                                     </button>
                                 </span>
                             )
@@ -207,8 +208,8 @@ export function QuickAssignForm({
                                     setAssigneeInput('')
                                 }
                             }}
-                            placeholder="+ Chọn hoặc gõ tên nhân viên / đội (Enter)..."
-                            className="px-2.5 py-1 rounded-lg border border-dashed border-stone-300 bg-white text-xs text-stone-700 w-64 outline-hidden focus:border-indigo-500"
+                            placeholder="+ Chọn hoặc gõ tên NV / đội (Enter)..."
+                            className="px-2 py-0.5 rounded-md border border-dashed border-stone-300 bg-white text-[11px] text-stone-700 w-56 outline-hidden focus:border-indigo-500"
                         />
                         <datalist id="work-plan-assignees-datalist">
                             {availableAssignees.map((a, i) => (
@@ -217,18 +218,13 @@ export function QuickAssignForm({
                                 </option>
                             ))}
                         </datalist>
-                    </div>
 
-                    {newWorkNature === 'statistics' && (
-                        <div className="flex items-start gap-1.5 pl-10 text-[11px] text-sky-800 bg-sky-50 border border-sky-200 rounded-lg px-2.5 py-1.5">
-                            <span className="shrink-0">📊</span>
-                            <span>
-                                Công việc <b>Thống kê / Ghi chép</b>: không có lao động tay chân, chấm theo
-                                <b> độ chính xác</b> và <b>hoàn thành trong ngày</b>. Bước Báo cáo & Xếp hạng sẽ
-                                <b> không ghi sản lượng và giờ làm</b> cho việc này.
+                        {newWorkNature === 'statistics' && (
+                            <span className="text-[10px] text-sky-700 bg-sky-50 border border-sky-200 rounded px-2 py-0.5">
+                                📊 Thống kê: chấm độ chính xác &amp; hoàn thành, không tính sản lượng/giờ
                             </span>
-                        </div>
-                    )}
+                        )}
+                    </div>
                 </form>
             )}
         </>
